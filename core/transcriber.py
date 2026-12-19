@@ -1,0 +1,362 @@
+import os
+import re
+import sys
+import gc
+import unicodedata
+from pathlib import Path
+from typing import List, Dict, Any, Optional, Callable
+
+
+def setup_cuda_dlls():
+    """
+    Auto-detect and register NVIDIA CUDA/cuDNN DLL paths on Windows.
+    This resolves the common 'cublas64_12.dll not found' error in ctranslate2/faster-whisper.
+    """
+    if sys.platform == "win32":
+        try:
+            import site
+            site_packages = site.getsitepackages()
+            if hasattr(site, "getusersitepackages"):
+                site_packages.append(site.getusersitepackages())
+            
+            # Common paths where pip installs nvidia wheels
+            dll_subdirs = [
+                os.path.join("nvidia", "cublas", "bin"),
+                os.path.join("nvidia", "cudnn", "bin"),
+                os.path.join("nvidia", "cuda_runtime", "bin"),
+                os.path.join("torch", "lib"),
+            ]
+            
+            for sp in site_packages:
+                for subdir in dll_subdirs:
+                    target_dir = os.path.join(sp, subdir)
+                    if os.path.isdir(target_dir):
+                        try:
+                            os.add_dll_directory(target_dir)
+                            # Also prepend to PATH for subprocesses
+                            os.environ["PATH"] = target_dir + os.pathsep + os.environ.get("PATH", "")
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+
+
+# Initialize DLL directories before importing ctranslate2/faster-whisper
+setup_cuda_dlls()
+
+try:
+    from faster_whisper import WhisperModel
+except ImportError:
+    WhisperModel = None
+
+
+# ==============================================================================
+# UNICODE SCRIPT RANGES — only Bengali + Latin (English) + Common are allowed
+# ==============================================================================
+# These regex patterns match characters from scripts that Whisper hallucinates
+# when transcribing Bengali (Banglish) audio with code-switching.
+_GARBAGE_SCRIPT_PATTERN = re.compile(
+    r'['
+    r'\u0C00-\u0C7F'   # Telugu
+    r'\u0C80-\u0CFF'   # Kannada
+    r'\u0B80-\u0BFF'   # Tamil
+    r'\u0D00-\u0D7F'   # Malayalam
+    r'\u0B00-\u0B7F'   # Odia
+    r'\u0A80-\u0AFF'   # Gujarati
+    r'\u0A00-\u0A7F'   # Gurmukhi (Punjabi)
+    r'\u0900-\u097F'   # Devanagari (Hindi/Sanskrit) — ONLY stripped when language is "bn"
+    r'\u1780-\u17FF'   # Khmer
+    r'\u0E00-\u0E7F'   # Thai
+    r'\u0E80-\u0EFF'   # Lao
+    r'\u1000-\u109F'   # Myanmar
+    r'\u0F00-\u0FFF'   # Tibetan
+    r'\u1200-\u137F'   # Ethiopic
+    r'\u0600-\u06FF'   # Arabic (unlikely but possible)
+    r'\u3040-\u309F'   # Hiragana
+    r'\u30A0-\u30FF'   # Katakana
+    r'\u4E00-\u9FFF'   # CJK
+    r']+'
+)
+
+# Bengali script range for validation
+_BENGALI_RANGE = re.compile(r'[\u0980-\u09FF]')
+_LATIN_RANGE = re.compile(r'[A-Za-z]')
+
+
+def clean_transcript_script(text: str, target_language: str = "bn") -> str:
+    """
+    Removes hallucinated non-target script characters from Whisper output.
+    
+    When target is Bengali ("bn"), only Bengali script (০৯৮০-০৯FF), Latin (A-Za-z),
+    digits, and common punctuation are preserved. All Telugu, Kannada, Tamil, Hindi,
+    Khmer, Thai, etc. characters are stripped.
+    
+    For English ("en"), only Latin + digits + punctuation are kept.
+    """
+    if not text or not isinstance(text, str):
+        return ""
+
+    if target_language == "en":
+        # For English: strip ALL non-Latin script characters
+        cleaned = re.sub(r'[^\x00-\x7F\s]', '', text)
+        cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+        return cleaned
+
+    # For Bengali: strip garbage Indic/Asian scripts but keep Bengali + Latin + common
+    cleaned = _GARBAGE_SCRIPT_PATTERN.sub('', text)
+    
+    # Anti-Hallucination: Collapse repeating character loops (e.g. ররেররের -> রে, ববববব -> ব)
+    cleaned = re.sub(r'(.{1,4}?)\1{3,}', r'\1', cleaned)
+    
+    # Anti-Hallucination: Collapse repeating word loops (e.g. deadweight deadweight -> deadweight)
+    cleaned = re.sub(r'(\S+)(?:\s+\1){1,}', r'\1', cleaned)
+    
+    # Anti-Hallucination: Collapse repeating 2-word phrase loops
+    cleaned = re.sub(r'(\S+\s+\S+)(?:\s+\1){1,}', r'\1', cleaned)
+    
+    # Anti-Noise: Strip broken stacked Bengali vowel signs & isolated diacritics
+    cleaned = re.sub(r'[\u09BC\u09CD\u09C1\u09C2\u09C3\u09C7\u09C8\u09CB\u09CC]{2,}', '', cleaned)
+    cleaned = re.sub(r'(?:\s|^)[^\w\s]{1,2}(?:\s|$)', ' ', cleaned)
+    cleaned = re.sub(r'(?:\s|^)[ক-হ](?:\s|$)', ' ', cleaned)
+
+    # Clean up leftover whitespace and punctuation artifacts
+    cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+    cleaned = re.sub(r'^[,.\-;:!?\s]+', '', cleaned)
+    cleaned = re.sub(r'[,.\-;:!?\s]+$', '', cleaned)
+    
+    return cleaned.strip()
+
+
+def is_garbage_segment(text: str, target_language: str = "bn") -> bool:
+    """
+    Heuristic check: returns True if a segment is mostly garbage/hallucination/pause noise.
+    """
+    if not text or len(text.strip()) < 2:
+        return True
+
+    cleaned = clean_transcript_script(text, target_language)
+    if len(cleaned) < 3:
+        return True
+
+    # Count real letters
+    meaningful_letters = len(re.findall(r'[\u0985-\u09B9\u09CE\u09DC-\u09DFA-Za-z0-9]', cleaned))
+    if meaningful_letters < 3:
+        return True
+
+    # Check if it's just repeated characters or noise
+    unique_chars = set(cleaned.replace(" ", ""))
+    if len(unique_chars) < 3 and len(cleaned) > 8:
+        return True
+
+    # For Bengali: must have SOME Bengali OR Latin content after cleaning
+    if target_language == "bn":
+        has_bengali = bool(_BENGALI_RANGE.search(cleaned))
+        has_latin = bool(_LATIN_RANGE.search(cleaned))
+        if not has_bengali and not has_latin:
+            return True
+
+    return False
+
+
+def format_timestamp(seconds: float) -> str:
+    """Format seconds into HH:MM:SS or MM:SS for YouTube timestamps."""
+    hrs = int(seconds // 3600)
+    mins = int((seconds % 3600) // 60)
+    secs = int(seconds % 60)
+    if hrs > 0:
+        return f"{hrs:02d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
+class VideoTranscriber:
+    def __init__(
+        self,
+        model_size: str = "large-v3",
+        device: str = "cuda",
+        compute_type: str = "float16",
+        download_root: Optional[str] = None
+    ):
+        if WhisperModel is None:
+            raise ImportError(
+                "faster-whisper is not installed. Please run: pip install faster-whisper"
+            )
+
+        self.model_size = model_size
+        self.device = device
+        self.compute_type = compute_type
+        self.download_root = download_root
+        self.model: Optional[WhisperModel] = None
+
+    def load_model(self, progress_callback: Optional[Callable[[float, str], None]] = None) -> None:
+        """Loads the Whisper model into GPU/CPU memory."""
+        if self.model is not None:
+            return
+
+        if progress_callback:
+            progress_callback(0.02, f"Loading Whisper model '{self.model_size}' on {self.device.upper()} ({self.compute_type})... (Downloading weights from HuggingFace if first time)")
+
+        try:
+            model_ref, download_root = self._resolve_model_load()
+            self.model = WhisperModel(
+                model_size_or_path=model_ref,
+                device=self.device,
+                compute_type=self.compute_type,
+                download_root=download_root,
+            )
+            if progress_callback:
+                progress_callback(0.05, f"Whisper model '{self.model_size}' loaded successfully on {self.device.upper()}.")
+        except Exception as e:
+            # Fallback to CPU if CUDA fails
+            if self.device == "cuda":
+                msg = f"CUDA initialization failed ({e}). Falling back to CPU with int8."
+                print(f"[Warning] {msg}")
+                if progress_callback:
+                    progress_callback(0.03, f"⚠️ {msg}")
+                self.device = "cpu"
+                self.compute_type = "int8"
+                model_ref, download_root = self._resolve_model_load()
+                self.model = WhisperModel(
+                    model_size_or_path=model_ref,
+                    device="cpu",
+                    compute_type="int8",
+                    download_root=download_root,
+                )
+            else:
+                raise e
+
+    def _resolve_model_load(self):
+        """Use data/models/<name>/ when model.bin exists; otherwise HF cache / id."""
+        os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS", "1")
+        try:
+            from core.model_manager import resolve_whisper_model_path
+
+            model_ref = resolve_whisper_model_path(self.model_size)
+        except Exception:
+            model_ref = self.model_size
+        download_root = self.download_root
+        return model_ref, download_root
+
+    def transcribe(
+        self,
+        video_path: str,
+        beam_size: int = 5,
+        language: Optional[str] = "bn",
+        initial_prompt: Optional[str] = None,
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+        check_cancel: Optional[Callable[[], bool]] = None,
+        stream_callback: Optional[Callable[[int, str, str, str], None]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Transcribes audio with anti-hallucination, script locking, and code-switching preservation.
+        """
+        if not os.path.exists(video_path):
+            raise FileNotFoundError(f"Video file not found: {video_path}")
+
+        self.load_model(progress_callback=progress_callback)
+
+        if progress_callback:
+            progress_callback(0.05, f"Starting transcription for {Path(video_path).name}...")
+
+        # If language is 'auto' or 'Auto-Detect', pass None for auto detection
+        lang_param = None if (language in (None, "auto", "Auto-Detect")) else language
+
+        segments_generator, info = self.model.transcribe(
+            video_path,
+            beam_size=beam_size,
+            language=lang_param,
+            initial_prompt=initial_prompt,
+            vad_filter=True,
+            vad_parameters=dict(
+                min_silence_duration_ms=800,
+                speech_pad_ms=300,
+                threshold=0.35
+            ),
+            condition_on_previous_text=False,          # Prevents loop cascading
+            temperature=[0.0, 0.2, 0.4, 0.6, 0.8],     # Official fallback breaks out of repetition traps
+            compression_ratio_threshold=2.4,           # Drops repetitive noise
+            repetition_penalty=1.1,                    # Penalizes repeating tokens
+            no_repeat_ngram_size=3,                    # Prevents 3-gram loops
+            no_speech_threshold=0.6,                   # Standard silence threshold
+        )
+
+        total_duration = info.duration if info.duration > 0 else 1.0
+        detected_language = info.language
+        effective_lang = lang_param or detected_language or "bn"
+
+        segments_list = []
+        full_text_parts = []
+        timestamped_parts = []
+        garbage_count = 0
+
+        for segment in segments_generator:
+            if check_cancel and check_cancel():
+                raise InterruptedError("Transcription cancelled by user.")
+
+            raw_text = segment.text.strip()
+            
+            # Skip empty segments
+            if not raw_text:
+                continue
+
+            # POST-PROCESSING: Clean script hallucinations
+            clean_seg_text = clean_transcript_script(raw_text, effective_lang)
+            
+            # Skip garbage/hallucinated segments
+            if is_garbage_segment(clean_seg_text, effective_lang):
+                garbage_count += 1
+                continue
+
+            formatted_time = format_timestamp(segment.start)
+            formatted_end = format_timestamp(segment.end)
+
+            seg_data = {
+                "start": segment.start,
+                "end": segment.end,
+                "timestamp": formatted_time,
+                "text": clean_seg_text
+            }
+            segments_list.append(seg_data)
+            full_text_parts.append(clean_seg_text)
+            timestamped_parts.append(f"[{formatted_time}] {clean_seg_text}")
+
+            if stream_callback:
+                try:
+                    stream_callback(len(segments_list), formatted_time, formatted_end, clean_seg_text)
+                except Exception:
+                    pass
+
+            if progress_callback and total_duration > 0:
+                current_pct = min(0.95, 0.05 + 0.90 * (segment.end / total_duration))
+                progress_callback(current_pct, f"Transcribing [{formatted_time}]: {clean_seg_text[:40]}...")
+
+        if garbage_count > 0 and progress_callback:
+            progress_callback(0.96, f"🧹 Filtered {garbage_count} hallucinated/garbage segment(s)")
+
+        if progress_callback:
+            progress_callback(1.0, "Transcription completed successfully!")
+
+        full_text = " ".join(full_text_parts)
+        timestamped_text = "\n".join(timestamped_parts)
+
+        return {
+            "text": full_text,
+            "segments": segments_list,
+            "timestamped_text": timestamped_text,
+            "duration": total_duration,
+            "language": detected_language or language or "bn",
+            "device_used": self.device,
+            "garbage_segments_filtered": garbage_count,
+        }
+
+    def unload(self):
+        """Unload model from VRAM/RAM to free up resources."""
+        if self.model is not None:
+            del self.model
+            self.model = None
+            gc.collect()
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except ImportError:
+                pass

@@ -1,0 +1,3297 @@
+import os
+import sys
+import json
+import time
+import warnings
+import subprocess
+from datetime import datetime, date, time as dtime, timedelta, timezone
+from pathlib import Path
+from typing import List, Dict, Any, Optional
+
+def local_datetime_to_utc_iso(dt: datetime) -> str:
+    """Converts a local datetime to UTC ISO 8601 string (e.g. 2026-09-02T14:30:00Z) required by YouTube API."""
+    if dt.tzinfo is None:
+        local_dt = dt.astimezone()
+    else:
+        local_dt = dt
+    utc_dt = local_dt.astimezone(timezone.utc)
+    return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+def utc_iso_to_local_datetime(iso_str: str) -> datetime:
+    """Parses a UTC ISO string (e.g. 2026-09-02T14:30:00Z) and converts it to local system datetime."""
+    clean_iso = iso_str.strip()
+    if clean_iso.endswith("Z"):
+        clean_iso = clean_iso[:-1] + "+00:00"
+    dt = datetime.fromisoformat(clean_iso)
+    return dt.astimezone()
+
+def generate_recurring_schedule(
+    start_date: date,
+    upload_time: dtime,
+    selected_weekdays: list[int],
+    video_count: int,
+    interval_days: int = 1,
+    mode: str = "weekdays"
+) -> list[datetime]:
+    """
+    Computes a sequence of recurring release datetimes for batch YouTube video scheduling.
+    Supports weekly weekday recurring patterns (e.g. Every Friday, Weekend) and fixed day intervals.
+    """
+    schedules = []
+    if video_count <= 0:
+        return schedules
+
+    if mode == "interval":
+        curr_dt = datetime.combine(start_date, upload_time)
+        for _ in range(video_count):
+            schedules.append(curr_dt)
+            curr_dt += timedelta(days=max(1, interval_days))
+        return schedules
+
+    # Weekdays recurring mode
+    weekdays_set = set(selected_weekdays if selected_weekdays else [4]) # 4 = Friday
+    curr_date = start_date
+    while curr_date.weekday() not in weekdays_set:
+        curr_date += timedelta(days=1)
+
+    while len(schedules) < video_count:
+        if curr_date.weekday() in weekdays_set:
+            schedules.append(datetime.combine(curr_date, upload_time))
+        curr_date += timedelta(days=1)
+
+    return schedules
+
+# Suppress non-critical library deprecation warnings in desktop app
+warnings.filterwarnings("ignore", category=FutureWarning)
+warnings.filterwarnings("ignore", category=UserWarning)
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QDateTime, QDate, QTime, QSize
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QPixmap, QFont, QColor
+from PyQt6.QtWidgets import (
+    QApplication,
+    QMainWindow,
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QGridLayout,
+    QLabel,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QProgressBar,
+    QTextEdit,
+    QLineEdit,
+    QComboBox,
+    QCheckBox,
+    QRadioButton,
+    QButtonGroup,
+    QSpinBox,
+    QGroupBox,
+    QSplitter,
+    QFileDialog,
+    QMessageBox,
+    QTabWidget,
+    QHeaderView,
+    QFrame,
+    QStyleFactory,
+    QDateTimeEdit,
+    QDateEdit,
+    QTimeEdit,
+    QScrollArea,
+    QSizePolicy,
+    QDialog,
+    QStackedWidget,
+)
+
+# Add project root to sys.path
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from config import (
+    DEFAULT_WHISPER_MODEL,
+    DEFAULT_WHISPER_DEVICE,
+    DEFAULT_WHISPER_COMPUTE_TYPE,
+    AVAILABLE_WHISPER_MODELS,
+    AVAILABLE_COMPUTE_TYPES,
+    DEFAULT_BANGLA_ENGLISH_PROMPT,
+    DEFAULT_GROQ_MODEL,
+    PRIMARY_GROQ_KEY,
+    FALLBACK_GROQ_KEY,
+    CLIENT_SECRETS_FILE,
+    DEFAULT_AUTO_ATTACH_INTRO,
+    DEFAULT_INTRO_PATH,
+    DEFAULT_INTRO_DIR,
+    EXECUTION_MODE_LOCAL,
+    EXECUTION_MODE_CLOUD,
+    TUBEDESK_TRIAL_URL,
+)
+from core import (
+    VideoTranscriber,
+    SEOGenerator,
+    scan_directory_for_videos,
+    natural_sort_key,
+    safe_rename_video,
+    export_seo_metadata,
+    organize_video_bundle,
+    generate_ai_thumbnail,
+    generate_pollinations_thumbnail,
+    generate_branded_fallback_thumbnail,
+    YouTubeUploader,
+    scan_processed_bundle_folders,
+    find_intro_split_point,
+    merge_intro_with_video,
+    get_video_metadata,
+    adjust_transcript_timestamps_for_intro,
+    is_nvenc_available,
+)
+from core.chatgpt_thumbnail import _find_character_image
+from core.system_monitor import get_system_stats
+from ui.theme import stylesheet_for, APP_NAME, APP_SUBTITLE
+from ui.shell import (
+    build_top_bar,
+    build_nav_rail,
+    build_status_bar,
+    set_nav_active,
+    update_channel_chip,
+    update_cloud_status_label,
+    WORKSPACES,
+)
+from core.provider_router import (
+    transcribe_for_mode,
+    generate_seo_for_mode,
+    generate_thumbnail_for_mode,
+)
+from core.cloud_client import (
+    CloudAPIError,
+    estimate_queue_credits,
+    format_account_badge,
+    format_cloud_tooltip,
+    format_cost_receipt,
+    format_engine_banner,
+    format_pricing_reference,
+)
+from core.user_settings import (
+    load_user_settings,
+    save_user_settings,
+    mask_api_key,
+    get_execution_mode,
+)
+from ui.views import (
+    build_queue_workspace,
+    build_seo_workspace,
+    build_publish_workspace,
+    build_insights_workspace,
+    build_settings_workspace,
+)
+
+# ==============================================================================
+# 🎨 ULTRA-PREMIUM MODERN RESPONSIVE STYLESHEETS (Light & Dark Modes)
+# Stylesheets live in ui/theme.py (Spectrum-inspired design system)
+
+# ==============================================================================
+# BACKGROUND WORKER THREADS
+# ==============================================================================
+
+class ProcessingWorker(QThread):
+    progress_signal = pyqtSignal(float, str)
+    log_signal = pyqtSignal(str, str)
+    video_done_signal = pyqtSignal(dict)
+    queue_done_signal = pyqtSignal()
+    error_signal = pyqtSignal(str, str)
+    # Cloud billing/auth errors — consumed ONLY on the GUI thread (never open QWidgets here)
+    cloud_error_signal = pyqtSignal(int, str)
+
+    def __init__(
+        self,
+        video_queue: List[Dict[str, Any]],
+        workflow_mode: str,
+        whisper_model: str,
+        whisper_device: str,
+        whisper_compute_type: str,
+        language_choice: str,
+        groq_keys: List[str],
+        groq_model: str,
+        auto_bundle: bool,
+        auto_rename: bool,
+        auto_export: bool,
+        auto_thumbnail: bool,
+        thumbnail_engine: str = "ChatGPT",
+        show_browser: bool = False,
+        custom_instructions: str = "",
+        character_image_path: Optional[str] = None,
+        auto_attach_intro: bool = False,
+        intro_video_path: Optional[str] = None,
+        intro_trigger_phrases: Optional[List[str]] = None,
+        execution_mode: str = EXECUTION_MODE_LOCAL,
+        tubedesk_api_key: str = "",
+        cloud_url: Optional[str] = None,
+        auto_upload_captions: bool = False,
+    ):
+        super().__init__()
+        self.video_queue = video_queue
+        self.workflow_mode = workflow_mode
+        self.whisper_model = whisper_model
+        self.whisper_device = whisper_device
+        self.whisper_compute_type = whisper_compute_type
+        self.language_choice = language_choice
+        self.groq_keys = groq_keys
+        self.groq_model = groq_model
+        self.auto_bundle = auto_bundle
+        self.auto_rename = auto_rename
+        self.auto_export = auto_export
+        self.auto_thumbnail = auto_thumbnail
+        self.thumbnail_engine = thumbnail_engine
+        self.show_browser = show_browser
+        self.custom_instructions = custom_instructions
+        self.character_image_path = character_image_path
+        self.auto_attach_intro = auto_attach_intro
+        self.intro_video_path = intro_video_path
+        self.intro_trigger_phrases = intro_trigger_phrases
+        self.execution_mode = execution_mode or EXECUTION_MODE_LOCAL
+        self.tubedesk_api_key = tubedesk_api_key or ""
+        self.cloud_url = cloud_url
+        self.auto_upload_captions = bool(auto_upload_captions)
+        self._is_cancelled = False
+        self._last_cloud_error: Optional[Exception] = None
+
+    def cancel(self):
+        self._is_cancelled = True
+
+    def run(self):
+        total_videos = len(self.video_queue)
+        if total_videos == 0:
+            self.log_signal.emit("Queue is empty. No videos to process.", "warning")
+            return
+
+        self.log_signal.emit(f"🚀 Starting queue processing for {total_videos} video(s)...", "info")
+
+        transcriber = None
+        seo_gen = None
+        uploader = None
+
+        if "Auto-Pilot" in self.workflow_mode:
+            uploader = YouTubeUploader()
+
+        for idx, video in enumerate(self.video_queue):
+            if self._is_cancelled:
+                self.log_signal.emit("⏹️ Queue processing stopped by user.", "warning")
+                break
+
+            video_path = video["path"]
+            file_name = video["name"]
+            orig_idx = video.get("queue_index", idx)
+            raw_title = Path(video_path).stem.replace("_", " ").replace("-", " ")
+
+            lang_arg = None
+            prompt_arg = None
+
+            if "Banglish" in self.language_choice or (
+                "Bangla" in self.language_choice and "English" not in self.language_choice
+            ):
+                lang_arg = "bn"
+                prompt_arg = f"{DEFAULT_BANGLA_ENGLISH_PROMPT} Topic: {raw_title}."
+            elif "English" in self.language_choice and "Bangla" not in self.language_choice:
+                lang_arg = "en"
+                prompt_arg = f"Clear spoken tutorial or commentary. Topic: {raw_title}."
+            elif "Auto-Detect" in self.language_choice:
+                lang_arg = None
+                prompt_arg = None
+
+            self.log_signal.emit(f"\n==================================================", "info")
+            self.log_signal.emit(f"📹 Processing [{idx+1}/{total_videos}]: {file_name}", "info")
+            self.progress_signal.emit((idx / total_videos), f"Processing {file_name}...")
+
+            try:
+                if self._is_cancelled:
+                    self.log_signal.emit("⏹️ Processing cancelled by user.", "warning")
+                    break
+
+                t0 = time.time()
+                cloud_mode = self.execution_mode == EXECUTION_MODE_CLOUD
+                if cloud_mode:
+                    self.log_signal.emit("☁️ Transcribing via TubeDesk Cloud (compressed audio upload)…", "info")
+                else:
+                    self.log_signal.emit(
+                        f"🎙️ Transcribing audio ({self.whisper_device.upper()} / {self.whisper_compute_type})...",
+                        "info",
+                    )
+
+                def _step_progress(pct, msg):
+                    overall_pct = (idx / total_videos) + (pct / total_videos) * 0.5
+                    self.progress_signal.emit(overall_pct, msg)
+                    tag = "[Cloud]" if cloud_mode else "[Whisper]"
+                    self.log_signal.emit(f"{tag} {msg}", "info")
+
+                def _live_stream(seg_idx, start_t, end_t, text):
+                    preview = (text[:45] + "...") if len(text) > 45 else text
+                    self.log_signal.emit(f"└─ Transcribing [{start_t}]: {preview}", "info")
+
+                transcript_result, transcriber = transcribe_for_mode(
+                    mode=self.execution_mode,
+                    video_path=video_path,
+                    whisper_model=self.whisper_model,
+                    whisper_device=self.whisper_device,
+                    whisper_compute_type=self.whisper_compute_type,
+                    language=lang_arg,
+                    initial_prompt=prompt_arg,
+                    tubedesk_api_key=self.tubedesk_api_key,
+                    cloud_url=self.cloud_url,
+                    progress_callback=_step_progress,
+                    check_cancel=lambda: self._is_cancelled,
+                    stream_callback=_live_stream if not cloud_mode else None,
+                    transcriber=transcriber,
+                )
+
+                t_dur = time.time() - t0
+                self.log_signal.emit(f"✅ Transcription completed in {t_dur:.1f}s!", "success")
+                if cloud_mode:
+                    self.log_signal.emit(
+                        format_cost_receipt(
+                            job_title=file_name,
+                            action="transcribe",
+                            credits_charged=transcript_result.get("credits_charged"),
+                            credits_remaining=transcript_result.get("credits_remaining"),
+                        ),
+                        "info",
+                    )
+
+                if self._is_cancelled:
+                    break
+
+                # 1.5. Automated Intro Merger (NVIDIA GPU NVENC Acceleration)
+                if self.auto_attach_intro and self.intro_video_path and os.path.exists(self.intro_video_path):
+                    self.log_signal.emit("🎬 [Intro Merger] Scanning first 300s of transcript for trigger phrase...", "info")
+                    segments = transcript_result.get("segments", [])
+                    split_t, matched_phrase, matched_seg = find_intro_split_point(
+                        segments, trigger_phrases=self.intro_trigger_phrases
+                    )
+
+                    if matched_phrase:
+                        self.log_signal.emit(
+                            f"🎯 Trigger phrase '{matched_phrase}' found at {matched_seg.get('timestamp', '00:00')}! "
+                            f"Splitting video at {split_t:.2f}s to insert intro...",
+                            "success"
+                        )
+                    else:
+                        self.log_signal.emit(
+                            "ℹ️ No trigger phrase found in first 300s. Prepending intro at 00:00 (beginning)...",
+                            "info"
+                        )
+
+                    def _intro_progress(pct, msg):
+                        overall_pct = (idx / total_videos) + (0.50 / total_videos) + (pct * 0.15 / total_videos)
+                        self.progress_signal.emit(overall_pct, msg)
+                        self.log_signal.emit(f"[Intro Merger] {msg}", "info")
+
+                    v_p = Path(video_path)
+                    merged_dest = str(v_p.parent / f"{v_p.stem}_with_intro{v_p.suffix}")
+
+                    merge_ok, merge_out, merge_info = merge_intro_with_video(
+                        main_video_path=video_path,
+                        intro_video_path=self.intro_video_path,
+                        split_timestamp=split_t,
+                        output_path=merged_dest,
+                        use_nvenc=True,
+                        progress_callback=_intro_progress
+                    )
+
+                    if merge_ok and os.path.exists(merge_out):
+                        self.log_signal.emit(
+                            f"⚡ Intro merged successfully! (Mode: {merge_info.get('mode')}, Encoder: {merge_info.get('encoder')})",
+                            "success"
+                        )
+                        video_path = merge_out
+                        file_name = Path(merge_out).name
+
+                        # Sync transcript timestamps with intro duration so SEO description chapters match
+                        intro_dur = merge_info.get("intro_duration", 0.0)
+                        if intro_dur > 0:
+                            transcript_result = adjust_transcript_timestamps_for_intro(
+                                transcript_result, split_t, intro_dur
+                            )
+                    else:
+                        self.log_signal.emit(f"⚠️ Intro merge notice: {merge_out}. Continuing with original video.", "warning")
+
+                if self._is_cancelled:
+                    break
+
+                # 2. AI SEO Generation (Local Groq or TubeDesk Cloud)
+                if cloud_mode:
+                    self.log_signal.emit("🧠 Generating SEO via TubeDesk Cloud…", "info")
+                else:
+                    self.log_signal.emit(f"🧠 Querying Groq LLM ({self.groq_model}) for SEO metadata...", "info")
+                self.progress_signal.emit((idx / total_videos) + (0.68 / total_videos), f"SEO Generation: {file_name}...")
+
+                def _seo_progress(pct, msg):
+                    self.log_signal.emit(f"[SEO] {msg}", "info")
+
+                seo_result, seo_gen = generate_seo_for_mode(
+                    mode=self.execution_mode,
+                    filename=file_name,
+                    timestamped_transcript=transcript_result.get(
+                        "timestamped_text", transcript_result.get("text", "")
+                    ),
+                    video_duration_seconds=transcript_result.get("duration", 0),
+                    extra_instructions=self.custom_instructions,
+                    groq_keys=self.groq_keys,
+                    groq_model=self.groq_model,
+                    language=lang_arg,
+                    tubedesk_api_key=self.tubedesk_api_key,
+                    cloud_url=self.cloud_url,
+                    seo_gen=seo_gen,
+                    progress_callback=_seo_progress,
+                )
+
+                seo_title = seo_result.get("title", raw_title)
+                self.log_signal.emit(f"✨ SEO Title: {seo_title}", "success")
+                if cloud_mode:
+                    self.log_signal.emit(
+                        format_cost_receipt(
+                            job_title=file_name,
+                            action="seo",
+                            credits_charged=seo_result.get("credits_charged"),
+                            credits_remaining=seo_result.get("credits_remaining"),
+                        ),
+                        "info",
+                    )
+
+                # 3. File Organization & Renaming
+                final_video_path = video_path
+                target_folder = str(Path(video_path).parent)
+
+                if self.auto_bundle:
+                    self.log_signal.emit("📦 Organizing video into dedicated bundle folder...", "info")
+                    bundle_res = organize_video_bundle(
+                        video_path=video_path,
+                        seo_title=seo_title,
+                        seo_data=seo_result,
+                        transcript_data=transcript_result,
+                        auto_rename=self.auto_rename,
+                        auto_export=self.auto_export
+                    )
+                    final_video_path = bundle_res["video_path"]
+                    target_folder = bundle_res["bundle_folder"]
+                    self.log_signal.emit(f"📁 Video Bundle organized at: {Path(target_folder).name}", "success")
+                elif self.auto_export:
+                    self.log_signal.emit("📝 Exporting metadata files...", "info")
+                    export_seo_metadata(output_dir=target_folder, base_filename=Path(video_path).stem, seo_data=seo_result)
+
+                caption_info = {}
+                try:
+                    from core.subtitle_exporter import write_caption_files
+
+                    caption_info = write_caption_files(target_folder, transcript_result)
+                    self.log_signal.emit(
+                        f"📝 Captions saved: captions.srt / captions.vtt ({caption_info.get('language') or 'en'})",
+                        "success",
+                    )
+                except Exception as cap_err:
+                    self.log_signal.emit(f"⚠️ Caption export notice: {cap_err}", "warning")
+
+                # 4. AI Thumbnail Generation
+                thumbnail_image_path = ""
+                if self.auto_thumbnail:
+                    prompt = seo_result.get("thumbnail_prompt", "")
+                    if prompt:
+                        self.log_signal.emit(f"🎨 Generating AI Thumbnail via {self.thumbnail_engine}...", "info")
+                        
+                        def _thumb_progress(pct, msg):
+                            sub_pct = (idx / total_videos) + 0.8 / total_videos + (pct * 0.2 / total_videos)
+                            self.progress_signal.emit(sub_pct, msg)
+                            self.log_signal.emit(f"[Thumbnail] {msg}", "info")
+
+                        thumb_dest = str(Path(target_folder) / f"{Path(final_video_path).stem}_thumbnail.jpg")
+
+                        try:
+                            thumb_ok, thumb_msg = generate_thumbnail_for_mode(
+                                mode=self.execution_mode,
+                                seo_title=seo_title,
+                                thumbnail_prompt=prompt,
+                                output_path=thumb_dest,
+                                engine_choice=self.thumbnail_engine,
+                                headless=not self.show_browser,
+                                character_image_path=self.character_image_path,
+                                tubedesk_api_key=self.tubedesk_api_key,
+                                cloud_url=self.cloud_url,
+                                progress_callback=_thumb_progress,
+                            )
+                        except CloudAPIError as cloud_thumb_err:
+                            self._last_cloud_error = cloud_thumb_err
+                            thumb_ok, thumb_msg = False, str(cloud_thumb_err)
+
+                        if thumb_ok and os.path.exists(thumb_dest) and os.path.getsize(thumb_dest) > 1000:
+                            thumbnail_image_path = thumb_dest
+                            size_kb = os.path.getsize(thumb_dest) // 1024
+                            self.log_signal.emit(f"🖼️ Thumbnail saved: {Path(thumb_dest).name} ({size_kb} KB)", "success")
+                            if cloud_mode:
+                                receipt = getattr(generate_thumbnail_for_mode, "last_receipt", None) or {}
+                                self.log_signal.emit(
+                                    format_cost_receipt(
+                                        job_title=file_name,
+                                        action="thumbnail",
+                                        credits_charged=receipt.get("credits_charged"),
+                                        credits_remaining=receipt.get("credits_remaining"),
+                                    ),
+                                    "info",
+                                )
+                        else:
+                            # Local engines: multi-tier fallback. Cloud auth/billing errors surface to UI.
+                            if cloud_mode and self._last_cloud_error and getattr(
+                                self._last_cloud_error, "status_code", 0
+                            ) in (401, 402, 429):
+                                raise self._last_cloud_error
+                            self.log_signal.emit(
+                                f"⚠️ Primary thumbnail attempt ended ({thumb_msg}). Running fallback generator...",
+                                "warning",
+                            )
+                            fb_ok, fb_path = generate_pollinations_thumbnail(
+                                prompt=prompt,
+                                output_path=thumb_dest,
+                                timeout=45,
+                                progress_callback=_thumb_progress,
+                                fallback_title=seo_title or prompt,
+                                character_image_path=self.character_image_path,
+                            )
+                            if fb_ok and os.path.exists(thumb_dest) and os.path.getsize(thumb_dest) > 1000:
+                                thumbnail_image_path = thumb_dest
+                                size_kb = os.path.getsize(thumb_dest) // 1024
+                                self.log_signal.emit(
+                                    f"🖼️ Fallback Thumbnail successfully saved: {Path(thumb_dest).name} ({size_kb} KB)",
+                                    "success",
+                                )
+                            else:
+                                self.log_signal.emit(
+                                    "🎨 Generating high-definition branded thumbnail locally...",
+                                    "info",
+                                )
+                                loc_ok, loc_path = generate_branded_fallback_thumbnail(
+                                    title=seo_title or prompt,
+                                    output_path=thumb_dest,
+                                    character_image_path=self.character_image_path,
+                                )
+                                if loc_ok and os.path.exists(thumb_dest) and os.path.getsize(thumb_dest) > 1000:
+                                    thumbnail_image_path = thumb_dest
+                                    size_kb = os.path.getsize(thumb_dest) // 1024
+                                    self.log_signal.emit(
+                                        f"🖼️ Branded Fallback Thumbnail saved: {Path(thumb_dest).name} ({size_kb} KB)",
+                                        "success",
+                                    )
+                                else:
+                                    self.log_signal.emit(
+                                        f"⚠️ Thumbnail generation notice: {loc_path or fb_path or thumb_msg}",
+                                        "warning",
+                                    )
+
+                if "Auto-Pilot" in self.workflow_mode and uploader:
+                    self.log_signal.emit("🚀 Auto-Pilot: Uploading to YouTube...", "info")
+                    
+                    def _upload_cb(pct, msg):
+                        self.log_signal.emit(f"[YouTube Upload] {msg}", "info")
+
+                    try:
+                        upload_res = uploader.upload_video(
+                            video_path=final_video_path,
+                            title=seo_title,
+                            description=seo_result.get("description", ""),
+                            tags=seo_result.get("tags", ""),
+                            privacy_status="private",
+                            thumbnail_path=thumbnail_image_path,
+                            progress_callback=_upload_cb,
+                            captions_path=caption_info.get("srt") or "",
+                            caption_language=caption_info.get("language")
+                            or (transcript_result.get("language") if isinstance(transcript_result, dict) else "en"),
+                            upload_captions=bool(self.auto_upload_captions),
+                        )
+                        self.log_signal.emit(f"🎉 Auto-Pilot Upload Succeeded: {upload_res['video_url']}", "success")
+                    except Exception as yt_err:
+                        self.log_signal.emit(f"❌ Auto-Pilot Upload Failed: {str(yt_err)}", "error")
+
+                result_payload = {
+                    "video_index": orig_idx,
+                    "original_path": video_path,
+                    "final_video_path": final_video_path,
+                    "bundle_folder": target_folder,
+                    "filename": file_name,
+                    "transcript": transcript_result,
+                    "seo": seo_result,
+                    "thumbnail_image": thumbnail_image_path,
+                    "captions_srt": caption_info.get("srt") or "",
+                    "captions_vtt": caption_info.get("vtt") or "",
+                    "caption_language": caption_info.get("language") or "en",
+                    "status": "Success"
+                }
+
+                self.video_done_signal.emit(result_payload)
+
+            except CloudAPIError as e:
+                self._last_cloud_error = e
+                err_msg = str(e)
+                self.log_signal.emit(f"❌ Cloud error on '{file_name}': {err_msg}", "error")
+                # Emit to GUI thread — dialogs must not be constructed inside this QThread
+                self.cloud_error_signal.emit(int(e.status_code or 0), err_msg)
+                self.error_signal.emit(file_name, f"CLOUD:{e.status_code}:{err_msg}")
+                payload = {
+                    "video_index": orig_idx,
+                    "original_path": video_path,
+                    "final_video_path": video_path,
+                    "bundle_folder": str(Path(video_path).parent),
+                    "filename": file_name,
+                    "transcript": {},
+                    "seo": {},
+                    "status": f"Failed: {err_msg}",
+                }
+                self.video_done_signal.emit(payload)
+            except Exception as e:
+                err_msg = str(e)
+                self.log_signal.emit(f"❌ Error processing '{file_name}': {err_msg}", "error")
+                self.error_signal.emit(file_name, err_msg)
+                payload = {
+                    "video_index": orig_idx,
+                    "original_path": video_path,
+                    "final_video_path": video_path,
+                    "bundle_folder": str(Path(video_path).parent),
+                    "filename": file_name,
+                    "transcript": {},
+                    "seo": {},
+                    "status": f"Failed: {err_msg}"
+                }
+                self.video_done_signal.emit(payload)
+
+        self.progress_signal.emit(1.0, "Queue processing finished.")
+        self.log_signal.emit("🎉 Processing cycle finished.", "info")
+        self.queue_done_signal.emit()
+
+
+class YouTubeAuthWorker(QThread):
+    finished_signal = pyqtSignal(bool, str)
+
+    def __init__(self, uploader: YouTubeUploader, secrets_path: Optional[str] = None):
+        super().__init__()
+        self.uploader = uploader
+        self.secrets_path = secrets_path
+
+    def run(self):
+        ok, msg = self.uploader.authenticate(manual_secrets_path=self.secrets_path, silent_only=False)
+        self.finished_signal.emit(ok, msg)
+
+
+class PublishPackWorker(QThread):
+    progress_signal = pyqtSignal(str)
+    finished_signal = pyqtSignal(bool, str)
+
+    def __init__(self, items: List[Dict[str, Any]], auto_fix_chapters: bool = False):
+        super().__init__()
+        self.items = items
+        self.auto_fix_chapters = auto_fix_chapters
+
+    def run(self):
+        from core.publish_pack import export_publish_pack
+
+        folders = []
+        try:
+            for item in self.items:
+                result = export_publish_pack(
+                    item,
+                    auto_fix_chapters=self.auto_fix_chapters,
+                    progress=lambda msg: self.progress_signal.emit(msg),
+                )
+                folders.append(result.get("folder") or "")
+            self.finished_signal.emit(True, "\n".join(folders) or "Publish Pack exported.")
+        except Exception as exc:
+            self.finished_signal.emit(False, str(exc))
+
+
+class YouTubeUploadWorker(QThread):
+    progress_signal = pyqtSignal(float, str)
+    log_signal = pyqtSignal(str, str)
+    item_done_signal = pyqtSignal(int, dict)
+    queue_done_signal = pyqtSignal()
+    error_signal = pyqtSignal(str, str)
+
+    def __init__(self, upload_queue: List[Dict[str, Any]]):
+        super().__init__()
+        self.upload_queue = upload_queue
+        self._is_cancelled = False
+        self.uploader = YouTubeUploader()
+
+    def cancel(self):
+        self._is_cancelled = True
+
+    def run(self):
+        total = len(self.upload_queue)
+        if total == 0:
+            self.log_signal.emit("No items in YouTube upload queue.", "warning")
+            return
+
+        self.log_signal.emit(f"🚀 Initiating YouTube batch upload for {total} video(s)...", "info")
+
+        for idx, item in enumerate(self.upload_queue):
+            if self._is_cancelled:
+                self.log_signal.emit("⏹️ YouTube upload stopped by user.", "warning")
+                break
+
+            video_path = item["video_path"]
+            title = item["title"]
+            desc = item.get("description", "")
+            tags = item.get("tags", "")
+            privacy = item.get("privacy", "private")
+            publish_iso = item.get("publish_at_iso", None)
+            thumb_path = item.get("thumbnail_path", "")
+
+            self.log_signal.emit(f"\n▶️ Uploading [{idx+1}/{total}]: {title}", "info")
+            
+            def _chunk_cb(pct, msg):
+                overall = (idx / total) + (pct / total)
+                self.progress_signal.emit(overall, msg)
+
+            try:
+                res = self.uploader.upload_video(
+                    video_path=video_path,
+                    title=title,
+                    description=desc,
+                    tags=tags,
+                    privacy_status=privacy,
+                    publish_at_iso=publish_iso,
+                    thumbnail_path=thumb_path,
+                    playlist_id=item.get("playlist_id", None),
+                    progress_callback=_chunk_cb,
+                    check_cancel=lambda: self._is_cancelled,
+                    made_for_kids=bool(item.get("made_for_kids")),
+                    contains_synthetic_media=bool(item.get("contains_synthetic_media")),
+                    captions_path=item.get("captions_srt") or "",
+                    caption_language=item.get("caption_language") or "",
+                    upload_captions=bool(item.get("upload_captions")),
+                )
+                pl_id = item.get("playlist_id")
+                pl_msg = ""
+                if pl_id:
+                    if res.get("playlist_added"):
+                        pl_msg = " [📁 Added to Playlist]"
+                    else:
+                        pl_err = res.get("playlist_error", "Scope / Permissions error")
+                        pl_msg = f" [⚠️ Playlist Failed: {pl_err[:60]}]"
+                self.log_signal.emit(f"✅ Upload Complete{pl_msg}: {res['video_url']}", "success" if (res.get("playlist_added") or not pl_id) else "warning")
+                self.item_done_signal.emit(idx, res)
+            except InterruptedError:
+                self.log_signal.emit(f"⏹️ Cancelled upload of '{title}'", "warning")
+                break
+            except Exception as e:
+                err_str = str(e)
+                self.log_signal.emit(f"❌ Upload Failed for '{title}': {err_str}", "error")
+                self.error_signal.emit(title, err_str)
+                self.item_done_signal.emit(idx, {"success": False, "error": err_str})
+
+        self.progress_signal.emit(1.0, "YouTube Upload Cycle Finished.")
+        self.queue_done_signal.emit()
+
+
+# ==============================================================================
+# SMART RECURRING AUTO-SCHEDULER DIALOG
+# ==============================================================================
+
+class SmartAutoSchedulerDialog(QDialog):
+    """
+    Ultra-modern, intelligent modal dialog for automating batch YouTube video release schedules.
+    Calculates recurring weekly release slots (e.g. Every Friday, Weekend 2x, Mon-Wed-Fri, Custom),
+    fixed day intervals, prime-time upload time alignment, and provides live sequence preview.
+    """
+    def __init__(self, parent=None, video_count: int = 0):
+        super().__init__(parent)
+        self.setWindowTitle("⚡ Smart Recurring YouTube Auto-Scheduler")
+        self.resize(590, 680)
+        self.video_count = video_count
+        self.generated_schedules: List[datetime] = []
+        self._init_ui()
+        self._update_preview()
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        layout.setContentsMargins(20, 20, 20, 20)
+
+        # 1. Header Card
+        header = QLabel(f"⚡ Batch Auto-Scheduler ({self.video_count} Video{'s' if self.video_count != 1 else ''} in Queue)")
+        header.setStyleSheet("font-size: 16px; font-weight: 800; color: #4f46e5;")
+        layout.addWidget(header)
+
+        sub = QLabel("Automatically calculate and distribute recurring release dates and prime-time upload slots across your queue.")
+        sub.setWordWrap(True)
+        sub.setStyleSheet("color: #64748b; font-size: 12px; margin-bottom: 2px;")
+        layout.addWidget(sub)
+
+        # 2. Preset Quick-Select Toolbar
+        preset_group = QGroupBox("🚀 1-Click Quick Schedule Presets")
+        preset_layout = QHBoxLayout(preset_group)
+        preset_layout.setSpacing(6)
+
+        btn_preset_fri = QPushButton("📅 Every Friday")
+        btn_preset_fri.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_preset_fri.clicked.connect(lambda: self._apply_preset("fri"))
+        preset_layout.addWidget(btn_preset_fri)
+
+        btn_preset_wknd = QPushButton("🌟 Fri & Sat (Weekend)")
+        btn_preset_wknd.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_preset_wknd.clicked.connect(lambda: self._apply_preset("weekend"))
+        preset_layout.addWidget(btn_preset_wknd)
+
+        btn_preset_mwf = QPushButton("📅 Mon-Wed-Fri (3x)")
+        btn_preset_mwf.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_preset_mwf.clicked.connect(lambda: self._apply_preset("mwf"))
+        preset_layout.addWidget(btn_preset_mwf)
+
+        btn_preset_daily = QPushButton("🚀 Daily Uploads")
+        btn_preset_daily.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_preset_daily.clicked.connect(lambda: self._apply_preset("daily"))
+        preset_layout.addWidget(btn_preset_daily)
+
+        layout.addWidget(preset_group)
+
+        # 3. Mode Selection
+        mode_group = QGroupBox("🗓️ Schedule Pattern & Days")
+        mode_layout = QVBoxLayout(mode_group)
+        mode_layout.setSpacing(10)
+
+        self.radio_weekdays = QRadioButton("Weekly Recurring Days (e.g. Every Friday, Saturday, etc.)")
+        self.radio_weekdays.setChecked(True)
+        self.radio_weekdays.toggled.connect(self._on_mode_toggled)
+        mode_layout.addWidget(self.radio_weekdays)
+
+        # Days of the week checkboxes container
+        self.days_widget = QWidget()
+        days_layout = QHBoxLayout(self.days_widget)
+        days_layout.setContentsMargins(15, 0, 0, 0)
+        days_layout.setSpacing(6)
+        self.day_checkboxes = {}
+        day_names = [("Mon", 0), ("Tue", 1), ("Wed", 2), ("Thu", 3), ("Fri", 4), ("Sat", 5), ("Sun", 6)]
+        for label, day_idx in day_names:
+            chk = QCheckBox(label)
+            chk.setCursor(Qt.CursorShape.PointingHandCursor)
+            if day_idx == 4:  # Friday default
+                chk.setChecked(True)
+            chk.stateChanged.connect(self._update_preview)
+            self.day_checkboxes[day_idx] = chk
+            days_layout.addWidget(chk)
+        mode_layout.addWidget(self.days_widget)
+
+        # Interval mode radio
+        interval_row = QHBoxLayout()
+        self.radio_interval = QRadioButton("Fixed Interval:")
+        self.radio_interval.toggled.connect(self._on_mode_toggled)
+        interval_row.addWidget(self.radio_interval)
+
+        self.spin_interval = QSpinBox()
+        self.spin_interval.setRange(1, 90)
+        self.spin_interval.setValue(2)
+        self.spin_interval.setSuffix(" Day(s)")
+        self.spin_interval.setEnabled(False)
+        self.spin_interval.valueChanged.connect(self._update_preview)
+        interval_row.addWidget(self.spin_interval)
+        interval_row.addStretch()
+
+        mode_layout.addLayout(interval_row)
+        layout.addWidget(mode_group)
+
+        # 4. Start Date & Upload Time Configuration
+        timing_group = QGroupBox("⏰ Starting Date & Prime-Time Upload Slot")
+        timing_layout = QGridLayout(timing_group)
+        timing_layout.setHorizontalSpacing(14)
+        timing_layout.setVerticalSpacing(10)
+
+        timing_layout.addWidget(QLabel("📅 Starting Date:"), 0, 0)
+        self.dt_start_date = QDateEdit()
+        self.dt_start_date.setCalendarPopup(True)
+        self.dt_start_date.setDisplayFormat("yyyy-MM-dd (dddd)")
+        now_dt = datetime.now()
+        self.dt_start_date.setDate(QDate(now_dt.year, now_dt.month, now_dt.day))
+        self.dt_start_date.dateChanged.connect(self._update_preview)
+        timing_layout.addWidget(self.dt_start_date, 0, 1)
+
+        timing_layout.addWidget(QLabel("⏰ Upload Time (12h AM/PM):"), 1, 0)
+        self.time_picker = QTimeEdit()
+        self.time_picker.setDisplayFormat("hh:mm AP")
+        self.time_picker.setTime(QTime(20, 0))  # Default 08:00 PM
+        self.time_picker.timeChanged.connect(self._update_preview)
+        timing_layout.addWidget(self.time_picker, 1, 1)
+
+        layout.addWidget(timing_group)
+
+        # 5. Live Schedule Preview Card
+        preview_group = QGroupBox("📋 Live Interactive Schedule Sequence Preview")
+        preview_layout = QVBoxLayout(preview_group)
+        self.txt_preview = QTextEdit()
+        self.txt_preview.setReadOnly(True)
+        self.txt_preview.setFixedHeight(140)
+        self.txt_preview.setStyleSheet("font-family: 'Consolas', monospace; font-size: 12px; background: #0f172a; color: #38bdf8;")
+        preview_layout.addWidget(self.txt_preview)
+        layout.addWidget(preview_group)
+
+        # 6. Action Buttons
+        btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(10)
+
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cancel.clicked.connect(self.reject)
+        btn_layout.addWidget(self.btn_cancel)
+
+        self.btn_apply = QPushButton(f"⚡ Apply Schedule to All {self.video_count} Video(s)")
+        self.btn_apply.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_apply.setStyleSheet("background: #4f46e5; color: white; font-weight: 700; padding: 8px 16px;")
+        self.btn_apply.clicked.connect(self.accept)
+        btn_layout.addWidget(self.btn_apply)
+
+        layout.addLayout(btn_layout)
+
+    def _on_mode_toggled(self):
+        is_weekdays = self.radio_weekdays.isChecked()
+        self.days_widget.setEnabled(is_weekdays)
+        self.spin_interval.setEnabled(not is_weekdays)
+        self._update_preview()
+
+    def _apply_preset(self, preset: str):
+        self.radio_weekdays.setChecked(True)
+        for chk in self.day_checkboxes.values():
+            chk.blockSignals(True)
+            chk.setChecked(False)
+
+        if preset == "fri":
+            self.day_checkboxes[4].setChecked(True) # Friday
+        elif preset == "weekend":
+            self.day_checkboxes[4].setChecked(True) # Friday
+            self.day_checkboxes[5].setChecked(True) # Saturday
+        elif preset == "mwf":
+            self.day_checkboxes[0].setChecked(True) # Mon
+            self.day_checkboxes[2].setChecked(True) # Wed
+            self.day_checkboxes[4].setChecked(True) # Fri
+        elif preset == "daily":
+            for chk in self.day_checkboxes.values():
+                chk.setChecked(True)
+
+        for chk in self.day_checkboxes.values():
+            chk.blockSignals(False)
+
+        self._update_preview()
+
+    def _update_preview(self):
+        mode = "weekdays" if self.radio_weekdays.isChecked() else "interval"
+        selected_days = [idx for idx, chk in self.day_checkboxes.items() if chk.isChecked()]
+        q_date = self.dt_start_date.date()
+        q_time = self.time_picker.time()
+        start_d = datetime(q_date.year(), q_date.month(), q_date.day()).date()
+        upload_t = datetime(2000, 1, 1, q_time.hour(), q_time.minute()).time()
+
+        count = max(1, self.video_count)
+        self.generated_schedules = generate_recurring_schedule(
+            start_date=start_d,
+            upload_time=upload_t,
+            selected_weekdays=selected_days,
+            video_count=count,
+            interval_days=self.spin_interval.value(),
+            mode=mode
+        )
+
+        lines = []
+        for i, dt in enumerate(self.generated_schedules[:20]):
+            lines.append(f"🎬 Video #{i+1:02d}: {dt.strftime('%A, %b %d, %Y at %I:%M %p')}")
+
+        if len(self.generated_schedules) > 20:
+            lines.append(f"... and {len(self.generated_schedules) - 20} more video(s)")
+
+        if self.generated_schedules:
+            span_days = (self.generated_schedules[-1].date() - self.generated_schedules[0].date()).days
+            lines.append(f"\n📊 Total Span: {len(self.generated_schedules)} video(s) spanning {span_days} days (Ends {self.generated_schedules[-1].strftime('%a, %b %d, %Y')})")
+
+        self.txt_preview.setPlainText("\n".join(lines))
+
+
+# ==============================================================================
+# MAIN DESKTOP APPLICATION WINDOW (RESPONSIVE & DYNAMIC FLUID LAYOUT)
+# ==============================================================================
+
+
+class DesktopMainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("TubeDesk — YouTube Automation")
+        self.resize(1440, 900)
+        self.setMinimumSize(1100, 700)
+        self.setAcceptDrops(True)
+
+        self.video_queue: List[Dict[str, Any]] = []
+        self.processed_results: Dict[int, Dict[str, Any]] = {}
+        self.youtube_upload_items: List[Dict[str, Any]] = []
+        self.channel_playlists: List[Dict[str, Any]] = []
+        self.worker: Optional[ProcessingWorker] = None
+        self.upload_worker: Optional[YouTubeUploadWorker] = None
+        self.portal_process: Optional[Any] = None
+        self.current_theme = "dark"
+        self.active_workspace = "queue"
+
+        from core.channel_workspace import ensure_channel_workspaces, find_workspace_character, find_workspace_intro
+
+        ensure_channel_workspaces()
+        self.youtube_uploader = YouTubeUploader()
+        self.character_image_path = find_workspace_character() or _find_character_image()
+        workspace_intro = find_workspace_intro()
+        self.intro_video_path = workspace_intro or (
+            DEFAULT_INTRO_PATH if (DEFAULT_INTRO_PATH and os.path.exists(DEFAULT_INTRO_PATH)) else ""
+        )
+        self._cloud_account_status = None
+        self.pack_worker: Optional[PublishPackWorker] = None
+
+        self._init_ui()
+        self._apply_theme("dark")
+        self._switch_workspace("queue")
+
+        self._stats_worker = None
+        self.monitor_timer = QTimer(self)
+        self.monitor_timer.timeout.connect(self._poll_system_stats)
+        self.monitor_timer.start(1500)
+        self._poll_system_stats()
+
+        QTimer.singleShot(600, self._check_youtube_status)
+        self._apply_saved_whisper_settings()
+        self._wire_whisper_persist()
+
+    def _apply_theme(self, theme_name: str):
+        self.current_theme = theme_name
+        self.setStyleSheet(stylesheet_for(theme_name))
+        from ui.theme import apply_windows_titlebar
+
+        apply_windows_titlebar(self, theme_name != "light")
+        if hasattr(self, "btn_theme"):
+            self.btn_theme.setText("Light" if theme_name == "dark" else "Dark")
+
+    def _toggle_theme(self):
+        self._apply_theme("light" if self.current_theme == "dark" else "dark")
+
+    def _switch_workspace(self, workspace_id: str):
+        mapping = {
+            "queue": 0,
+            "seo": 1,
+            "publish": 2,
+            "insights": 3,
+            "settings": 4,
+        }
+        if workspace_id not in mapping:
+            return
+        self.active_workspace = workspace_id
+        self.workspace_stack.setCurrentIndex(mapping[workspace_id])
+        if workspace_id == "seo":
+            self._refresh_cloud_skills_panel()
+        set_nav_active(self.nav_buttons, workspace_id)
+        titles = {ws_id: label for ws_id, label, _ in WORKSPACES}
+        if hasattr(self, "lbl_workspace_title"):
+            self.lbl_workspace_title.setText(titles.get(workspace_id, workspace_id.title()))
+        # Keep legacy tabs index in sync for any leftover references
+        if hasattr(self, "tabs") and workspace_id in ("queue", "seo", "publish"):
+            self.tabs.setCurrentIndex({"queue": 0, "seo": 1, "publish": 2}[workspace_id])
+
+    def _init_ui(self):
+        main_widget = QWidget()
+        main_widget.setObjectName("centralWidget")
+        self.setCentralWidget(main_widget)
+
+        main_layout = QVBoxLayout(main_widget)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        top_bar, top_refs = build_top_bar(
+            on_theme=self._toggle_theme,
+            on_connect=self._authenticate_youtube,
+            on_portal=self._open_ai_portal,
+            on_help=self._show_instructions,
+            on_add_channel=self._add_youtube_channel,
+        )
+        self.lbl_workspace_title = top_refs["workspace_title"]
+        self.channel_chip = top_refs["channel_chip"]
+        self.lbl_channel_chip = top_refs["channel_label"]
+        self.btn_connect_top = top_refs["btn_connect"]
+        self.btn_add_channel = top_refs.get("btn_add_channel")
+        self.btn_theme = top_refs["btn_theme"]
+        self.btn_portal = top_refs["btn_portal"]
+        # Compatibility aliases used by auth handlers
+        self.btn_auth_yt_top = self.btn_connect_top
+        main_layout.addWidget(top_bar)
+
+        body = QWidget()
+        body_layout = QHBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(0)
+
+        nav_rail, self.nav_buttons = build_nav_rail(self._switch_workspace)
+        body_layout.addWidget(nav_rail)
+
+        self.workspace_stack = QStackedWidget()
+        # Hidden tab widget kept for any legacy setCurrentIndex calls
+        self.tabs = QTabWidget()
+        self.tabs.setVisible(False)
+
+        queue_page = build_queue_workspace(self)
+        seo_page = build_seo_workspace(self)
+        publish_page = build_publish_workspace(self)
+        insights_page = build_insights_workspace(self)
+        settings_page = build_settings_workspace(self)
+
+        self.workspace_stack.addWidget(queue_page)
+        self.workspace_stack.addWidget(seo_page)
+        self.workspace_stack.addWidget(publish_page)
+        self.workspace_stack.addWidget(insights_page)
+        self.workspace_stack.addWidget(settings_page)
+
+        # Legacy tab indices (unused visually)
+        self.tabs.addTab(QWidget(), "Queue")
+        self.tabs.addTab(QWidget(), "SEO")
+        self.tabs.addTab(QWidget(), "Publish")
+
+        body_layout.addWidget(self.workspace_stack, 1)
+        main_layout.addWidget(body, 1)
+
+        status_bar, status_refs = build_status_bar()
+        self.lbl_status_job = status_refs["job"]
+        self.lbl_status_queue = status_refs["queue"]
+        self.lbl_status_cloud = status_refs.get("cloud")
+        self.sys_status_lbl = status_refs["meter"]
+        if self.lbl_status_cloud is not None:
+            self.lbl_status_cloud.clicked.connect(self._open_cloud_usage_dialog)
+        main_layout.addWidget(status_bar)
+
+        self._log("TubeDesk ready. Add videos or drop a folder into Queue to begin.", "info")
+        QTimer.singleShot(400, self._refresh_insights_ui)
+        QTimer.singleShot(800, self._refresh_cloud_status_bar)
+
+    def _show_instructions(self):
+        from ui.help_guide import show_instructions_dialog
+        show_instructions_dialog(self)
+
+    def _refresh_insights_ui(self):
+        """Paint Insights workspace from persisted channel memory."""
+        try:
+            from core.channel_memory import get_channel_memory_store
+            summary = get_channel_memory_store().summary_for_ui()
+        except Exception as e:
+            if hasattr(self, "lbl_memory_status"):
+                self.lbl_memory_status.setText(f"Memory unavailable: {e}")
+            return
+
+        if not hasattr(self, "lbl_memory_status"):
+            return
+
+        if summary.get("ready"):
+            self.lbl_memory_status.setText(
+                f"Memory ready · updated {summary.get('updated_at') or '—'} · source: {summary.get('source')}"
+            )
+        else:
+            self.lbl_memory_status.setText(
+                "Memory not built yet — connect YouTube, then click Refresh channel memory."
+            )
+
+        self.lbl_insight_brand.setText(
+            f"Brand: {summary.get('brand') or '—'}  {summary.get('handle') or ''}".strip()
+        )
+        self.lbl_insight_persona.setText(f"Persona: {summary.get('persona') or '—'}")
+        self.lbl_insight_audience.setText(f"Audience: {summary.get('audience') or '—'}")
+        self.lbl_insight_language.setText(f"Language: {summary.get('language') or '—'}")
+        self.lbl_insight_tone.setText(f"Flavour / tone: {summary.get('tone') or '—'}")
+        pillars = summary.get("pillars") or []
+        self.lbl_insight_pillars.setText(
+            "Pillars: " + (", ".join(pillars) if pillars else "—")
+        )
+        topics = summary.get("frequent_topics") or []
+        self.lbl_insight_topics.setText(
+            "Frequent topics: " + (", ".join(topics[:16]) if topics else "—")
+        )
+        tags = summary.get("top_tags") or []
+        self.lbl_insight_tags.setText(
+            "Top tags: " + (", ".join(tags[:18]) if tags else "—")
+        )
+        index = summary.get("index_terms") or []
+        self.lbl_insight_index.setText(
+            "Index terms: " + (", ".join(index[:20]) if index else "—")
+        )
+        self.lbl_insight_videos.setText(
+            f"Videos analyzed: {summary.get('analyzed_videos') or 0}"
+        )
+        self.txt_agent_brief.setPlainText(summary.get("agent_brief") or "")
+
+    def _refresh_channel_memory(self):
+        """Fetch live channel catalogue and rebuild personalized AI memory."""
+        info = self.youtube_uploader.get_channel_info()
+        if not info.get("connected"):
+            QMessageBox.information(
+                self,
+                "Connect YouTube",
+                "Connect your YouTube account first so memory can learn your real channel entity.",
+            )
+            return
+
+        self.btn_refresh_memory.setEnabled(False)
+        self.btn_refresh_memory.setText("Refreshing…")
+        if hasattr(self, "lbl_status_job"):
+            self.lbl_status_job.setText("Refreshing channel memory…")
+        self._log("Refreshing personalized channel memory from YouTube catalogue…", "info")
+        QApplication.processEvents()
+
+        try:
+            from portal.youtube_analytics import YouTubeAnalytics
+            from core.channel_memory import refresh_channel_memory
+
+            analytics = YouTubeAnalytics()
+            # Prefer OAuth handle from connected uploader
+            handle = (info.get("custom_url") or "").lstrip("@")
+            if handle:
+                analytics.channel_handle = handle
+
+            channel = analytics.get_channel_info(force_refresh=True)
+            # Merge authoritative OAuth identity fields
+            channel["title"] = info.get("title") or channel.get("title")
+            channel["id"] = info.get("id") or channel.get("id")
+            channel["avatar"] = info.get("avatar") or channel.get("avatar")
+            if info.get("subscriber_count") not in (None, ""):
+                try:
+                    channel["subscriber_count"] = int(
+                        str(info.get("subscriber_count")).replace(",", "")
+                    )
+                except Exception:
+                    pass
+
+            videos = analytics.get_channel_videos(max_results=40, force_refresh=True)
+            summary = analytics.get_analytics_summary(force_refresh=False)
+            source = "oauth" if channel.get("auth_status") == "OAuth2 Connected" else "connected_channel"
+            memory = refresh_channel_memory(channel, videos, summary, source=source)
+            self._refresh_insights_ui()
+            self._log(
+                f"Channel memory updated ({memory.get('catalogue', {}).get('analyzed_videos', 0)} videos) "
+                f"for {memory.get('entity', {}).get('brand_name') or channel.get('title')}.",
+                "success",
+            )
+            QMessageBox.information(
+                self,
+                "Memory updated",
+                "Personalized channel memory was rebuilt from your catalogue.\n"
+                "SEO and AI agents will now follow this channel's entity, flavour, topics, and tags.",
+            )
+        except Exception as e:
+            self._log(f"Channel memory refresh failed: {e}", "error")
+            QMessageBox.warning(self, "Memory refresh failed", str(e))
+        finally:
+            self.btn_refresh_memory.setEnabled(True)
+            self.btn_refresh_memory.setText("Refresh channel memory")
+            if hasattr(self, "lbl_status_job"):
+                self.lbl_status_job.setText("Ready")
+
+    def _copy_to_clipboard(self, text: str, field_name: str):
+        if not text:
+            return
+        clipboard = QApplication.clipboard()
+        clipboard.setText(text)
+        self._log(f"📋 Copied {field_name} to clipboard!", "info")
+
+    def _save_inspector_edits(self):
+        idx = self.combo_inspect_video.currentIndex()
+        if idx not in self.processed_results:
+            QMessageBox.information(self, "Notice", "No processed video selected to save edits.")
+            return
+
+        res = self.processed_results[idx]
+        seo = res.setdefault("seo", {})
+        seo["title"] = self.insp_title.text().strip()
+        seo["description"] = self.insp_desc.toPlainText().strip()
+        seo["tags"] = self.insp_tags.toPlainText().strip()
+        seo["thumbnail_prompt"] = self.insp_thumb_prompt.toPlainText().strip()
+
+        bundle_folder = res.get("bundle_folder", "")
+        if bundle_folder and os.path.exists(bundle_folder):
+            export_seo_metadata(
+                seo_data=seo,
+                transcript_data=res.get("transcript", {}),
+                output_dir=bundle_folder,
+                base_filename=Path(res.get("final_video_path", res.get("filename"))).stem
+            )
+            self._log(f"💾 Saved updated metadata to {Path(bundle_folder).name}", "success")
+            QMessageBox.information(self, "Saved", "Deliverables updated and saved to bundle folder successfully!")
+
+    # ----------------------------------------------------------------------
+    # SYSTEM STATS & LOGGING
+    # ----------------------------------------------------------------------
+    def _poll_system_stats(self):
+        worker = getattr(self, "_stats_worker", None)
+        if worker is not None and worker.isRunning():
+            return
+        from ui.hw_scan import SystemStatsWorker
+
+        self._stats_worker = SystemStatsWorker(self)
+        self._stats_worker.finished_ok.connect(self._apply_system_stats)
+        self._stats_worker.start()
+
+    def _apply_system_stats(self, stats: dict):
+        if not stats:
+            return
+        gpu_info = stats.get("gpu", {}) or {}
+        ram_used = stats.get("ram_used_gb", (stats.get("ram") or {}).get("used_gb", 0))
+        ram_total = stats.get("ram_total_gb", (stats.get("ram") or {}).get("total_gb", 0))
+        cpu = stats.get("cpu_percent", stats.get("cpu_pct", 0))
+        ram_text = ""
+        if ram_total:
+            ram_text = f"RAM {float(ram_used):.1f}/{float(ram_total):.1f} GB"
+        vram_used = gpu_info.get("vram_used_gb", gpu_info.get("memory_used_gb", 0))
+        vram_total = gpu_info.get("vram_total_gb", gpu_info.get("memory_total_gb", 0))
+        if gpu_info.get("available") and vram_total:
+            gpu_name = gpu_info.get("name", "NVIDIA GPU")
+            parts = [gpu_name, f"VRAM {float(vram_used):.1f}/{float(vram_total):.1f} GB"]
+            if ram_text:
+                parts.append(ram_text)
+            status_text = "  ·  ".join(parts)
+        else:
+            parts = ["CPU mode"]
+            if ram_text:
+                parts.append(ram_text)
+            if cpu:
+                parts.append(f"CPU {cpu}%")
+            status_text = "  ·  ".join(parts)
+        self.sys_status_lbl.setText(status_text)
+
+    def _update_system_stats(self):
+        self._poll_system_stats()
+
+    def _log(self, message: str, level: str = "info"):
+        timestamp = time.strftime("[%H:%M:%S]")
+        color = "#94a3b8"
+        if level == "success":
+            color = "#10b981"
+        elif level == "warning":
+            color = "#f59e0b"
+        elif level == "error":
+            color = "#ef4444"
+
+        html_msg = f'<span style="color: #64748b;">{timestamp}</span> <span style="color: {color};">{message}</span>'
+        self.console_log.append(html_msg)
+
+    # ----------------------------------------------------------------------
+    # YOUTUBE AUTHENTICATION LOGIC
+    # ----------------------------------------------------------------------
+    def _check_youtube_status(self):
+        from core.channel_workspace import load_meta, workspace_display_name
+
+        info = self.youtube_uploader.get_channel_info()
+        display = workspace_display_name(load_meta())
+        if info.get("connected"):
+            subs = info.get("subscriber_count", "0")
+            title = info.get("title") or display
+            pretty = title if str(title).endswith("(YouTube)") else f"{title} (YouTube)"
+            self.lbl_channel_name.setText(f"Connected: {title} ({subs} subscribers)")
+            self.btn_auth_yt.setText("Switch account")
+            update_channel_chip(
+                self.channel_chip,
+                self.lbl_channel_chip,
+                self.btn_connect_top,
+                connected=True,
+                title=pretty,
+                detail=f"{subs} subscribers",
+            )
+            QTimer.singleShot(100, lambda: self._sync_channel_playlists(silent=True))
+        else:
+            self.lbl_channel_name.setText("Offline workspace — connect YouTube when you want direct upload")
+            self.btn_auth_yt.setText("Connect YouTube")
+            update_channel_chip(
+                self.channel_chip,
+                self.lbl_channel_chip,
+                self.btn_connect_top,
+                connected=False,
+                title=display,
+            )
+
+    def _active_job_block_reason(self) -> str:
+        if self.worker is not None and self.worker.isRunning():
+            return "A video is still processing. Wait for it to finish or cancel the job before switching channels."
+        if self.upload_worker is not None and self.upload_worker.isRunning():
+            return "A YouTube upload is still running. Wait for it to finish or cancel the upload before switching channels."
+        dialog = getattr(self, "_shorts_dialog", None)
+        worker = getattr(dialog, "worker", None) if dialog is not None else None
+        if worker is not None and worker.isRunning():
+            return "Shorts Cutter is still rendering. Wait for it to finish or cancel before switching channels."
+        return ""
+
+    def _guard_active_jobs(self) -> bool:
+        reason = self._active_job_block_reason()
+        if not reason:
+            return True
+        QMessageBox.information(self, "Job still running", reason)
+        return False
+
+    def _clear_channel_ui_state(self) -> None:
+        self.processed_results = {}
+        if hasattr(self, "combo_inspect_video"):
+            self.combo_inspect_video.blockSignals(True)
+            self.combo_inspect_video.clear()
+            self.combo_inspect_video.blockSignals(False)
+        for name in ("insp_title",):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.setText("")
+        for name in ("insp_desc", "insp_tags", "insp_thumb_prompt", "insp_transcript"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.setPlainText("")
+        panel = getattr(self, "cloud_skills_panel", None)
+        if panel is not None and hasattr(panel, "lbl_hint"):
+            panel.lbl_hint.setText("Select a processed video with a transcript before running a Creator Skill.")
+
+    def _reload_active_workspace_ui(self):
+        from core.channel_memory import reset_channel_memory_store
+        from core.channel_workspace import find_workspace_character, find_workspace_intro, load_meta, read_active_channel_id
+
+        self.youtube_uploader.reset_service()
+        reset_channel_memory_store()
+        self._clear_channel_ui_state()
+        self.character_image_path = find_workspace_character() or _find_character_image()
+        intro = find_workspace_intro()
+        if intro:
+            self.intro_video_path = intro
+            if hasattr(self, "txt_intro_path"):
+                self.txt_intro_path.setText(intro)
+        meta = load_meta(read_active_channel_id())
+        self._log(f"Active workspace: {meta.get('title') or meta.get('channel_id')}", "info")
+        self._refresh_insights_ui()
+        self._check_youtube_status()
+
+    def _authenticate_youtube(self):
+        self._open_channel_dialog(add_mode=False)
+
+    def _add_youtube_channel(self):
+        self._open_channel_dialog(add_mode=True)
+
+    def _open_channel_dialog(self, add_mode: bool = False):
+        from ui.youtube_connect_dialog import YouTubeConnectDialog
+
+        if not self._guard_active_jobs():
+            return
+        dialog = YouTubeConnectDialog(self, add_mode=add_mode)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        payload = dialog.result_payload or {}
+        if not accepted and not payload.get("removed"):
+            self._check_youtube_status()
+            return
+        if payload.get("auth_mode") == "publish_pack":
+            self._reload_active_workspace_ui()
+            self._export_publish_pack()
+            return
+        self._reload_active_workspace_ui()
+        if payload.get("ok") and not payload.get("removed"):
+            QMessageBox.information(self, "Channel ready", "This channel workspace is ready.")
+
+    def _disconnect_youtube(self):
+        from core.youtube_oauth import revoke_active_token
+
+        if not self._guard_active_jobs():
+            return
+        revoke_active_token()
+        self.youtube_uploader.reset_service()
+        self._check_youtube_status()
+        self._log("YouTube disconnected. Token revoked and removed from this workspace.", "warning")
+
+    def _on_youtube_auth_finished(self, ok: bool, msg: str):
+        self.btn_auth_yt.setEnabled(True)
+        self.btn_connect_top.setEnabled(True)
+        if ok:
+            self._check_youtube_status()
+            self._sync_channel_playlists(silent=False)
+            QMessageBox.information(self, "Connected", "YouTube channel authenticated successfully.")
+            self._log("YouTube OAuth authentication successful.", "success")
+            if hasattr(self, "lbl_status_job"):
+                self.lbl_status_job.setText("YouTube connected")
+        else:
+            self.lbl_channel_name.setText("Offline workspace — connect YouTube when you want direct upload")
+            self.btn_auth_yt.setText("Connect YouTube")
+            update_channel_chip(
+                self.channel_chip,
+                self.lbl_channel_chip,
+                self.btn_connect_top,
+                connected=False,
+                title="My Local Workspace (Offline)",
+            )
+            if hasattr(self, "lbl_status_job"):
+                self.lbl_status_job.setText("Ready")
+            QMessageBox.warning(self, "Authentication", msg)
+
+    def _select_secrets_file(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Select client_secrets.json", "", "JSON Files (*.json)")
+        if f:
+            self.youtube_uploader.client_secrets_file = f
+            self._authenticate_youtube()
+
+    # ----------------------------------------------------------------------
+    # FILE & FOLDER PICKERS
+    # ----------------------------------------------------------------------
+    def _add_video_files_dialog(self):
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Select Video Files",
+            "",
+            "Video Files (*.mp4 *.mkv *.mov *.avi *.webm)"
+        )
+        if files:
+            files.sort(key=lambda p: natural_sort_key(Path(p).name))
+            self._add_video_paths(files)
+
+    def _add_folder_dialog(self):
+        folder = QFileDialog.getExistingDirectory(self, "Select Video Directory")
+        if folder:
+            videos = scan_directory_for_videos(folder)
+            paths = [v["path"] for v in videos]
+            self._add_video_paths(paths)
+
+    def _add_video_paths(self, paths: List[str]):
+        # Default sort incoming files by natural order or by current sort selector
+        sorted_paths = sorted(paths, key=lambda p: natural_sort_key(Path(p).name))
+        added_count = 0
+        for p in sorted_paths:
+            file_path = Path(p)
+            if file_path.exists() and file_path.suffix.lower() in {".mp4", ".mkv", ".mov", ".avi", ".webm"}:
+                if not any(v["path"] == str(file_path.resolve()) for v in self.video_queue):
+                    stat = file_path.stat()
+                    size_mb = round(stat.st_size / (1024 * 1024), 2)
+                    mtime = stat.st_mtime
+                    ctime = getattr(stat, 'st_ctime', mtime)
+                    date_str = datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %I:%M %p")
+                    v_info = {
+                        "name": file_path.name,
+                        "path": str(file_path.resolve()),
+                        "size_mb": size_mb,
+                        "mtime": mtime,
+                        "ctime": ctime,
+                        "date_str": date_str,
+                    }
+                    self.video_queue.append(v_info)
+                    added_count += 1
+
+        self._refresh_table()
+        if added_count > 0:
+            self._log(f"Added {added_count} video file(s) to queue.", "info")
+
+    def _clear_queue(self):
+        self.video_queue.clear()
+        self.processed_results.clear()
+        self.combo_inspect_video.clear()
+        self._refresh_table()
+        self.console_log.clear()
+        self._log("Queue cleared.", "info")
+
+    def _refresh_table(self):
+        self.table.setRowCount(len(self.video_queue))
+        for row, v in enumerate(self.video_queue):
+            # 0. Serial Number (#)
+            item_num = QTableWidgetItem(str(row + 1))
+            item_num.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item_num.setFlags(item_num.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.table.setItem(row, 0, item_num)
+
+            # 1. Select Checkbox
+            chk = QCheckBox()
+            chk.setChecked(v.get("selected", True))
+            chk.setStyleSheet("margin-left: 14px;")
+            chk.stateChanged.connect(lambda state, r=row: self._on_queue_item_toggled(r, state == Qt.CheckState.Checked.value or state == 2))
+            self.table.setCellWidget(row, 1, chk)
+
+            # 2. Status
+            item_status = QTableWidgetItem(v.get("status_text", "⏳ Pending"))
+            self.table.setItem(row, 2, item_status)
+
+            # 3. Filename
+            item_name = QTableWidgetItem(v["name"])
+            date_info = v.get("date_str", "")
+            tooltip_txt = f"File: {v['name']}\nPath: {v['path']}\nModified: {date_info}\nSize: {v['size_mb']} MB"
+            item_name.setToolTip(tooltip_txt)
+            self.table.setItem(row, 3, item_name)
+
+            # 4. Size (MB)
+            item_size = QTableWidgetItem(str(v["size_mb"]))
+            item_size.setToolTip(f"Size: {v['size_mb']} MB\nDate: {date_info}")
+            self.table.setItem(row, 4, item_size)
+
+            # 5. Path
+            item_path = QTableWidgetItem(v["path"])
+            item_path.setToolTip(v["path"])
+            self.table.setItem(row, 5, item_path)
+
+            # 6. Reorder Buttons (⬆️ / ⬇️)
+            order_widget = QWidget()
+            order_layout = QHBoxLayout(order_widget)
+            order_layout.setContentsMargins(2, 0, 2, 0)
+            order_layout.setSpacing(2)
+
+            btn_up = QPushButton("⬆️")
+            btn_up.setToolTip("Move video up in queue order")
+            btn_up.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_up.setFixedSize(26, 24)
+            btn_up.setEnabled(row > 0)
+            btn_up.clicked.connect(lambda checked=False, r=row: self._move_queue_item_up(r))
+            order_layout.addWidget(btn_up)
+
+            btn_dn = QPushButton("⬇️")
+            btn_dn.setToolTip("Move video down in queue order")
+            btn_dn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_dn.setFixedSize(26, 24)
+            btn_dn.setEnabled(row < len(self.video_queue) - 1)
+            btn_dn.clicked.connect(lambda checked=False, r=row: self._move_queue_item_down(r))
+            order_layout.addWidget(btn_dn)
+
+            self.table.setCellWidget(row, 6, order_widget)
+
+            # 7. Remove Action Button
+            btn_del = QPushButton("❌ Remove")
+            btn_del.setObjectName("dangerBtn")
+            btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_del.setFixedHeight(26)
+            btn_del.setStyleSheet("padding: 2px 8px; font-size: 11px;")
+            btn_del.clicked.connect(lambda checked=False, r=row: self._remove_queue_item(r))
+            self.table.setCellWidget(row, 7, btn_del)
+
+        self.lbl_queue_count.setText(f"Queue: {len(self.video_queue)}")
+        if hasattr(self, "lbl_status_queue"):
+            self.lbl_status_queue.setText(f"Queue: {len(self.video_queue)}")
+        self._refresh_queue_cost_estimate()
+
+    def _on_sort_queue_changed(self, index: int):
+        if not self.video_queue:
+            return
+        if index == 0:  # Folder / Disk Order (Original path natural sort)
+            self.video_queue.sort(key=lambda x: natural_sort_key(x["path"]))
+        elif index == 1:  # Date (Oldest First / Recording Order)
+            self.video_queue.sort(key=lambda x: x.get("mtime", 0))
+        elif index == 2:  # Date (Newest First)
+            self.video_queue.sort(key=lambda x: x.get("mtime", 0), reverse=True)
+        elif index == 3:  # Filename A-Z
+            self.video_queue.sort(key=lambda x: natural_sort_key(x["name"]))
+        elif index == 4:  # Filename Z-A
+            self.video_queue.sort(key=lambda x: natural_sort_key(x["name"]), reverse=True)
+        elif index == 5:  # Size (Smallest First)
+            self.video_queue.sort(key=lambda x: x.get("size_mb", 0))
+        elif index == 6:  # Size (Largest First)
+            self.video_queue.sort(key=lambda x: x.get("size_mb", 0), reverse=True)
+
+        self._refresh_table()
+        # Re-apply filter if text exists
+        if hasattr(self, "txt_filter_queue") and self.txt_filter_queue.text():
+            self._filter_queue_table(self.txt_filter_queue.text())
+        self._log(f"Queue sorted by: {self.combo_sort_queue.currentText()}", "info")
+
+    def _filter_queue_table(self, query: str):
+        query = query.strip().lower()
+        visible_count = 0
+        for row in range(self.table.rowCount()):
+            if not query:
+                self.table.setRowHidden(row, False)
+                visible_count += 1
+                continue
+
+            v = self.video_queue[row] if row < len(self.video_queue) else {}
+            name = str(v.get("name", "")).lower()
+            path = str(v.get("path", "")).lower()
+            status = str(v.get("status_text", "")).lower()
+            date = str(v.get("date_str", "")).lower()
+
+            matches = (query in name) or (query in path) or (query in status) or (query in date)
+            self.table.setRowHidden(row, not matches)
+            if matches:
+                visible_count += 1
+
+        if query:
+            self.lbl_queue_count.setText(f"Queue: {visible_count}/{len(self.video_queue)} filtered")
+            if hasattr(self, "lbl_status_queue"):
+                self.lbl_status_queue.setText(f"Queue: {visible_count}/{len(self.video_queue)}")
+        else:
+            self.lbl_queue_count.setText(f"Queue: {len(self.video_queue)}")
+            if hasattr(self, "lbl_status_queue"):
+                self.lbl_status_queue.setText(f"Queue: {len(self.video_queue)}")
+
+    def _move_queue_item_up(self, row: Optional[int] = None):
+        if row is None:
+            row = self.table.currentRow()
+        if row is not None and 0 < row < len(self.video_queue):
+            self.video_queue[row], self.video_queue[row - 1] = self.video_queue[row - 1], self.video_queue[row]
+            # Swap results cache if present
+            res_cur = self.processed_results.pop(row, None)
+            res_prev = self.processed_results.pop(row - 1, None)
+            if res_cur:
+                res_cur["video_index"] = row - 1
+                self.processed_results[row - 1] = res_cur
+            if res_prev:
+                res_prev["video_index"] = row
+                self.processed_results[row] = res_prev
+            self._refresh_table()
+            self.table.selectRow(row - 1)
+
+    def _move_queue_item_down(self, row: Optional[int] = None):
+        if row is None:
+            row = self.table.currentRow()
+        if row is not None and 0 <= row < len(self.video_queue) - 1:
+            self.video_queue[row], self.video_queue[row + 1] = self.video_queue[row + 1], self.video_queue[row]
+            # Swap results cache if present
+            res_cur = self.processed_results.pop(row, None)
+            res_next = self.processed_results.pop(row + 1, None)
+            if res_cur:
+                res_cur["video_index"] = row + 1
+                self.processed_results[row + 1] = res_cur
+            if res_next:
+                res_next["video_index"] = row
+                self.processed_results[row] = res_next
+            self._refresh_table()
+            self.table.selectRow(row + 1)
+
+    def _on_queue_item_toggled(self, row: int, is_checked: bool):
+        if 0 <= row < len(self.video_queue):
+            self.video_queue[row]["selected"] = is_checked
+        self._refresh_queue_cost_estimate()
+
+    def _select_all_queue(self, state: bool):
+        for v in self.video_queue:
+            v["selected"] = state
+        self._refresh_table()
+
+    def _remove_queue_item(self, index: int):
+        if 0 <= index < len(self.video_queue):
+            removed_name = self.video_queue[index]["name"]
+            del self.video_queue[index]
+            if index in self.processed_results:
+                del self.processed_results[index]
+            self._refresh_table()
+            self._log(f"Removed '{removed_name}' from processing queue.", "info")
+
+    # Drag & Drop Handler
+    def dragEnterEvent(self, event: QDragEnterEvent):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent):
+        urls = event.mimeData().urls()
+        paths = [url.toLocalFile() for url in urls if url.isLocalFile()]
+        # Sort dropped root paths in natural order
+        paths.sort(key=lambda p: natural_sort_key(Path(p).name))
+        
+        extracted_paths = []
+        for p in paths:
+            pth = Path(p)
+            if pth.is_dir():
+                bundles = scan_processed_bundle_folders(str(pth))
+                if bundles:
+                    self._add_bundles_to_uploader(bundles)
+                vids = scan_directory_for_videos(str(pth))
+                extracted_paths.extend([v["path"] for v in vids])
+            elif pth.is_file():
+                extracted_paths.append(str(pth))
+
+        if extracted_paths:
+            self._add_video_paths(extracted_paths)
+
+    # ----------------------------------------------------------------------
+    # BATCH VIDEO INSPECTION & ROW CLICK HANDLERS
+    # ----------------------------------------------------------------------
+    def _on_table_row_clicked(self, row: int, col: int):
+        if row in self.processed_results:
+            self._display_video_deliverables(self.processed_results[row])
+            self.combo_inspect_video.blockSignals(True)
+            self.combo_inspect_video.setCurrentIndex(row)
+            self.combo_inspect_video.blockSignals(False)
+
+    def _on_table_row_double_clicked(self, row: int, col: int):
+        if row in self.processed_results:
+            self._display_video_deliverables(self.processed_results[row])
+            self.combo_inspect_video.blockSignals(True)
+            self.combo_inspect_video.setCurrentIndex(row)
+            self.combo_inspect_video.blockSignals(False)
+            self._switch_workspace("seo")
+
+    def _on_inspect_combo_changed(self, index: int):
+        if index in self.processed_results:
+            self._display_video_deliverables(self.processed_results[index])
+
+    def _display_video_deliverables(self, res: dict):
+        seo = res.get("seo", {})
+        self.insp_title.setText(seo.get("title", ""))
+        self.insp_desc.setPlainText(seo.get("description", ""))
+        self.insp_tags.setPlainText(seo.get("tags", ""))
+        self.insp_thumb_prompt.setPlainText(seo.get("thumbnail_prompt", ""))
+        self.insp_transcript.setPlainText(res.get("transcript", {}).get("text", ""))
+
+        img_path = res.get("thumbnail_image", "")
+        if img_path and os.path.exists(img_path):
+            pixmap = QPixmap(img_path)
+            if not pixmap.isNull():
+                scaled = pixmap.scaledToWidth(440, Qt.TransformationMode.SmoothTransformation)
+                self.thumb_img_label.setPixmap(scaled)
+            else:
+                self.thumb_img_label.setText(f"Thumbnail saved at:\n{img_path}")
+        else:
+            self.thumb_img_label.setText("No thumbnail generated yet.")
+
+        self.lbl_inspect_status.setText(f"Viewing: {res.get('filename', '')}")
+        self._refresh_cloud_skills_panel()
+
+    def _open_current_video_folder(self):
+        current_idx = self.combo_inspect_video.currentIndex()
+        if current_idx in self.processed_results:
+            bundle_dir = self.processed_results[current_idx].get("bundle_folder", "")
+            if bundle_dir and os.path.exists(bundle_dir):
+                if sys.platform == "win32":
+                    os.startfile(bundle_dir)
+                else:
+                    from core.win_process import windows_no_window_kwargs
+                    subprocess.run(["xdg-open", bundle_dir], **windows_no_window_kwargs())
+            else:
+                QMessageBox.information(self, "Folder", f"Folder path:\n{bundle_dir}")
+        else:
+            QMessageBox.information(self, "No Selection", "Please process a video first to open its output folder.")
+
+    def _persist_caption_upload_pref(self, checked: bool = False) -> None:
+        try:
+            save_user_settings(auto_upload_captions=bool(checked))
+        except Exception:
+            pass
+
+    def _current_preview_context(self) -> Dict[str, Any]:
+        title = self.insp_title.text().strip() if hasattr(self, "insp_title") else ""
+        thumb = ""
+        video_path = ""
+        bundle = ""
+        idx = self.combo_inspect_video.currentIndex() if hasattr(self, "combo_inspect_video") else -1
+        res = self.processed_results.get(idx) if idx in self.processed_results else None
+        if res:
+            title = title or str((res.get("seo") or {}).get("title") or res.get("filename") or "")
+            thumb = str(res.get("thumbnail_image") or "")
+            video_path = str(res.get("final_video_path") or res.get("original_path") or "")
+            bundle = str(res.get("bundle_folder") or "")
+        if not video_path:
+            row = self.table.currentRow() if hasattr(self, "table") else -1
+            if 0 <= row < len(self.video_queue):
+                video_path = str(self.video_queue[row].get("path") or "")
+                bundle = str(Path(video_path).parent) if video_path else ""
+                title = title or Path(video_path).stem
+        channel = "Your channel"
+        try:
+            info = self.youtube_uploader.get_channel_info()
+            if info.get("connected") and info.get("title"):
+                channel = str(info.get("title"))
+        except Exception:
+            pass
+        return {
+            "title": title,
+            "thumbnail_path": thumb,
+            "video_path": video_path,
+            "bundle_folder": bundle,
+            "channel_name": channel,
+        }
+
+    def _open_ctr_preview(self) -> None:
+        from ui.ctr_preview_dialog import CtrPreviewDialog
+
+        ctx = self._current_preview_context()
+        dialog = CtrPreviewDialog(
+            self,
+            title=ctx.get("title") or "",
+            thumbnail_path=ctx.get("thumbnail_path") or "",
+            channel_name=ctx.get("channel_name") or "Your channel",
+            theme=getattr(self, "current_theme", "dark"),
+        )
+        dialog.title_applied.connect(self._apply_ctr_title)
+        dialog.exec()
+
+    def _apply_ctr_title(self, title: str) -> None:
+        title = (title or "").strip()
+        if not title:
+            return
+        if hasattr(self, "insp_title"):
+            self.insp_title.setText(title)
+        idx = self.combo_inspect_video.currentIndex() if hasattr(self, "combo_inspect_video") else -1
+        video_path = ""
+        if idx in self.processed_results:
+            seo = self.processed_results[idx].setdefault("seo", {})
+            seo["title"] = title
+            video_path = str(self.processed_results[idx].get("final_video_path") or "")
+        changed = False
+        for item in self.youtube_upload_items:
+            if video_path and item.get("video_path") == video_path:
+                item["title"] = title
+                changed = True
+            elif not video_path and item.get("title") and hasattr(self, "insp_title"):
+                continue
+        if changed:
+            self._refresh_youtube_table()
+        self._log(f"Applied CTR title: {title}", "success")
+
+    def _open_shorts_cutter(self, clips: Optional[List[Dict[str, Any]]] = None) -> None:
+        from ui.shorts_cutter_widget import ShortsCutterDialog
+
+        ctx = self._current_preview_context()
+        video_path = ctx.get("video_path") or ""
+        if not video_path or not os.path.exists(video_path):
+            QMessageBox.information(self, "Shorts Cutter", "Process or select a video first.")
+            return
+        dialog = ShortsCutterDialog(
+            self,
+            video_path=video_path,
+            bundle_dir=ctx.get("bundle_folder") or str(Path(video_path).parent),
+            clips=clips,
+        )
+        self._shorts_dialog = dialog
+        dialog.exec()
+
+    def _send_current_to_uploader(self):
+        current_idx = self.combo_inspect_video.currentIndex()
+        if current_idx not in self.processed_results:
+            QMessageBox.information(self, "No Selection", "Please select a processed video first.")
+            return
+
+        res = self.processed_results[current_idx]
+        vpath = res.get("final_video_path", res.get("original_path", ""))
+        vstat = Path(vpath).stat() if (vpath and os.path.exists(vpath)) else None
+        mtime = vstat.st_mtime if vstat else time.time()
+        ctime = getattr(vstat, "st_ctime", mtime) if vstat else mtime
+        date_str = datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %I:%M %p")
+        item = {
+            "video_path": vpath,
+            "video_name": Path(vpath).name if vpath else "",
+            "size_mb": round(vstat.st_size / (1024 * 1024), 2) if vstat else 0,
+            "mtime": mtime,
+            "ctime": ctime,
+            "date_str": date_str,
+            "title": res.get("seo", {}).get("title", res.get("filename")),
+            "description": res.get("seo", {}).get("description", ""),
+            "tags": res.get("seo", {}).get("tags", ""),
+            "thumbnail_path": res.get("thumbnail_image", ""),
+            "privacy": "private",
+            "publish_at_iso": None,
+            "transcript": res.get("transcript") or {},
+            "bundle_folder": res.get("bundle_folder") or "",
+            "captions_srt": res.get("captions_srt") or "",
+            "captions_vtt": res.get("captions_vtt") or "",
+            "caption_language": res.get("caption_language") or "",
+        }
+        if not item.get("captions_srt") and vpath:
+            from core.subtitle_exporter import find_caption_files, normalize_caption_language
+
+            found = find_caption_files(vpath, extra_dirs=[res.get("bundle_folder") or ""])
+            item["captions_srt"] = found.get("srt") or ""
+            item["captions_vtt"] = found.get("vtt") or ""
+            item["caption_language"] = normalize_caption_language(
+                item.get("caption_language") or found.get("language") or (res.get("transcript") or {}).get("language")
+            )
+
+        if not any(i["video_path"] == item["video_path"] for i in self.youtube_upload_items):
+            self.youtube_upload_items.append(item)
+            self._refresh_youtube_table()
+            self._switch_workspace("publish")
+            self._log(f"Added '{item['title']}' to Publish queue.", "success")
+        else:
+            self._switch_workspace("publish")
+            self._log("Item is already in the Publish queue.", "info")
+
+    # ----------------------------------------------------------------------
+    # YOUTUBE UPLOADER QUEUE HANDLERS
+    # ----------------------------------------------------------------------
+    def _load_bundle_folders_dialog(self):
+        folder = QFileDialog.getExistingDirectory(self, "Select Root Output Directory Containing Video Bundles")
+        if folder:
+            bundles = scan_processed_bundle_folders(folder)
+            if bundles:
+                self._add_bundles_to_uploader(bundles)
+            else:
+                QMessageBox.information(self, "No Bundles Found", "No processed video bundle folders (with .json metadata) found in this directory.")
+
+    def _add_bundles_to_uploader(self, bundles: List[Dict[str, Any]]):
+        added = 0
+        for b in bundles:
+            if not any(i["video_path"] == b["video_path"] for i in self.youtube_upload_items):
+                if "mtime" not in b and os.path.exists(b.get("video_path", "")):
+                    vstat = Path(b["video_path"]).stat()
+                    b["mtime"] = vstat.st_mtime
+                    b["ctime"] = getattr(vstat, "st_ctime", b["mtime"])
+                    b["date_str"] = datetime.fromtimestamp(b["mtime"]).strftime("%Y-%m-%d %I:%M %p")
+                    b["size_mb"] = round(vstat.st_size / (1024 * 1024), 2)
+                    b["video_name"] = Path(b["video_path"]).name
+                self.youtube_upload_items.append(b)
+                added += 1
+
+        self._refresh_youtube_table()
+        if added > 0:
+            self._log(f"Loaded {added} video bundle(s) into YouTube upload queue.", "info")
+
+    def _clear_upload_queue(self):
+        self.youtube_upload_items.clear()
+        self._refresh_youtube_table()
+        self._log("YouTube upload queue cleared.", "info")
+
+    def _refresh_youtube_table(self):
+        self.yt_table.setRowCount(len(self.youtube_upload_items))
+        now = datetime.now()
+
+        for row, item in enumerate(self.youtube_upload_items):
+            # 0. Serial Number (#)
+            item_num = QTableWidgetItem(str(row + 1))
+            item_num.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item_num.setFlags(item_num.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.yt_table.setItem(row, 0, item_num)
+
+            # 1. Status
+            status_item = QTableWidgetItem(item.get("status", "⏳ Ready"))
+            self.yt_table.setItem(row, 1, status_item)
+
+            # 2. Title & Hover Tooltip with Timestamp
+            title_item = QTableWidgetItem(item.get("title", "Untitled"))
+            date_info = item.get("date_str", "")
+            tooltip_txt = f"Title: {item.get('title', '')}\nFile: {item.get('video_name', Path(item.get('video_path', '')).name)}\nPath: {item.get('video_path', '')}\nModified: {date_info}\nSize: {item.get('size_mb', 0)} MB"
+            title_item.setToolTip(tooltip_txt)
+            self.yt_table.setItem(row, 2, title_item)
+
+            # 3. Privacy Combo
+            combo_priv = QComboBox()
+            combo_priv.addItems(["private", "unlisted", "public", "scheduled"])
+            current_priv = item.get("privacy", "private")
+            combo_priv.setCurrentText(current_priv)
+            combo_priv.currentTextChanged.connect(lambda val, r=row: self._on_privacy_changed(r, val))
+            self.yt_table.setCellWidget(row, 3, combo_priv)
+
+            # 4. Schedule Picker (Rich Interactive Calendar Popup + 12-Hour AM/PM Format)
+            dt_edit = QDateTimeEdit()
+            dt_edit.setCalendarPopup(True)
+            dt_edit.setDisplayFormat("yyyy-MM-dd hh:mm AP")
+            
+            existing_iso = item.get("publish_at_iso")
+            if existing_iso:
+                try:
+                    local_parsed = utc_iso_to_local_datetime(existing_iso)
+                    dt_edit.setDateTime(QDateTime(local_parsed.year, local_parsed.month, local_parsed.day, local_parsed.hour, local_parsed.minute))
+                except Exception:
+                    default_schedule = now + timedelta(days=1, hours=row * 4)
+                    dt_edit.setDateTime(QDateTime(default_schedule.year, default_schedule.month, default_schedule.day, default_schedule.hour, default_schedule.minute))
+            else:
+                default_schedule = now + timedelta(days=1, hours=row * 4)
+                dt_edit.setDateTime(QDateTime(default_schedule.year, default_schedule.month, default_schedule.day, default_schedule.hour, default_schedule.minute))
+
+            dt_edit.setEnabled(current_priv == "scheduled")
+            dt_edit.dateTimeChanged.connect(lambda qdt, r=row: self._on_schedule_changed(r, qdt))
+            self.yt_table.setCellWidget(row, 4, dt_edit)
+
+            # 5. Target Playlist Combo (Loaded from YouTube Channel)
+            combo_pl = QComboBox()
+            combo_pl.addItem("— None (No Playlist) —", "")
+            for pl in self.channel_playlists:
+                cnt = pl.get("item_count", 0)
+                combo_pl.addItem(f"📁 {pl.get('title', 'Playlist')} ({cnt})", pl.get("id", ""))
+
+            cur_pl_id = item.get("playlist_id", "")
+            pl_idx = combo_pl.findData(cur_pl_id)
+            if pl_idx >= 0:
+                combo_pl.setCurrentIndex(pl_idx)
+            else:
+                combo_pl.setCurrentIndex(0)
+
+            combo_pl.currentIndexChanged.connect(lambda idx, r=row, cb=combo_pl: self._on_playlist_changed(r, cb.currentData()))
+            self.yt_table.setCellWidget(row, 5, combo_pl)
+
+            # 6. Thumbnail status
+            t_path = item.get("thumbnail_path", "")
+            t_status = "✅ Custom" if (t_path and os.path.exists(t_path)) else "⚠️ None"
+            self.yt_table.setItem(row, 6, QTableWidgetItem(t_status))
+
+            # 7. Video URL Link
+            url_item = QTableWidgetItem(item.get("video_url", "—"))
+            self.yt_table.setItem(row, 7, url_item)
+
+            # 8. Reorder Buttons (⬆️ / ⬇️)
+            order_widget = QWidget()
+            order_layout = QHBoxLayout(order_widget)
+            order_layout.setContentsMargins(2, 0, 2, 0)
+            order_layout.setSpacing(2)
+
+            btn_up = QPushButton("⬆️")
+            btn_up.setToolTip("Move video up in upload queue order")
+            btn_up.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_up.setFixedSize(26, 24)
+            btn_up.setEnabled(row > 0)
+            btn_up.clicked.connect(lambda checked=False, r=row: self._move_yt_item_up(r))
+            order_layout.addWidget(btn_up)
+
+            btn_dn = QPushButton("⬇️")
+            btn_dn.setToolTip("Move video down in upload queue order")
+            btn_dn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_dn.setFixedSize(26, 24)
+            btn_dn.setEnabled(row < len(self.youtube_upload_items) - 1)
+            btn_dn.clicked.connect(lambda checked=False, r=row: self._move_yt_item_down(r))
+            order_layout.addWidget(btn_dn)
+
+            self.yt_table.setCellWidget(row, 8, order_widget)
+
+            # 9. Remove Action Button
+            btn_del_yt = QPushButton("❌ Remove")
+            btn_del_yt.setObjectName("dangerBtn")
+            btn_del_yt.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_del_yt.setFixedHeight(26)
+            btn_del_yt.setStyleSheet("padding: 2px 8px; font-size: 11px;")
+            btn_del_yt.clicked.connect(lambda checked=False, r=row: self._remove_yt_item(r))
+            self.yt_table.setCellWidget(row, 9, btn_del_yt)
+
+        self.lbl_yt_queue_count.setText(f"Upload Queue: {len(self.youtube_upload_items)} item(s)")
+
+    def _harvest_yt_table_values(self):
+        """Harvests privacy, schedule time, and playlist ID from table widgets into memory."""
+        for r in range(min(self.yt_table.rowCount(), len(self.youtube_upload_items))):
+            priv_widget = self.yt_table.cellWidget(r, 3)
+            if isinstance(priv_widget, QComboBox):
+                self.youtube_upload_items[r]["privacy"] = priv_widget.currentText()
+
+            dt_widget = self.yt_table.cellWidget(r, 4)
+            if isinstance(dt_widget, QDateTimeEdit) and dt_widget.isEnabled():
+                qdt = dt_widget.dateTime()
+                self.youtube_upload_items[r]["publish_at_iso"] = local_datetime_to_utc_iso(qdt.toPyDateTime())
+            elif isinstance(priv_widget, QComboBox) and priv_widget.currentText() != "scheduled":
+                self.youtube_upload_items[r]["publish_at_iso"] = None
+
+            pl_widget = self.yt_table.cellWidget(r, 5)
+            if isinstance(pl_widget, QComboBox):
+                self.youtube_upload_items[r]["playlist_id"] = pl_widget.currentData() or None
+
+    def _move_yt_item_up(self, row: Optional[int] = None):
+        self._harvest_yt_table_values()
+        if row is None:
+            row = self.yt_table.currentRow()
+        if row is not None and 0 < row < len(self.youtube_upload_items):
+            self.youtube_upload_items[row], self.youtube_upload_items[row - 1] = (
+                self.youtube_upload_items[row - 1],
+                self.youtube_upload_items[row],
+            )
+            self._refresh_youtube_table()
+            self.yt_table.selectRow(row - 1)
+
+    def _move_yt_item_down(self, row: Optional[int] = None):
+        self._harvest_yt_table_values()
+        if row is None:
+            row = self.yt_table.currentRow()
+        if row is not None and 0 <= row < len(self.youtube_upload_items) - 1:
+            self.youtube_upload_items[row], self.youtube_upload_items[row + 1] = (
+                self.youtube_upload_items[row + 1],
+                self.youtube_upload_items[row],
+            )
+            self._refresh_youtube_table()
+            self.yt_table.selectRow(row + 1)
+
+    def _remove_yt_item(self, index: int):
+        if 0 <= index < len(self.youtube_upload_items):
+            removed_title = self.youtube_upload_items[index].get("title", "Item")
+            del self.youtube_upload_items[index]
+            self._refresh_youtube_table()
+            self._log(f"Removed '{removed_title}' from YouTube upload queue.", "info")
+
+    def _on_sort_yt_changed(self, index: int):
+        if not self.youtube_upload_items:
+            return
+        self._harvest_yt_table_values()
+
+        if index == 0:  # Folder / Disk Order (Original Folder Sequence)
+            self.youtube_upload_items.sort(key=lambda x: natural_sort_key(x.get("video_path", "")))
+        elif index == 1:  # File Date (Oldest First / Recording Order)
+            self.youtube_upload_items.sort(key=lambda x: x.get("mtime", 0))
+        elif index == 2:  # File Date (Newest First)
+            self.youtube_upload_items.sort(key=lambda x: x.get("mtime", 0), reverse=True)
+        elif index == 3:  # Schedule Release Time (Earliest First)
+            self.youtube_upload_items.sort(key=lambda x: x.get("publish_at_iso") or "9999-99-99")
+        elif index == 4:  # Schedule Release Time (Latest First)
+            self.youtube_upload_items.sort(key=lambda x: x.get("publish_at_iso") or "0000-00-00", reverse=True)
+        elif index == 5:  # SEO Title (A-Z / 1-10)
+            self.youtube_upload_items.sort(key=lambda x: natural_sort_key(x.get("title", "")))
+        elif index == 6:  # Video Filename (A-Z / 1-10)
+            self.youtube_upload_items.sort(key=lambda x: natural_sort_key(x.get("video_name", Path(x.get("video_path", "")).name)))
+        elif index == 7:  # Group by Target Playlist
+            self.youtube_upload_items.sort(key=lambda x: (x.get("playlist_id") or "", natural_sort_key(x.get("title", ""))))
+        elif index == 8:  # Size (Smallest First)
+            self.youtube_upload_items.sort(key=lambda x: x.get("size_mb", 0))
+        elif index == 9:  # Size (Largest First)
+            self.youtube_upload_items.sort(key=lambda x: x.get("size_mb", 0), reverse=True)
+
+        self._refresh_youtube_table()
+        if hasattr(self, "txt_filter_yt") and self.txt_filter_yt.text():
+            self._filter_yt_table(self.txt_filter_yt.text())
+        self._log(f"Upload queue sorted by: {self.combo_sort_yt.currentText()}", "info")
+
+    def _filter_yt_table(self, query: str):
+        query = query.strip().lower()
+        visible_count = 0
+        for row in range(self.yt_table.rowCount()):
+            if not query:
+                self.yt_table.setRowHidden(row, False)
+                visible_count += 1
+                continue
+
+            item = self.youtube_upload_items[row] if row < len(self.youtube_upload_items) else {}
+            title = str(item.get("title", "")).lower()
+            vname = str(item.get("video_name", Path(item.get("video_path", "")).name)).lower()
+            status = str(item.get("status", "")).lower()
+            privacy = str(item.get("privacy", "")).lower()
+            date = str(item.get("date_str", "")).lower()
+            schedule = str(item.get("publish_at_iso", "")).lower()
+            pl_id = item.get("playlist_id", "")
+            pl_name = ""
+            for pl in self.channel_playlists:
+                if pl.get("id") == pl_id:
+                    pl_name = pl.get("title", "").lower()
+                    break
+
+            matches = (query in title) or (query in vname) or (query in status) or (query in privacy) or (query in date) or (query in schedule) or (query in pl_name)
+            self.yt_table.setRowHidden(row, not matches)
+            if matches:
+                visible_count += 1
+
+        if query:
+            self.lbl_yt_queue_count.setText(f"Uploads: {visible_count}/{len(self.youtube_upload_items)} (Filtered)")
+        else:
+            self.lbl_yt_queue_count.setText(f"Upload Queue: {len(self.youtube_upload_items)} item(s)")
+
+    # Alias for test suite compatibility
+    def _refresh_yt_table(self):
+        self._refresh_youtube_table()
+
+    def _on_privacy_changed(self, row: int, val: str):
+        if row < len(self.youtube_upload_items):
+            self.youtube_upload_items[row]["privacy"] = val
+            dt_widget = self.yt_table.cellWidget(row, 4)
+            if dt_widget:
+                dt_widget.setEnabled(val == "scheduled")
+                if val == "scheduled":
+                    qdt = dt_widget.dateTime()
+                    iso_str = local_datetime_to_utc_iso(qdt.toPyDateTime())
+                    self.youtube_upload_items[row]["publish_at_iso"] = iso_str
+                else:
+                    self.youtube_upload_items[row]["publish_at_iso"] = None
+
+    def _on_schedule_changed(self, row: int, qdt: QDateTime):
+        if row < len(self.youtube_upload_items):
+            iso_str = local_datetime_to_utc_iso(qdt.toPyDateTime())
+            self.youtube_upload_items[row]["publish_at_iso"] = iso_str
+
+    def _on_playlist_changed(self, row: int, pl_id: str):
+        if row < len(self.youtube_upload_items):
+            self.youtube_upload_items[row]["playlist_id"] = pl_id or None
+
+    def _sync_channel_playlists(self, silent: bool = False):
+        try:
+            playlists = self.youtube_uploader.get_user_playlists()
+            if playlists:
+                self.channel_playlists = playlists
+                self._refresh_youtube_table()
+                if not silent:
+                    self._log(f"✅ Synced {len(playlists)} channel playlist(s) from YouTube.", "success")
+            else:
+                if not silent:
+                    self._log("ℹ️ No playlists found on this YouTube channel.", "info")
+        except Exception as e:
+            if not silent:
+                self._log(f"⚠️ Failed to sync playlists: {e}", "warning")
+
+    def _show_create_playlist_dialog(self):
+        info = self.youtube_uploader.get_channel_info()
+        if not info.get("connected"):
+            QMessageBox.warning(self, "Authentication Required", "Please connect your YouTube account first.")
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("➕ Create New YouTube Playlist")
+        dialog.setFixedWidth(420)
+        d_layout = QVBoxLayout(dialog)
+        d_layout.setSpacing(10)
+
+        d_layout.addWidget(QLabel("Playlist Title:"))
+        txt_title = QLineEdit()
+        txt_title.setPlaceholderText("e.g. Microeconomics Crash Course")
+        d_layout.addWidget(txt_title)
+
+        d_layout.addWidget(QLabel("Playlist Description (Optional):"))
+        txt_desc = QTextEdit()
+        txt_desc.setPlaceholderText("Description for your viewers...")
+        txt_desc.setFixedHeight(75)
+        d_layout.addWidget(txt_desc)
+
+        d_layout.addWidget(QLabel("Privacy Status:"))
+        combo_priv = QComboBox()
+        combo_priv.addItems(["Private", "Unlisted", "Public"])
+        d_layout.addWidget(combo_priv)
+
+        btn_row = QHBoxLayout()
+        btn_cancel = QPushButton("Cancel")
+        btn_create = QPushButton("✨ Create on YouTube")
+        btn_create.setObjectName("primaryBtn")
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_create)
+        d_layout.addLayout(btn_row)
+
+        btn_cancel.clicked.connect(dialog.reject)
+
+        def _exec_create():
+            title = txt_title.text().strip()
+            if not title:
+                QMessageBox.warning(dialog, "Missing Title", "Please enter a title for the playlist.")
+                return
+
+            btn_create.setEnabled(False)
+            btn_create.setText("Creating...")
+            new_pl = self.youtube_uploader.create_playlist(
+                title=title,
+                description=txt_desc.toPlainText().strip(),
+                privacy_status=combo_priv.currentText().lower()
+            )
+            if new_pl:
+                self._log(f"🎉 Created YouTube Playlist: '{new_pl['title']}'", "success")
+                QMessageBox.information(dialog, "Playlist Created", f"Successfully created playlist:\n'{new_pl['title']}'")
+                self._sync_channel_playlists(silent=True)
+                dialog.accept()
+            else:
+                QMessageBox.critical(dialog, "Failed", "Could not create playlist on YouTube. Check permissions or quota.")
+                btn_create.setEnabled(True)
+                btn_create.setText("✨ Create on YouTube")
+
+        btn_create.clicked.connect(_exec_create)
+        dialog.exec()
+
+    def _show_smart_scheduler_dialog(self):
+        if not self.youtube_upload_items:
+            QMessageBox.information(
+                self,
+                "Queue Empty",
+                "Please add videos or load processed bundles into the YouTube upload queue first."
+            )
+            return
+
+        self._harvest_yt_table_values()
+        dialog = SmartAutoSchedulerDialog(self, video_count=len(self.youtube_upload_items))
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            schedules = dialog.generated_schedules
+            for i, item in enumerate(self.youtube_upload_items):
+                if i < len(schedules):
+                    dt = schedules[i]
+                    item["privacy"] = "scheduled"
+                    item["publish_at_iso"] = local_datetime_to_utc_iso(dt)
+
+            self._refresh_youtube_table()
+            first_str = schedules[0].strftime("%a, %b %d, %Y @ %I:%M %p")
+            last_str = schedules[-1].strftime("%a, %b %d, %Y @ %I:%M %p")
+            self._log(
+                f"⚡ Auto-scheduled {len(self.youtube_upload_items)} video(s) from {first_str} to {last_str}!",
+                "success"
+            )
+            QMessageBox.information(
+                self,
+                "Auto-Schedule Applied",
+                f"Successfully scheduled {len(self.youtube_upload_items)} video(s)!\n\n"
+                f"First Video: {first_str}\n"
+                f"Last Video:  {last_str}\n\n"
+                f"All videos are now set to 'scheduled' and synced with your release timeline."
+            )
+
+    def _start_youtube_upload(self):
+        if not self.youtube_upload_items:
+            QMessageBox.information(self, "Empty Queue", "No items to upload.")
+            return
+
+        info = self.youtube_uploader.get_channel_info()
+        if not info.get("connected"):
+            ok, msg = self.youtube_uploader.authenticate(silent_only=True)
+            if not ok:
+                QMessageBox.warning(self, "OAuth Authentication Required", "Please click 'Connect YouTube Account' to log in before uploading.")
+                return
+
+        # Explicitly harvest/sync current form widget values before starting upload
+        for r in range(min(self.yt_table.rowCount(), len(self.youtube_upload_items))):
+            item = self.youtube_upload_items[r]
+            combo_priv = self.yt_table.cellWidget(r, 3)
+            if combo_priv:
+                item["privacy"] = combo_priv.currentText().lower()
+
+            dt_widget = self.yt_table.cellWidget(r, 4)
+            if dt_widget:
+                if item.get("privacy") == "scheduled":
+                    item["publish_at_iso"] = local_datetime_to_utc_iso(dt_widget.dateTime().toPyDateTime())
+                else:
+                    item["publish_at_iso"] = None
+
+            combo_pl = self.yt_table.cellWidget(r, 5)
+            if combo_pl:
+                pl_id = combo_pl.currentData()
+                item["playlist_id"] = pl_id if pl_id else None
+            item["made_for_kids"] = bool(getattr(self, "chk_made_for_kids", None) and self.chk_made_for_kids.isChecked())
+            item["contains_synthetic_media"] = bool(
+                getattr(self, "chk_ai_disclosure", None) and self.chk_ai_disclosure.isChecked()
+            )
+            item["upload_captions"] = bool(
+                getattr(self, "chk_auto_captions", None) and self.chk_auto_captions.isChecked()
+            )
+            if item.get("upload_captions") and not item.get("captions_srt"):
+                from core.subtitle_exporter import find_caption_files, normalize_caption_language
+
+                found = find_caption_files(
+                    item.get("video_path") or "",
+                    extra_dirs=[item.get("bundle_folder") or item.get("folder_path") or ""],
+                )
+                item["captions_srt"] = found.get("srt") or ""
+                item["caption_language"] = normalize_caption_language(
+                    item.get("caption_language") or found.get("language")
+                )
+
+        if any(str(i.get("privacy") or "").lower() == "public" for i in self.youtube_upload_items):
+            confirm = QMessageBox.question(
+                self,
+                "Public upload",
+                "One or more videos are set to Public. Continue with a public upload?",
+            )
+            if confirm != QMessageBox.StandardButton.Yes:
+                return
+
+        from core.chapter_validator import autofix_chapters, validate_chapters
+
+        auto_fix = False
+        for item in self.youtube_upload_items:
+            report = validate_chapters(str(item.get("description") or ""))
+            if report.get("has_timestamps") and not report.get("ok"):
+                issues = "\n".join(report.get("issues") or [])
+                choice = QMessageBox.question(
+                    self,
+                    "Chapter timestamps",
+                    f"{item.get('title')}:\n{issues}\n\nAuto-fix chapters before upload?",
+                )
+                if choice == QMessageBox.StandardButton.Yes:
+                    auto_fix = True
+                    item["description"] = autofix_chapters(str(item.get("description") or ""))
+                break
+
+        self.btn_start_upload.setEnabled(False)
+        self.btn_stop_upload.setEnabled(True)
+        self.yt_progress_bar.setValue(0)
+
+        self.upload_worker = YouTubeUploadWorker(self.youtube_upload_items)
+        self.upload_worker.progress_signal.connect(self._on_yt_progress)
+        self.upload_worker.log_signal.connect(self._log)
+        self.upload_worker.item_done_signal.connect(self._on_yt_item_done)
+        self.upload_worker.queue_done_signal.connect(self._on_yt_queue_done)
+        self.upload_worker.start()
+
+    def _cancel_youtube_upload(self):
+        if self.upload_worker:
+            self.upload_worker.cancel()
+            self.btn_stop_upload.setEnabled(False)
+            self._log("Stopping YouTube upload...", "warning")
+
+    def _on_yt_progress(self, pct: float, msg: str):
+        self.yt_progress_bar.setValue(int(pct * 100))
+
+    def _on_yt_item_done(self, row: int, res: dict):
+        if res.get("success"):
+            status_text = "✅ Published"
+            if res.get("playlist_added"):
+                status_text += " + 📁 PL"
+            self.yt_table.setItem(row, 1, QTableWidgetItem(status_text))
+            self.yt_table.setItem(row, 7, QTableWidgetItem(res.get("video_url", "")))
+        else:
+            self.yt_table.setItem(row, 1, QTableWidgetItem("❌ Failed"))
+
+    def _on_yt_queue_done(self):
+        self.btn_start_upload.setEnabled(True)
+        self.btn_stop_upload.setEnabled(False)
+        self.yt_progress_bar.setValue(100)
+
+    def _export_publish_pack(self):
+        items = list(self.youtube_upload_items or [])
+        if not items and self.processed_results:
+            for res in self.processed_results.values():
+                seo = res.get("seo") or {}
+                items.append(
+                    {
+                        "video_path": res.get("final_video_path") or res.get("video_path") or res.get("final_video") or "",
+                        "title": seo.get("title") or res.get("filename") or "",
+                        "description": seo.get("description") or "",
+                        "tags": seo.get("tags") or "",
+                        "thumbnail_path": res.get("thumbnail_image") or "",
+                        "transcript": res.get("transcript") or res.get("transcript_text") or "",
+                        "bundle_folder": res.get("bundle_folder") or "",
+                        "captions_srt": res.get("captions_srt") or "",
+                        "captions_vtt": res.get("captions_vtt") or "",
+                        "privacy": "private",
+                    }
+                )
+        if not items:
+            QMessageBox.information(self, "Publish Pack", "Add videos to the Publish queue first.")
+            return
+        self._harvest_yt_table_values()
+        kids = bool(getattr(self, "chk_made_for_kids", None) and self.chk_made_for_kids.isChecked())
+        ai = bool(getattr(self, "chk_ai_disclosure", None) and self.chk_ai_disclosure.isChecked())
+        for item in items:
+            item["made_for_kids"] = kids
+            item["contains_synthetic_media"] = ai
+            if not item.get("transcript"):
+                vpath = str(item.get("video_path") or "")
+                for res in self.processed_results.values():
+                    if res.get("final_video_path") == vpath or res.get("original_path") == vpath:
+                        item["transcript"] = res.get("transcript") or ""
+                        item["bundle_folder"] = item.get("bundle_folder") or res.get("bundle_folder") or ""
+                        item["captions_srt"] = item.get("captions_srt") or res.get("captions_srt") or ""
+                        item["captions_vtt"] = item.get("captions_vtt") or res.get("captions_vtt") or ""
+                        break
+        if hasattr(self, "btn_export_pack"):
+            self.btn_export_pack.setEnabled(False)
+        self.pack_worker = PublishPackWorker(items)
+        self.pack_worker.progress_signal.connect(lambda msg: self._log(msg, "info"))
+        self.pack_worker.finished_signal.connect(self._on_publish_pack_done)
+        self.pack_worker.start()
+
+    def _on_publish_pack_done(self, ok: bool, message: str):
+        if hasattr(self, "btn_export_pack"):
+            self.btn_export_pack.setEnabled(True)
+        if ok:
+            QMessageBox.information(self, "Publish Pack ready", message)
+            self._log("Publish Pack export finished.", "success")
+        else:
+            QMessageBox.warning(self, "Publish Pack failed", message)
+
+    # ----------------------------------------------------------------------
+    # PROCESSING WORKER LOGIC
+    # ----------------------------------------------------------------------
+    def _start_processing(self):
+        if not self.video_queue:
+            QMessageBox.information(self, "Queue Empty", "Please add at least one video to the queue.")
+            return
+
+        # Persist current engine settings before run
+        self._persist_execution_settings()
+        settings = load_user_settings()
+        execution_mode = settings.get("execution_mode") or EXECUTION_MODE_LOCAL
+        tubedesk_key = settings.get("tubedesk_api_key") or ""
+
+        primary_k = self.key_input.text().strip()
+        fallback_k = self.fallback_key_input.text().strip()
+        groq_keys = [k for k in [primary_k, fallback_k] if k]
+
+        if execution_mode == EXECUTION_MODE_CLOUD:
+            if not tubedesk_key:
+                QMessageBox.warning(
+                    self,
+                    "Missing TubeDesk API Key",
+                    "Cloud mode is selected but no TubeDesk API key is set.\n\n"
+                    "Open Settings → Execution Engine Mode, paste your td_live_… key, "
+                    "or switch back to Local / BYOK.",
+                )
+                return
+        elif not groq_keys:
+            QMessageBox.warning(
+                self,
+                "Missing Groq API Key",
+                "Local / BYOK mode needs at least one Groq API key.\n\n"
+                "Add it in Settings → Groq API, or switch to TubeDesk Cloud API.",
+            )
+            return
+
+        self.btn_start.setEnabled(False)
+        self.btn_stop.setEnabled(True)
+        self.progress_bar.setValue(0)
+        if hasattr(self, "lbl_status_job"):
+            self.lbl_status_job.setText("Processing queue…")
+
+        # Filter selected queue items
+        selected_queue = []
+        for i, v in enumerate(self.video_queue):
+            if v.get("selected", True):
+                v_copy = dict(v)
+                v_copy["queue_index"] = i
+                selected_queue.append(v_copy)
+
+        if not selected_queue:
+            QMessageBox.information(self, "No Videos Selected", "Please select/check at least one video in the queue to process.")
+            return
+
+        # Parse selected thumbnail engine
+        selected_thumb_engine = "ChatGPT"
+        raw_engine_str = self.thumb_engine_combo.currentText()
+        if "Gemini" in raw_engine_str:
+            selected_thumb_engine = "Gemini"
+        elif "Pollinations" in raw_engine_str:
+            selected_thumb_engine = "Pollinations"
+
+        self.worker = ProcessingWorker(
+            video_queue=selected_queue,
+            workflow_mode=self.mode_combo.currentText(),
+            whisper_model=self.model_combo.currentText(),
+            whisper_device=self.device_combo.currentText(),
+            whisper_compute_type=self.compute_combo.currentText(),
+            language_choice=self.lang_combo.currentText(),
+            groq_keys=groq_keys,
+            groq_model=self.groq_model_combo.currentText(),
+            auto_bundle=self.chk_auto_bundle.isChecked(),
+            auto_rename=self.chk_auto_rename.isChecked(),
+            auto_export=self.chk_auto_export.isChecked(),
+            auto_thumbnail=self.chk_auto_thumbnail.isChecked(),
+            thumbnail_engine=selected_thumb_engine,
+            show_browser=self.chk_show_browser.isChecked(),
+            custom_instructions=self.txt_custom_instructions.text().strip(),
+            character_image_path=self.character_image_path,
+            auto_attach_intro=self.chk_auto_intro.isChecked(),
+            intro_video_path=self.txt_intro_path.text().strip(),
+            intro_trigger_phrases=[
+                t.strip() for t in self.txt_custom_triggers.text().split(",") if t.strip()
+            ] if hasattr(self, "txt_custom_triggers") else None,
+            execution_mode=execution_mode,
+            tubedesk_api_key=tubedesk_key,
+            auto_upload_captions=bool(
+                getattr(self, "chk_auto_captions", None) and self.chk_auto_captions.isChecked()
+            ),
+            cloud_url=settings.get("tubedesk_cloud_url"),
+        )
+
+        self.worker.progress_signal.connect(self._on_progress_update)
+        self.worker.log_signal.connect(self._log)
+        self.worker.video_done_signal.connect(self._on_video_done)
+        self.worker.queue_done_signal.connect(self._on_queue_finished)
+        self.worker.error_signal.connect(self._on_error)
+        self.worker.cloud_error_signal.connect(self._on_cloud_error)
+        self.worker.start()
+
+    def _toggle_intro_options(self, checked: bool):
+        if hasattr(self, "intro_card"):
+            self.intro_card.setEnabled(checked)
+
+    def _on_intro_path_changed(self, text: str):
+        self.intro_video_path = text.strip()
+        self._update_intro_ui()
+
+    def _browse_intro_dialog(self):
+        from core.app_paths import user_data_root
+        default_dir = str(DEFAULT_INTRO_DIR) if DEFAULT_INTRO_DIR.exists() else str(user_data_root())
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Channel Intro Video (.mp4)",
+            default_dir,
+            "Video Files (*.mp4 *.mov *.mkv *.webm);;All Files (*)"
+        )
+        if file_path:
+            self.intro_video_path = file_path
+            self.txt_intro_path.setText(file_path)
+            self._update_intro_ui()
+            self._log(f"🎬 Selected Intro Video: '{Path(file_path).name}'", "success")
+
+    def _reset_intro_dialog(self):
+        self.intro_video_path = DEFAULT_INTRO_PATH if (DEFAULT_INTRO_PATH and os.path.exists(DEFAULT_INTRO_PATH)) else ""
+        self.txt_intro_path.setText(self.intro_video_path)
+        self._update_intro_ui()
+        self._log("🎬 Reset Intro Video to default.", "info")
+
+    def _update_intro_ui(self):
+        if not hasattr(self, "lbl_intro_status"):
+            return
+        p = self.txt_intro_path.text().strip() if hasattr(self, "txt_intro_path") else self.intro_video_path
+        if p and os.path.exists(p):
+            meta = get_video_metadata(p)
+            dur = meta.get("duration", 0.0)
+            w = meta.get("width", 1920)
+            h = meta.get("height", 1080)
+            fps = meta.get("fps", 30.0)
+            nvenc_tag = "🚀 RTX NVENC Ready" if is_nvenc_available() else "💻 CPU Ready"
+            self.lbl_intro_status.setText(
+                f"<b>{Path(p).name}</b><br>"
+                f"<span style='color: #059669; font-size: 10px;'>✅ {dur:.1f}s | {w}x{h} @ {fps:.0f}fps | {nvenc_tag}</span>"
+            )
+        else:
+            self.lbl_intro_status.setText(
+                "<span style='color: #f59e0b; font-size: 10.5px;'>⚠️ No valid intro.mp4 selected (Click Browse)</span>"
+            )
+
+    def _update_character_ui(self):
+        if not hasattr(self, "lbl_char_name"):
+            return
+        if self.character_image_path and os.path.exists(self.character_image_path):
+            name = Path(self.character_image_path).name
+            size_kb = os.path.getsize(self.character_image_path) / 1024
+            self.lbl_char_name.setText(f"<b>{name}</b><br><span style='color: #16a34a; font-size: 10px;'>✅ Ready for Browser Upload ({size_kb:.0f} KB)</span>")
+            try:
+                pix = QPixmap(self.character_image_path)
+                if not pix.isNull():
+                    scaled = pix.scaled(32, 32, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    self.lbl_char_preview.setPixmap(scaled)
+                else:
+                    self.lbl_char_preview.setText("🖼️")
+            except Exception:
+                self.lbl_char_preview.setText("🖼️")
+        else:
+            self.lbl_char_name.setText("<span style='color: #ef4444; font-size: 10.5px;'>⚠️ No avatar image found</span>")
+            self.lbl_char_preview.setText("❌")
+
+    def _select_character_image_dialog(self):
+        from core.app_paths import user_data_root
+        default_dir = str(user_data_root() / "character")
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Character / Avatar Reference Image",
+            default_dir,
+            "Image Files (*.jpeg *.jpg *.png *.webp);;All Files (*)"
+        )
+        if file_path:
+            self.character_image_path = file_path
+            self._update_character_ui()
+            self._log(f"🧑‍🎨 Selected Character Reference Image: '{Path(file_path).name}'", "success")
+
+    def _reset_character_image(self):
+        self.character_image_path = _find_character_image()
+        self._update_character_ui()
+        self._log("🧑‍🎨 Reset Character Reference Image to default.", "info")
+
+    def _cancel_processing(self):
+        if self.worker:
+            self.worker.cancel()
+            self.btn_stop.setEnabled(False)
+            self._log("Stopping worker thread...", "warning")
+
+    def _on_progress_update(self, pct: float, msg: str):
+        self.progress_bar.setValue(int(pct * 100))
+        if hasattr(self, "lbl_status_job"):
+            self.lbl_status_job.setText(msg or f"Processing {int(pct * 100)}%")
+
+    def _on_video_done(self, result: dict):
+        idx = result["video_index"]
+        self.processed_results[idx] = result
+
+        status_text = "Done" if result["status"] == "Success" else "Error"
+        self.table.setItem(idx, 2, QTableWidgetItem(status_text))
+        
+        final_p = result.get("final_video_path", "")
+        if final_p:
+            self.table.setItem(idx, 3, QTableWidgetItem(Path(final_p).name))
+            self.table.setItem(idx, 5, QTableWidgetItem(final_p))
+
+        self.combo_inspect_video.blockSignals(True)
+        self.combo_inspect_video.clear()
+        for i, v in enumerate(self.video_queue):
+            label = f"[{i+1}] {v['name']}"
+            if i in self.processed_results:
+                label += " (Processed)"
+            self.combo_inspect_video.addItem(label)
+        self.combo_inspect_video.setCurrentIndex(idx)
+        self.combo_inspect_video.blockSignals(False)
+
+        self._display_video_deliverables(result)
+
+    def _on_queue_finished(self):
+        self.btn_start.setEnabled(True)
+        self.btn_stop.setEnabled(False)
+        self.progress_bar.setValue(100)
+        if hasattr(self, "lbl_status_job"):
+            self.lbl_status_job.setText("Ready")
+        # Invalidate cache so credits/trial badge re-fetch after Cloud pipeline
+        self._cloud_account_status = None
+        QTimer.singleShot(200, lambda: self._refresh_cloud_status_bar(force=True))
+
+        success_count = sum(1 for r in self.processed_results.values() if r.get("status") == "Success")
+        total = len(self.video_queue)
+        QMessageBox.information(
+            self,
+            "Processing complete",
+            f"Batch finished.\n\nProcessed successfully: {success_count}/{total} video(s)."
+        )
+        if success_count:
+            self._switch_workspace("seo")
+
+    def _on_cloud_error(self, status_code: int, message: str):
+        """GUI-thread slot for ProcessingWorker.cloud_error_signal (401/402/429/…)."""
+        from ui.cloud_dialogs import show_cloud_api_error
+        self._cloud_account_status = None
+        QTimer.singleShot(0, lambda: self._refresh_cloud_status_bar(force=True))
+        show_cloud_api_error(self, CloudAPIError(message, status_code=int(status_code or 0)))
+
+    def _on_error(self, filename: str, err: str):
+        self._log(f"Error on {filename}: {err}", "error")
+        if hasattr(self, "lbl_status_job"):
+            self.lbl_status_job.setText(f"Error: {filename}")
+        # Cloud dialogs are owned by _on_cloud_error (main thread via cloud_error_signal)
+        if isinstance(err, str) and err.startswith("CLOUD:"):
+            return
+        QMessageBox.warning(self, "Processing error", f"{filename}\n\n{err}")
+
+    # ----------------------------------------------------------------------
+    # EXECUTION MODE / TUBEDESK CLOUD
+    # ----------------------------------------------------------------------
+    def _persist_execution_settings(self):
+        if not hasattr(self, "execution_mode_combo"):
+            return
+        mode = self.execution_mode_combo.currentData() or EXECUTION_MODE_LOCAL
+        key = ""
+        if hasattr(self, "vidstudio_key_input"):
+            key = self.vidstudio_key_input.text().strip()
+        save_user_settings(execution_mode=mode, tubedesk_api_key=key)
+
+    def _persist_whisper_settings(self, *_args):
+        if not hasattr(self, "model_combo"):
+            return
+        save_user_settings(
+            whisper_model=self.model_combo.currentText(),
+            whisper_device=self.device_combo.currentText(),
+            whisper_compute_type=self.compute_combo.currentText(),
+            whisper_language=self.lang_combo.currentText() if hasattr(self, "lang_combo") else "Auto-Detect",
+        )
+
+    def _apply_saved_whisper_settings(self):
+        if not hasattr(self, "model_combo"):
+            return
+        settings = load_user_settings()
+        model = settings.get("whisper_model") or DEFAULT_WHISPER_MODEL
+        device = settings.get("whisper_device") or DEFAULT_WHISPER_DEVICE
+        compute = settings.get("whisper_compute_type") or DEFAULT_WHISPER_COMPUTE_TYPE
+        if self.model_combo.findText(model) >= 0:
+            self.model_combo.setCurrentText(model)
+        if self.device_combo.findText(device) >= 0:
+            self.device_combo.setCurrentText(device)
+        if self.compute_combo.findText(compute) >= 0:
+            self.compute_combo.setCurrentText(compute)
+        language = settings.get("whisper_language") or "Auto-Detect"
+        if hasattr(self, "lang_combo") and self.lang_combo.findText(language) >= 0:
+            self.lang_combo.setCurrentText(language)
+
+    def _wire_whisper_persist(self):
+        if not hasattr(self, "model_combo"):
+            return
+        self.model_combo.currentTextChanged.connect(self._persist_whisper_settings)
+        self.device_combo.currentTextChanged.connect(self._persist_whisper_settings)
+        self.compute_combo.currentTextChanged.connect(self._persist_whisper_settings)
+        if hasattr(self, "lang_combo"):
+            self.lang_combo.currentTextChanged.connect(self._persist_whisper_settings)
+
+    def _reload_execution_mode_ui(self):
+        if not hasattr(self, "execution_mode_combo"):
+            return
+        settings = load_user_settings()
+        idx = self.execution_mode_combo.findData(settings.get("execution_mode") or EXECUTION_MODE_LOCAL)
+        self.execution_mode_combo.blockSignals(True)
+        self.execution_mode_combo.setCurrentIndex(max(0, idx))
+        self.execution_mode_combo.blockSignals(False)
+        self._on_execution_mode_changed()
+
+    def _open_setup_wizard(self):
+        from ui.setup_wizard import open_setup_wizard
+        open_setup_wizard(self)
+        if hasattr(self, "model_manager"):
+            self.model_manager.refresh_table()
+
+    def _auto_configure_whisper(self):
+        from ui.hw_scan import HardwareScanWorker
+        from core.model_manager import apply_recommended_settings
+
+        def _apply(specs):
+            rec = apply_recommended_settings(specs)
+            self._apply_saved_whisper_settings()
+            chip = rec.get("chip") or "Recommended Whisper profile applied."
+            if hasattr(self, "lbl_hw_chip"):
+                self.lbl_hw_chip.setText(chip)
+            if hasattr(self, "model_manager"):
+                self.model_manager.lbl_hw_chip.setText(chip)
+            self._log(chip, "success")
+
+        worker = HardwareScanWorker(force=True, parent=self)
+        worker.finished_ok.connect(_apply)
+        worker.failed.connect(lambda err: QMessageBox.warning(self, "Hardware scan failed", err))
+        self._hw_apply_worker = worker
+        worker.start()
+
+    def _open_log_folder(self):
+        from core.app_logging import open_log_folder
+        open_log_folder()
+
+    def _open_data_folder(self):
+        from core.app_paths import open_user_data_folder
+        open_user_data_folder()
+
+    def _fresh_user_test_help(self):
+        from core.app_paths import user_data_root
+
+        QMessageBox.information(
+            self,
+            "Fresh user test",
+            "To open TubeDesk as a brand-new user without touching this setup, close the app and run:\n\n"
+            "TubeDesk.exe --fresh-profile %TEMP%\\TubeDeskFresh\n\n"
+            f"Current data folder:\n{user_data_root()}",
+        )
+
+    def _update_groq_hint(self, *_args):
+        if not hasattr(self, "lbl_groq_hint"):
+            return
+        primary = self.key_input.text().strip() if hasattr(self, "key_input") else ""
+        if primary:
+            self.lbl_groq_hint.setText("Groq key detected — ready for Local / BYOK SEO.")
+            self.lbl_groq_hint.setStyleSheet("")
+        else:
+            self.lbl_groq_hint.setText(
+                "No Groq API key set. Add a key for Local / BYOK, or switch Execution Engine "
+                "to TubeDesk Cloud API. The app still starts without a key."
+            )
+            self.lbl_groq_hint.setStyleSheet("color: #e34850;")
+
+    def _on_execution_mode_changed(self, *_args):
+        if not hasattr(self, "execution_mode_combo"):
+            return
+        mode = self.execution_mode_combo.currentData() or EXECUTION_MODE_LOCAL
+        cloud = mode == EXECUTION_MODE_CLOUD
+        if hasattr(self, "cloud_engine_panel"):
+            self.cloud_engine_panel.setVisible(cloud)
+        if hasattr(self, "local_byok_panel"):
+            self.local_byok_panel.setEnabled(not cloud)
+        if hasattr(self, "whisper_panel"):
+            self.whisper_panel.setEnabled(not cloud)
+        self._persist_execution_settings()
+        self._refresh_cloud_status_bar()
+        self._refresh_engine_billing_ui()
+        self._refresh_queue_cost_estimate()
+        self._refresh_cloud_skills_panel()
+
+    def _toggle_vidstudio_key_visibility(self):
+        if not hasattr(self, "vidstudio_key_input"):
+            return
+        if self.vidstudio_key_input.echoMode() == QLineEdit.EchoMode.Password:
+            self.vidstudio_key_input.setEchoMode(QLineEdit.EchoMode.Normal)
+            self.btn_toggle_vidstudio_key.setText("Hide")
+        else:
+            self.vidstudio_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+            self.btn_toggle_vidstudio_key.setText("Show")
+
+    def _open_vidstudio_trial(self):
+        import webbrowser
+        webbrowser.open(TUBEDESK_TRIAL_URL or "https://tubedesk.app/trial")
+
+    def _verify_vidstudio_key(self):
+        self._persist_execution_settings()
+        key = self.vidstudio_key_input.text().strip() if hasattr(self, "vidstudio_key_input") else ""
+        if not key:
+            QMessageBox.warning(self, "Missing Key", "Paste a TubeDesk API key (td_live_…) first.")
+            return
+        if hasattr(self, "lbl_vidstudio_status"):
+            self.lbl_vidstudio_status.setText("Verifying…")
+        try:
+            from core.cloud_client import TubeDeskCloudClient
+            settings = load_user_settings()
+            client = TubeDeskCloudClient(
+                api_key=key,
+                base_url=settings.get("tubedesk_cloud_url"),
+            )
+            status = client.get_account_status()
+            self._cloud_account_status = status
+            badge = format_account_badge(status)
+            if hasattr(self, "lbl_vidstudio_status"):
+                self.lbl_vidstudio_status.setText(f"Verified · {badge}")
+            if hasattr(self, "lbl_vidstudio_key_masked"):
+                self.lbl_vidstudio_key_masked.setText(f"Saved: {mask_api_key(key)}")
+            self._refresh_cloud_status_bar()
+            self._refresh_engine_billing_ui()
+            self._refresh_queue_cost_estimate()
+            self._refresh_cloud_skills_panel(force_refresh=True)
+            QMessageBox.information(self, "Key Verified", f"TubeDesk Cloud connected.\n\n{badge}")
+        except Exception as e:
+            from ui.cloud_dialogs import show_cloud_api_error
+            if hasattr(self, "lbl_vidstudio_status"):
+                self.lbl_vidstudio_status.setText(f"Verify failed: {e}")
+            show_cloud_api_error(self, e if isinstance(e, CloudAPIError) else CloudAPIError(str(e), status_code=401))
+
+    def _refresh_cloud_skills_panel(self, force_refresh: bool = False):
+        panel = getattr(self, "cloud_skills_panel", None)
+        if panel is not None:
+            panel.refresh_from_host(force_refresh=force_refresh)
+
+    def _refresh_engine_billing_ui(self):
+        cloud = get_execution_mode() == EXECUTION_MODE_CLOUD
+        status = self._cloud_account_status
+        verified = bool(status)
+        if hasattr(self, "lbl_engine_billing_banner"):
+            self.lbl_engine_billing_banner.setText(
+                format_engine_banner(cloud=cloud, status=status, verified=verified)
+            )
+        if hasattr(self, "lbl_cloud_pricing"):
+            self.lbl_cloud_pricing.setText(
+                "Credit pricing: " + format_pricing_reference(status if verified else None)
+            )
+
+    def _open_cloud_usage_dialog(self, *_args):
+        if get_execution_mode() != EXECUTION_MODE_CLOUD:
+            return
+        from ui.cloud_dialogs import show_cloud_usage_dialog
+
+        settings = load_user_settings()
+        key = ""
+        if hasattr(self, "vidstudio_key_input"):
+            key = self.vidstudio_key_input.text().strip()
+        key = key or (settings.get("tubedesk_api_key") or "")
+        if not key:
+            QMessageBox.warning(self, "Missing Key", "Paste a TubeDesk API key (td_live_…) first.")
+            return
+        show_cloud_usage_dialog(
+            self,
+            api_key=key,
+            base_url=settings.get("tubedesk_cloud_url"),
+            status=self._cloud_account_status,
+        )
+
+    def _ensure_queue_durations(self):
+        """Cache duration on queued items for a non-blocking-enough cost estimate."""
+        try:
+            from core.video_editor import get_video_metadata
+        except Exception:
+            return
+        for video in self.video_queue:
+            if video.get("duration"):
+                continue
+            path = video.get("path") or ""
+            if not path:
+                continue
+            try:
+                meta = get_video_metadata(path)
+                dur = float(meta.get("duration") or 0.0)
+                if dur > 0:
+                    video["duration"] = dur
+            except Exception:
+                continue
+
+    def _refresh_queue_cost_estimate(self):
+        if not hasattr(self, "lbl_queue_cost_estimate"):
+            return
+        if get_execution_mode() != EXECUTION_MODE_CLOUD:
+            self.lbl_queue_cost_estimate.setText("0 TubeDesk credits (Local BYOK)")
+            return
+        selected = [v for v in self.video_queue if v.get("selected", True)]
+        if not selected:
+            self.lbl_queue_cost_estimate.setText("Cloud estimate: queue a video to see credit cost")
+            return
+        self._ensure_queue_durations()
+        do_thumb = True
+        if hasattr(self, "chk_auto_thumbnail"):
+            do_thumb = self.chk_auto_thumbnail.isChecked()
+        est = estimate_queue_credits(
+            selected,
+            do_transcribe=True,
+            do_seo=True,
+            do_thumbnail=do_thumb,
+            status=self._cloud_account_status,
+        )
+        remaining = None
+        if isinstance(self._cloud_account_status, dict):
+            remaining = self._cloud_account_status.get("credits_remaining")
+        line = (
+            f"Cloud estimate · {est['videos']} video(s): "
+            f"Transcribe ~{est['transcribe']} cr · SEO ~{est['seo']} cr · "
+            f"Thumbnail ~{est['thumbnail']} cr · Total ~{est['total']} cr"
+        )
+        if remaining is not None:
+            line += f"  (you have {remaining} cr)"
+        self.lbl_queue_cost_estimate.setText(line)
+
+    def _refresh_cloud_status_bar(self, force: bool = False):
+        if not hasattr(self, "lbl_status_cloud") or self.lbl_status_cloud is None:
+            return
+        mode = get_execution_mode()
+        if mode != EXECUTION_MODE_CLOUD:
+            update_cloud_status_label(
+                self.lbl_status_cloud,
+                active=True,
+                text="Engine: Local BYOK",
+                tooltip="Local / BYOK — uses this PC and your Groq key (0 TubeDesk Cloud credits)",
+                clickable=False,
+            )
+            self._refresh_engine_billing_ui()
+            return
+        if force:
+            self._cloud_account_status = None
+        status = self._cloud_account_status
+        key = load_user_settings().get("tubedesk_api_key") or ""
+        if status is None and key:
+            try:
+                from core.cloud_client import TubeDeskCloudClient
+                settings = load_user_settings()
+                status = TubeDeskCloudClient(
+                    api_key=key,
+                    base_url=settings.get("tubedesk_cloud_url"),
+                ).get_account_status()
+                self._cloud_account_status = status
+            except Exception:
+                update_cloud_status_label(
+                    self.lbl_status_cloud,
+                    active=True,
+                    text="Cloud · key set · not verified",
+                    tooltip="Verify your TubeDesk Cloud key in Settings",
+                    clickable=True,
+                )
+                self._refresh_engine_billing_ui()
+                return
+        update_cloud_status_label(
+            self.lbl_status_cloud,
+            active=True,
+            text=format_account_badge(status) if status else "Cloud · —",
+            tooltip=format_cloud_tooltip(status),
+            clickable=True,
+        )
+        self._refresh_engine_billing_ui()
+
+    # ----------------------------------------------------------------------
+    # BROWSER LOGIN LAUNCHERS
+    # ----------------------------------------------------------------------
+    def _launch_chatgpt_login(self):
+        """Launches a visible Chromium session with the persistent ChatGPT profile so the user can log in once."""
+        self._log("🌐 Launching ChatGPT login window...", "info")
+        from core.chatgpt_thumbnail import get_chatgpt_generator, _check_playwright, _playwright_unavailable_message
+        if not _check_playwright():
+            msg = _playwright_unavailable_message()
+            self._log(f"❌ {msg}", "error")
+            QMessageBox.information(self, "ChatGPT Browser Unavailable", msg)
+            return
+        try:
+            gen = get_chatgpt_generator(headless=False)
+            gen._ensure_browser()
+            gen._navigate_to_chatgpt()
+            QMessageBox.information(
+                self,
+                "ChatGPT Login Active",
+                "A browser window has opened for ChatGPT.\n\n"
+                "1. Please log into your ChatGPT account in the browser window.\n"
+                "2. Once logged in, your session is saved automatically.\n"
+                "3. You can close the browser window or leave it ready."
+            )
+            self._log("✅ ChatGPT login window opened. Please complete login in browser.", "success")
+        except Exception as e:
+            self._log(f"❌ Failed to launch ChatGPT login: {e}", "error")
+            QMessageBox.critical(self, "Browser Launch Error", f"Could not launch ChatGPT browser:\n{e}")
+
+    def _launch_gemini_login(self):
+        """Launches a visible Chromium session with the persistent Gemini profile so the user can log in once."""
+        self._log("🌐 Launching Google Gemini login window...", "info")
+        from core.gemini_thumbnail import get_gemini_generator, _check_playwright, _playwright_unavailable_message
+        if not _check_playwright():
+            msg = _playwright_unavailable_message()
+            self._log(f"❌ {msg}", "error")
+            QMessageBox.information(self, "Gemini Browser Unavailable", msg)
+            return
+        try:
+            gen = get_gemini_generator(headless=False)
+            gen._ensure_browser()
+            gen._navigate_to_gemini()
+            QMessageBox.information(
+                self,
+                "Google Gemini Login Active",
+                "A browser window has opened for Google Gemini.\n\n"
+                "1. Please log into your Google Account in the browser window.\n"
+                "2. Once logged in, your session is saved automatically.\n"
+                "3. You can close the browser window or leave it ready."
+            )
+            self._log("✅ Gemini login window opened. Please complete login in browser.", "success")
+        except Exception as e:
+            self._log(f"❌ Failed to launch Gemini login: {e}", "error")
+            QMessageBox.critical(self, "Browser Launch Error", f"Could not launch Gemini browser:\n{e}")
+
+    def _open_ai_portal(self):
+        """Launches the FastAPI YouTube Intelligence Portal and opens it in default browser."""
+        import webbrowser
+        import urllib.request
+        from core.app_paths import bundle_root, is_frozen, user_data_root
+
+        host = "127.0.0.1"
+        port = 8000
+        url = f"http://{host}:{port}"
+
+        is_running = False
+        try:
+            with urllib.request.urlopen(f"{url}/api/health", timeout=1) as resp:
+                if resp.status == 200:
+                    is_running = True
+        except Exception:
+            is_running = False
+
+        if not is_running:
+            try:
+                from core.win_process import console_python, windows_no_window_kwargs
+                if is_frozen():
+                    cmd = [sys.executable, "--portal-server"]
+                    cwd = str(user_data_root())
+                else:
+                    cmd = [console_python(), "-m", "uvicorn", "portal.server:app", "--host", host, "--port", str(port)]
+                    cwd = str(bundle_root())
+                self.portal_process = subprocess.Popen(
+                    cmd,
+                    cwd=cwd,
+                    **windows_no_window_kwargs(),
+                )
+                time.sleep(1.5)
+            except Exception as e:
+                if hasattr(self, "_log"):
+                    self._log(f"Error launching AI Portal server: {e}", "error")
+
+        webbrowser.open(url)
+
+    def closeEvent(self, event):
+        """Clean up background timers and workers when window closes."""
+        if hasattr(self, "portal_process") and self.portal_process:
+            try:
+                self.portal_process.terminate()
+            except Exception:
+                pass
+        if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
+            self.monitor_timer.stop()
+        if self.worker and self.worker.isRunning():
+            self.worker.cancel()
+        if self.upload_worker and self.upload_worker.isRunning():
+            self.upload_worker.cancel()
+        mm = getattr(self, "model_manager", None)
+        if mm is not None and getattr(mm, "_worker", None) is not None and mm._worker.isRunning():
+            mm._worker.cancel()
+            mm._worker.wait(1500)
+        if mm is not None and getattr(mm, "_scan", None) is not None and mm._scan.isRunning():
+            mm._scan.wait(2500)
+        hw = getattr(self, "_hw_apply_worker", None)
+        if hw is not None and hw.isRunning():
+            hw.wait(2500)
+        panel = getattr(self, "cloud_skills_panel", None)
+        if panel is not None:
+            for worker_name in ("_list_worker", "_run_worker"):
+                worker = getattr(panel, worker_name, None)
+                if worker is not None and worker.isRunning():
+                    worker.wait(2500)
+        event.accept()
+
+
+def launch_pyqt(app=None, splash=None):
+    created_app = app is None
+    if app is None:
+        app = QApplication.instance() or QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setStyle(QStyleFactory.create("Fusion"))
+
+    font = QFont("Segoe UI", 10)
+    app.setFont(font)
+
+    try:
+        from config import APP_ICON_FILE
+        from PyQt6.QtGui import QIcon
+        if APP_ICON_FILE.exists():
+            app.setWindowIcon(QIcon(str(APP_ICON_FILE)))
+    except Exception:
+        pass
+
+    window = DesktopMainWindow()
+    window.show()
+    if splash is not None:
+        splash.finish()
+
+    skip_wizard = (
+        os.getenv("TUBEDESK_SKIP_WIZARD") or os.getenv("VIDSTUDIO_SKIP_WIZARD") or ""
+    ).strip() in ("1", "true", "yes")
+    if not skip_wizard:
+        try:
+            from core.user_settings import is_onboarding_completed
+            if not is_onboarding_completed():
+                QTimer.singleShot(0, window._open_setup_wizard)
+        except Exception:
+            pass
+
+    sys.exit(app.exec())
+    return created_app
+
+
+main = launch_pyqt
+
+if __name__ == "__main__":
+    launch_pyqt()

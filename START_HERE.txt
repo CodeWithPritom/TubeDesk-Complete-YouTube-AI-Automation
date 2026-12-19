@@ -1,0 +1,29 @@
+============================================================
+  TubeDesk — How to run (Windows)
+============================================================
+
+FIRST TIME (only once):
+  1. Install Python 3.11 or 3.12 from python.org
+     -> tick "Add python.exe to PATH"
+  2. Double-click:  SETUP.bat
+  3. Wait until it says SETUP COMPLETE
+
+EVERY DAY:
+  Double-click Desktop shortcut:  TubeDesk
+  OR START.bat  (opens the app without leaving a console)
+  Debug / see errors:  START_DEBUG.bat
+  Logs: logs\tubedesk.log
+
+IF LAUNCH FAILS / BLACK WINDOW CLOSES:
+  1. Double-click SETUP.bat again
+  2. Then START.bat
+  Common cause: Python was upgraded/uninstalled and the old
+  venv broke. SETUP.bat repairs it automatically.
+
+OPTIONAL:
+  Insights portal opens from inside the app (Insights page).
+  YouTube Connect is inside the app top bar.
+
+Do NOT use create_shortcut.ps1 with old hard-coded paths.
+SETUP.bat creates the correct Desktop shortcut for you.
+============================================================

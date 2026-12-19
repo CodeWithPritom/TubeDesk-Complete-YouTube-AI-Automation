@@ -1,0 +1,328 @@
+import os
+import sys
+import traceback
+import warnings
+import subprocess
+from pathlib import Path
+
+# Suppress non-critical library deprecation warnings in console output
+warnings.filterwarnings("ignore", category=FutureWarning)
+warnings.filterwarnings("ignore", category=UserWarning)
+
+# Add bundle/repo root to sys.path (PyInstaller sets _MEIPASS when frozen)
+if getattr(sys, "frozen", False) and getattr(sys, "_MEIPASS", None):
+    ROOT_DIR = Path(sys._MEIPASS)
+else:
+    ROOT_DIR = Path(__file__).resolve().parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+_FOUNDER_ENV_KEYS = (
+    "GROQ_API_KEY",
+    "GROQ_FALLBACK_KEY",
+    "TUBEDESK_API_KEY",
+    "VIDSTUDIO_API_KEY",
+    "YOUTUBE_CLIENT_SECRETS",
+    "YOUTUBE_DESCRIPTION_FOOTER",
+    "YOUTUBE_INTRO_PATH",
+)
+
+
+def apply_fresh_profile(argv=None) -> None:
+    """Point user data at a clean directory before config/app_paths are imported."""
+    args = list(sys.argv if argv is None else argv)
+    if "--fresh-profile" not in args:
+        return
+    idx = args.index("--fresh-profile")
+    if idx + 1 >= len(args) or str(args[idx + 1]).startswith("-"):
+        raise SystemExit("Usage: TubeDesk.exe --fresh-profile <dir>")
+    dest = Path(args[idx + 1]).expanduser().resolve()
+    dest.mkdir(parents=True, exist_ok=True)
+    os.environ["TUBEDESK_USER_DATA_ROOT"] = str(dest)
+    os.environ["TUBEDESK_FRESH_PROFILE"] = "1"
+    for key in _FOUNDER_ENV_KEYS:
+        os.environ.pop(key, None)
+
+
+def _show_fatal(title: str, message: str) -> None:
+    """Best-effort GUI error so Launch does not silently vanish."""
+    try:
+        print(f"\n[FATAL] {title}\n{message}\n")
+    except Exception:
+        pass
+    try:
+        from PyQt6.QtWidgets import QApplication, QMessageBox
+        app = QApplication.instance() or QApplication(sys.argv)
+        QMessageBox.critical(None, title, message)
+    except Exception:
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, message, title, 0x10)
+        except Exception:
+            pass
+
+
+def _set_windows_app_id() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "TubeDesk.YouTubeAutomation.Desktop"
+        )
+    except Exception:
+        pass
+
+
+def cli_mode(argv=None) -> str:
+    args = list(sys.argv if argv is None else argv)
+    if "--portal-server" in args:
+        return "portal"
+    if "--self-check" in args:
+        return "self-check"
+    return "gui"
+
+
+def run_portal_server() -> int:
+    """Frozen-safe Insights portal. No QApplication, no TTY log config."""
+    from core.app_logging import setup_app_logging, get_logger
+    from core.app_paths import ensure_user_data_dirs
+
+    setup_app_logging()
+    ensure_user_data_dirs()
+    log = get_logger()
+    try:
+        import uvicorn
+        from portal.server import app as portal_app
+
+        log.info("Starting Insights portal on 127.0.0.1:8000")
+        uvicorn.run(
+            portal_app,
+            host="127.0.0.1",
+            port=8000,
+            log_config=None,
+            access_log=False,
+        )
+        return 0
+    except Exception:
+        log.exception("Portal server failed")
+        return 1
+
+
+def run_self_check() -> int:
+    """Headless packaging verification used by build/build_exe.ps1."""
+    from core.app_logging import setup_app_logging, get_logger
+    from core.app_paths import bundle_root, ensure_user_data_dirs, user_data_root
+
+    setup_app_logging()
+    ensure_user_data_dirs()
+    log = get_logger()
+    errors = []
+
+    bundle = bundle_root()
+    user = user_data_root()
+    if not bundle.exists():
+        errors.append(f"BUNDLE_ROOT missing: {bundle}")
+    if not user.exists():
+        errors.append(f"USER_DATA_ROOT missing: {user}")
+
+    required = [
+        bundle / "assets" / "tubedesk.ico",
+        bundle / "portal" / "templates" / "index.html",
+        bundle / "portal" / "static" / "css" / "portal.css",
+    ]
+    for path in required:
+        if not path.is_file():
+            errors.append(f"Missing bundled asset: {path}")
+
+    try:
+        import imageio_ffmpeg
+
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        if not ffmpeg or not os.path.exists(ffmpeg):
+            errors.append("imageio_ffmpeg binary is not available")
+    except Exception as e:
+        errors.append(f"imageio_ffmpeg import failed: {e}")
+
+    try:
+        from portal.server import app as portal_app  # noqa: F401
+    except Exception as e:
+        errors.append(f"portal.server import failed: {e}")
+
+    try:
+        import core.transcriber  # noqa: F401
+    except Exception as e:
+        errors.append(f"core.transcriber import failed: {e}")
+
+    try:
+        import core.subtitle_exporter  # noqa: F401
+        import core.shorts_cutter  # noqa: F401
+    except Exception as e:
+        errors.append(f"creator feature import failed: {e}")
+
+    if errors:
+        for err in errors:
+            log.error("self-check: %s", err)
+            print(f"SELF-CHECK FAIL: {err}")
+        return 1
+
+    log.info("self-check ok bundle=%s user=%s", bundle, user)
+    try:
+        from core.app_paths import user_data_path
+
+        marker = user_data_path("logs", "self_check.txt")
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(
+            f"SELF-CHECK OK\nBUNDLE_ROOT={bundle}\nUSER_DATA_ROOT={user}\n",
+            encoding="utf-8",
+        )
+    except Exception:
+        log.exception("self-check marker write failed")
+    print("SELF-CHECK OK")
+    print(f"BUNDLE_ROOT={bundle}")
+    print(f"USER_DATA_ROOT={user}")
+    return 0
+
+
+def check_environment():
+    """Runs a quick pre-flight check for GPU, CUDA, and dependencies."""
+    from core.transcriber import setup_cuda_dlls
+    from core.system_monitor import get_system_stats
+    from core.app_paths import bundle_root, user_data_root
+
+    print("=" * 65)
+    print("  TubeDesk — YouTube Automation (Desktop)")
+    print("=" * 65)
+    print(f"• Python Version : {sys.version.split()[0]} ({sys.platform})")
+    print(f"• Bundle Root    : {bundle_root()}")
+    print(f"• User Data Root : {user_data_root()}")
+
+    setup_cuda_dlls()
+
+    stats = get_system_stats()
+    gpu = stats["gpu"]
+
+    if gpu["available"]:
+        print(f"• GPU Status     : CUDA Active -> {gpu['name']}")
+    else:
+        print("• GPU Status     : CPU Mode (No CUDA acceleration)")
+
+    print(f"• System RAM     : {stats['ram_used_gb']} / {stats['ram_total_gb']} GB used")
+
+    try:
+        import faster_whisper
+        print(f"• faster-whisper : Installed (v{faster_whisper.__version__})")
+    except ImportError:
+        print("• faster-whisper : Missing — reinstall TubeDesk or run SETUP.bat")
+
+    try:
+        import groq  # noqa: F401
+        print("• Groq SDK       : Installed")
+    except ImportError:
+        print("• Groq SDK       : Missing — reinstall TubeDesk or run SETUP.bat")
+
+    print("=" * 65)
+
+
+def launch_app():
+    """Launches the PyQt6 Desktop Window application."""
+    from core.app_logging import setup_app_logging, get_logger
+    from core.app_paths import ensure_user_data_dirs, is_frozen
+
+    setup_app_logging()
+    ensure_user_data_dirs()
+    log = get_logger()
+    _set_windows_app_id()
+
+    app = None
+    splash = None
+    try:
+        from PyQt6.QtGui import QIcon
+        from PyQt6.QtWidgets import QApplication
+        from ui.splash import SplashScreen
+        from config import APP_ICON_FILE
+
+        app = QApplication.instance() or QApplication(sys.argv)
+        if APP_ICON_FILE.exists():
+            app.setWindowIcon(QIcon(str(APP_ICON_FILE)))
+        splash = SplashScreen()
+        splash.show()
+        splash.set_status("Checking environment…")
+    except Exception as e:
+        log.error("Splash failed: %s", e)
+
+    try:
+        check_environment()
+    except Exception as e:
+        traceback.print_exc()
+        log.exception("Environment check failed")
+        if splash is not None:
+            splash.finish()
+        _show_fatal(
+            "TubeDesk — Environment check failed",
+            f"{e}\n\nSee logs for details, then launch TubeDesk again.",
+        )
+        return
+
+    try:
+        if splash is not None:
+            splash.set_status("Opening workspace…")
+        from ui.desktop_app import launch_pyqt
+        log.info("Opening TubeDesk desktop window")
+        launch_pyqt(app=app, splash=splash)
+    except ImportError as e:
+        if splash is not None:
+            splash.finish()
+        if "PyQt6" in str(e) and not is_frozen():
+            log.warning("PyQt6 missing; falling back to Streamlit")
+            app_path = ROOT_DIR / "ui" / "app.py"
+            from core.win_process import console_python, windows_no_window_kwargs
+            cmd = [
+                console_python(),
+                "-m",
+                "streamlit",
+                "run",
+                str(app_path),
+                "--server.address",
+                "127.0.0.1",
+            ]
+            try:
+                subprocess.run(cmd, **windows_no_window_kwargs())
+            except KeyboardInterrupt:
+                print("\nApp stopped by user.")
+        else:
+            traceback.print_exc()
+            log.exception("Launch failed")
+            _show_fatal(
+                "TubeDesk — Launch failed",
+                f"{e}\n\nSee logs for details, then launch TubeDesk again.",
+            )
+    except Exception as e:
+        traceback.print_exc()
+        log.exception("Unexpected launch error")
+        if splash is not None:
+            splash.finish()
+        _show_fatal(
+            "TubeDesk — Unexpected error",
+            f"{e}\n\nIf this keeps happening, check logs/tubedesk.log",
+        )
+
+
+def main(argv=None) -> int:
+    apply_fresh_profile(argv)
+    mode = cli_mode(argv)
+    if mode == "portal":
+        return run_portal_server()
+    if mode == "self-check":
+        return run_self_check()
+    launch_app()
+    return 0
+
+
+if __name__ == "__main__":
+    import multiprocessing
+
+    multiprocessing.freeze_support()
+    apply_fresh_profile()
+    raise SystemExit(main())

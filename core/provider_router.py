@@ -1,0 +1,185 @@
+"""
+Route transcription / SEO / thumbnails by execution mode without bloating the UI.
+
+Local/BYOK remains the default path and reuses existing core engines unchanged.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from config import EXECUTION_MODE_CLOUD, EXECUTION_MODE_CLOUD_LEGACY, EXECUTION_MODE_LOCAL
+from core.cloud_client import CloudAPIError, TubeDeskCloudClient
+from core.image_generator import generate_ai_thumbnail
+from core.seo_generator import SEOGenerator
+from core.transcriber import VideoTranscriber
+from core.user_settings import get_execution_mode
+
+ProgressCb = Optional[Callable[[float, str], None]]
+CancelCb = Optional[Callable[[], bool]]
+
+
+def resolve_mode(explicit: Optional[str] = None) -> str:
+    mode = (explicit or get_execution_mode() or EXECUTION_MODE_LOCAL).strip().lower()
+    if mode == EXECUTION_MODE_CLOUD_LEGACY:
+        mode = EXECUTION_MODE_CLOUD
+    if mode not in (EXECUTION_MODE_LOCAL, EXECUTION_MODE_CLOUD):
+        return EXECUTION_MODE_LOCAL
+    return mode
+
+
+def transcribe_for_mode(
+    *,
+    mode: Optional[str],
+    video_path: str,
+    whisper_model: str,
+    whisper_device: str,
+    whisper_compute_type: str,
+    language: Optional[str],
+    initial_prompt: Optional[str],
+    tubedesk_api_key: str = "",
+    cloud_url: Optional[str] = None,
+    progress_callback: ProgressCb = None,
+    check_cancel: CancelCb = None,
+    stream_callback: Optional[Callable] = None,
+    transcriber: Optional[VideoTranscriber] = None,
+) -> Tuple[Dict[str, Any], Optional[VideoTranscriber]]:
+    """Returns (transcript_result, local_transcriber_or_None)."""
+    resolved = resolve_mode(mode)
+    if resolved == EXECUTION_MODE_CLOUD:
+        client = TubeDeskCloudClient(api_key=tubedesk_api_key, base_url=cloud_url)
+        result = client.transcribe(
+            video_path,
+            language=language,
+            job_title=Path(video_path).name,
+            progress_callback=progress_callback,
+        )
+        return result, None
+
+    local = transcriber
+    if local is None:
+        local = VideoTranscriber(
+            model_size=whisper_model,
+            device=whisper_device,
+            compute_type=whisper_compute_type,
+        )
+        local.load_model(progress_callback=progress_callback)
+    result = local.transcribe(
+        video_path=video_path,
+        language=language,
+        initial_prompt=initial_prompt,
+        progress_callback=progress_callback,
+        check_cancel=check_cancel,
+        stream_callback=stream_callback,
+    )
+    return result, local
+
+
+def generate_seo_for_mode(
+    *,
+    mode: Optional[str],
+    filename: str,
+    timestamped_transcript: str,
+    video_duration_seconds: float = 0,
+    extra_instructions: Optional[str] = None,
+    groq_keys: Optional[List[str]] = None,
+    groq_model: str = "",
+    language: Optional[str] = None,
+    tubedesk_api_key: str = "",
+    cloud_url: Optional[str] = None,
+    seo_gen: Optional[SEOGenerator] = None,
+    progress_callback: ProgressCb = None,
+) -> Tuple[Dict[str, Any], Optional[SEOGenerator]]:
+    resolved = resolve_mode(mode)
+    if resolved == EXECUTION_MODE_CLOUD:
+        memory = None
+        try:
+            from core.channel_memory import get_channel_memory_store
+            memory = get_channel_memory_store().load()
+        except Exception:
+            memory = None
+        client = TubeDeskCloudClient(api_key=tubedesk_api_key, base_url=cloud_url)
+        result = client.generate_seo(
+            filename=filename,
+            transcript=timestamped_transcript,
+            channel_memory=memory,
+            language=language,
+            extra_instructions=extra_instructions,
+            video_duration_seconds=video_duration_seconds,
+            job_title=filename,
+            progress_callback=progress_callback,
+        )
+        # Append local footer if configured (same as local SEOGenerator behavior)
+        try:
+            from config import get_custom_description_footer
+            from core.seo_generator import clean_youtube_text
+            desc = clean_youtube_text(result.get("description", ""))
+            footer = (get_custom_description_footer() or "").strip()
+            if footer and footer not in desc:
+                result["description"] = f"{desc}\n\n{footer}"
+            else:
+                result["description"] = desc
+            result["title"] = clean_youtube_text(result.get("title", ""))
+            result["summary"] = clean_youtube_text(result.get("summary", ""))
+        except Exception:
+            pass
+        return result, None
+
+    gen = seo_gen or SEOGenerator(api_keys=groq_keys or [], default_model=groq_model)
+    result = gen.generate_seo(
+        filename=filename,
+        timestamped_transcript=timestamped_transcript,
+        video_duration_seconds=video_duration_seconds,
+        extra_instructions=extra_instructions,
+    )
+    return result, gen
+
+
+def generate_thumbnail_for_mode(
+    *,
+    mode: Optional[str],
+    seo_title: str,
+    thumbnail_prompt: str,
+    output_path: str,
+    engine_choice: str = "ChatGPT",
+    headless: bool = True,
+    character_image_path: Optional[str] = None,
+    tubedesk_api_key: str = "",
+    cloud_url: Optional[str] = None,
+    progress_callback: ProgressCb = None,
+) -> Tuple[bool, str]:
+    resolved = resolve_mode(mode)
+    if resolved == EXECUTION_MODE_CLOUD:
+        client = TubeDeskCloudClient(api_key=tubedesk_api_key, base_url=cloud_url)
+        ok, path = client.generate_thumbnail(
+            prompt=thumbnail_prompt or seo_title,
+            output_path=output_path,
+            character_image_path=character_image_path,
+            job_title=seo_title or Path(output_path).stem,
+            progress_callback=progress_callback,
+        )
+        generate_thumbnail_for_mode.last_receipt = {
+            "credits_charged": client.last_credits_charged,
+            "credits_remaining": None,
+        }
+        return ok, path
+
+    return generate_ai_thumbnail(
+        seo_title=seo_title,
+        thumbnail_prompt=thumbnail_prompt,
+        output_path=output_path,
+        engine_choice=engine_choice,
+        headless=headless,
+        character_image_path=character_image_path,
+        progress_callback=progress_callback,
+    )
+
+
+__all__ = [
+    "CloudAPIError",
+    "resolve_mode",
+    "transcribe_for_mode",
+    "generate_seo_for_mode",
+    "generate_thumbnail_for_mode",
+]

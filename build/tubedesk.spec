@@ -1,0 +1,195 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""Lean TubeDesk onedir spec. CUDA DLLs only when TUBEDESK_BUNDLE_CUDA=1."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+
+SPECDIR = Path(SPECPATH).resolve()
+ROOT = SPECDIR.parent
+
+block_cipher = None
+
+datas = [
+    (str(ROOT / "assets"), "assets"),
+    (str(ROOT / "portal" / "templates"), "portal/templates"),
+    (str(ROOT / "portal" / "static"), "portal/static"),
+    (str(ROOT / "data" / "channel_memory.example.json"), "data"),
+    (str(ROOT / "data" / "description_footer.example.txt"), "data"),
+    (str(ROOT / "client_secrets.example.json"), "."),
+    (str(ROOT / ".env.example"), "."),
+]
+datas += collect_data_files("faster_whisper")
+datas += collect_data_files("imageio_ffmpeg")
+datas += collect_data_files("ctranslate2")
+
+binaries = []
+binaries += collect_dynamic_libs("ctranslate2")
+binaries += collect_dynamic_libs("imageio_ffmpeg")
+
+if (
+    os.environ.get("TUBEDESK_BUNDLE_CUDA", "") or os.environ.get("VIDSTUDIO_BUNDLE_CUDA", "")
+).strip().lower() in ("1", "true", "yes"):
+    nvidia_root = ROOT / "venv" / "Lib" / "site-packages" / "nvidia"
+    for sub in ("cublas", "cudnn", "cuda_runtime", "cuda_nvrtc"):
+        bin_dir = nvidia_root / sub / "bin"
+        if not bin_dir.is_dir():
+            continue
+        for dll in bin_dir.glob("*.dll"):
+            binaries.append((str(dll), "."))
+
+hiddenimports = [
+    "ui.cloud_skills_widget",
+    "ui.cloud_dialogs",
+    "ui.ctr_preview_dialog",
+    "ui.shorts_cutter_widget",
+    "ui.youtube_connect_dialog",
+    "ui.hw_scan",
+    "core.system_monitor",
+    "core.subtitle_exporter",
+    "core.shorts_cutter",
+    "portal.server",
+    "portal.youtube_analytics",
+    "portal.ai_strategist",
+    "uvicorn",
+    "uvicorn.logging",
+    "uvicorn.loops",
+    "uvicorn.loops.auto",
+    "uvicorn.protocols",
+    "uvicorn.protocols.http",
+    "uvicorn.protocols.http.auto",
+    "uvicorn.protocols.websockets.auto",
+    "uvicorn.lifespan",
+    "uvicorn.lifespan.on",
+    "ctranslate2",
+    "faster_whisper",
+    "imageio_ffmpeg",
+    "googleapiclient",
+    "google.oauth2.credentials",
+    "google_auth_oauthlib.flow",
+    "PyQt6.QtCore",
+    "PyQt6.QtGui",
+    "PyQt6.QtWidgets",
+]
+hiddenimports += collect_submodules("uvicorn")
+hiddenimports += collect_submodules("faster_whisper")
+
+excludes = [
+    "torch",
+    "torchvision",
+    "torchaudio",
+    "streamlit",
+    "pytest",
+    "tkinter",
+    "matplotlib",
+    "scipy",
+    "notebook",
+    "IPython",
+    "IPython.core",
+    # Streamlit/pandas leftovers unused by PyQt6 desktop + FastAPI portal
+    "pandas",
+    "pyarrow",
+    "altair",
+    "pydeck",
+    "tornado",
+    # Playwright Chromium is not bundled; source installs keep the package
+    "playwright",
+    "playwright.sync_api",
+    "playwright.async_api",
+    "playwright._impl",
+    "pyarrow.lib",
+    "pyarrow.parquet",
+    # Desktop uses QtCore / QtGui / QtWidgets only
+    "PyQt6.QtQml",
+    "PyQt6.QtQuick",
+    "PyQt6.QtQuickWidgets",
+    "PyQt6.QtWebEngine",
+    "PyQt6.QtWebEngineCore",
+    "PyQt6.QtWebEngineWidgets",
+    "PyQt6.QtWebEngineQuick",
+    "PyQt6.Qt3DCore",
+    "PyQt6.Qt3DRender",
+    "PyQt6.Qt3DInput",
+    "PyQt6.Qt3DLogic",
+    "PyQt6.Qt3DAnimation",
+    "PyQt6.Qt3DExtras",
+    "PyQt6.QtMultimedia",
+    "PyQt6.QtMultimediaWidgets",
+    "PyQt6.QtBluetooth",
+    "PyQt6.QtNfc",
+    "PyQt6.QtPositioning",
+    "PyQt6.QtSensors",
+    "PyQt6.QtSerialPort",
+    "PyQt6.QtSql",
+    "PyQt6.QtTest",
+    "PyQt6.QtXml",
+    "PyQt6.QtPdf",
+    "PyQt6.QtPdfWidgets",
+    "PyQt6.QtWebChannel",
+    "PyQt6.QtWebSockets",
+]
+
+a = Analysis(
+    [str(ROOT / "main.py")],
+    pathex=[str(ROOT)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=excludes,
+    win_no_prefer_redirects=False,
+    win_private_assemblies=False,
+    cipher=block_cipher,
+    noarchive=False,
+)
+
+def _keep_frozen_entry(entry) -> bool:
+    src = str(entry[0]).replace("\\", "/").lower()
+    dest = str(entry[1]).replace("\\", "/").lower()
+    blob = f"{src} {dest}"
+    if "pyarrow" in blob or "playwright" in blob:
+        return False
+    if src.endswith("node.exe") and "playwright" in src:
+        return False
+    banned_qt = ("qtwebengine", "qtqml", "qtquick", "qt3d")
+    return not any(token in blob for token in banned_qt)
+
+a.binaries = [item for item in a.binaries if _keep_frozen_entry(item)]
+a.datas = [item for item in a.datas if _keep_frozen_entry(item)]
+
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="TubeDesk",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=str(ROOT / "assets" / "tubedesk.ico"),
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="TubeDesk",
+)

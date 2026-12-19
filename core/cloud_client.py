@@ -1,0 +1,1105 @@
+"""
+TubeDesk Cloud API client + lightweight audio extraction for hybrid mode.
+
+Local/BYOK pipelines remain untouched; this module is used only when
+execution mode is ``tubedesk_cloud``.
+
+The desktop talks only over HTTPS to ``TUBEDESK_CLOUD_URL`` using the user's
+``td_live_…`` key. No Appwrite SDK, project IDs, or server secrets belong here.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+import httpx
+
+from config import TUBEDESK_CLOUD_URL
+from core.user_settings import load_user_settings
+from core.video_editor import get_ffmpeg_path
+
+ProgressCb = Optional[Callable[[float, str], None]]
+CLOUD_TRANSCRIPT_CAP = 12000
+CLOUD_EXTRA_CAP = 2000
+
+
+def _plain_cap(value: Optional[str], limit: int) -> str:
+    text = str(value or "")
+    # Cloud owns XML wrapping. Desktop sends clean pre-capped text only.
+    return text[:limit]
+
+# Server enforces 4.2 MB; desktop chunks earlier so Vercel ~4.5 MB body limits stay safe.
+MAX_AUDIO_BYTES = int(4.2 * 1024 * 1024)
+CHUNK_TARGET_BYTES = int(3.8 * 1024 * 1024)
+
+DEFAULT_PRICING: Dict[str, float] = {
+    "transcribe_per_min": 1,
+    "seo_per_video": 2,
+    "thumbnail_per_image": 5,
+}
+
+
+class CloudAPIError(Exception):
+    """Raised for non-success Cloud API responses."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 0,
+        code: str = "",
+        payload: Optional[Dict[str, Any]] = None,
+        upgrade_url: str = "",
+        credits_remaining: Optional[int] = None,
+    ):
+        super().__init__(message)
+        self.status_code = status_code
+        self.payload = payload if isinstance(payload, dict) else {}
+        self.code = code or str(self.payload.get("code") or "") or _code_for_status(status_code)
+        self.upgrade_url = (
+            upgrade_url
+            or str(self.payload.get("upgrade_url") or "")
+        )
+        rem = credits_remaining
+        if rem is None and "credits_remaining" in self.payload:
+            try:
+                rem = int(self.payload["credits_remaining"])
+            except (TypeError, ValueError):
+                rem = None
+        self.credits_remaining = rem
+
+
+def _code_for_status(status: int) -> str:
+    return {
+        401: "unauthorized",
+        402: "payment_required",
+        413: "payload_too_large",
+        429: "quota_exceeded",
+        408: "timeout",
+    }.get(status, "error")
+
+
+def sanitize_job_title(name: Optional[str]) -> str:
+    raw = (name or "").strip()
+    if not raw:
+        return ""
+    base = Path(raw).name
+    cleaned = "".join(ch for ch in base if ch.isprintable() and ch not in "\r\n\t")
+    return cleaned.strip()[:200]
+
+
+def _unlink(path: Optional[str]) -> None:
+    if not path:
+        return
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _run_ffmpeg(cmd: List[str], timeout: int = 600) -> subprocess.CompletedProcess:
+    from core.win_process import windows_no_window_kwargs
+
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+        **windows_no_window_kwargs(),
+    )
+
+
+def probe_media_duration(path: str) -> float:
+    """Return duration in seconds using ffmpeg -i stderr (ffprobe not required)."""
+    ffmpeg = get_ffmpeg_path()
+    if not ffmpeg or not Path(path).exists():
+        return 0.0
+    result = _run_ffmpeg([ffmpeg, "-i", str(path)], timeout=30)
+    blob = (result.stderr or "") + "\n" + (result.stdout or "")
+    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", blob)
+    if not match:
+        return 0.0
+    hours, minutes, seconds = match.groups()
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def extract_audio_for_cloud(
+    video_path: str,
+    *,
+    preferred_format: str = "opus",
+    sample_rate: int = 16000,
+    bitrate_kbps: int = 18,
+    progress_callback: ProgressCb = None,
+) -> str:
+    """
+    Extract lightweight 16 kHz mono audio (~16–20 kbps) for cloud upload.
+    Prefer Opus; fall back to MP3. Caller must delete the file.
+    """
+    ffmpeg = get_ffmpeg_path()
+    if not ffmpeg:
+        raise CloudAPIError(
+            "FFmpeg not found. Install imageio-ffmpeg or system ffmpeg.",
+            status_code=0,
+            code="ffmpeg_missing",
+        )
+
+    video = Path(video_path)
+    if not video.exists():
+        raise CloudAPIError(f"Video not found: {video_path}", code="video_missing")
+
+    if progress_callback:
+        progress_callback(0.05, "Extracting compressed audio for cloud upload…")
+
+    bitrate_kbps = max(16, min(20, int(bitrate_kbps)))
+    use_opus = preferred_format != "mp3"
+    suffix = ".opus" if use_opus else ".mp3"
+    fd, out_path = tempfile.mkstemp(prefix="tubedesk_audio_", suffix=suffix)
+    os.close(fd)
+
+    try:
+        if use_opus:
+            cmd = [
+                ffmpeg, "-y", "-i", str(video),
+                "-vn", "-ac", "1", "-ar", str(sample_rate),
+                "-c:a", "libopus", "-b:a", f"{bitrate_kbps}k",
+                out_path,
+            ]
+        else:
+            cmd = [
+                ffmpeg, "-y", "-i", str(video),
+                "-vn", "-ac", "1", "-ar", str(sample_rate),
+                "-c:a", "libmp3lame", "-b:a", "20k",
+                out_path,
+            ]
+
+        result = _run_ffmpeg(cmd)
+        if result.returncode != 0 or not Path(out_path).exists() or Path(out_path).stat().st_size < 200:
+            if use_opus:
+                _unlink(out_path)
+                return extract_audio_for_cloud(
+                    video_path,
+                    preferred_format="mp3",
+                    sample_rate=sample_rate,
+                    bitrate_kbps=bitrate_kbps,
+                    progress_callback=progress_callback,
+                )
+            err = (result.stderr or result.stdout or "ffmpeg failed")[-400:]
+            raise CloudAPIError(f"Audio extraction failed: {err}", code="ffmpeg_failed")
+
+        if progress_callback:
+            size_kb = Path(out_path).stat().st_size // 1024
+            progress_callback(0.15, f"Audio ready ({size_kb} KB) — preparing upload…")
+        return out_path
+    except CloudAPIError:
+        _unlink(out_path)
+        raise
+    except Exception as e:
+        _unlink(out_path)
+        raise CloudAPIError(str(e), code="ffmpeg_failed") from e
+
+
+def _encode_chunk(
+    ffmpeg: str,
+    source_path: str,
+    *,
+    start: float,
+    duration: float,
+    sample_rate: int = 16000,
+) -> str:
+    fd, out_path = tempfile.mkstemp(prefix="tubedesk_chunk_", suffix=".opus")
+    os.close(fd)
+    cmd = [
+        ffmpeg, "-y",
+        "-ss", f"{max(0.0, start):.3f}",
+        "-t", f"{max(0.1, duration):.3f}",
+        "-i", source_path,
+        "-vn", "-ac", "1", "-ar", str(sample_rate),
+        "-c:a", "libopus", "-b:a", "16k",
+        out_path,
+    ]
+    result = _run_ffmpeg(cmd)
+    if result.returncode != 0 or not Path(out_path).exists() or Path(out_path).stat().st_size < 200:
+        # MP3 fallback for this slice
+        _unlink(out_path)
+        fd, out_path = tempfile.mkstemp(prefix="tubedesk_chunk_", suffix=".mp3")
+        os.close(fd)
+        cmd = [
+            ffmpeg, "-y",
+            "-ss", f"{max(0.0, start):.3f}",
+            "-t", f"{max(0.1, duration):.3f}",
+            "-i", source_path,
+            "-vn", "-ac", "1", "-ar", str(sample_rate),
+            "-c:a", "libmp3lame", "-b:a", "20k",
+            out_path,
+        ]
+        result = _run_ffmpeg(cmd)
+        if result.returncode != 0 or not Path(out_path).exists() or Path(out_path).stat().st_size < 200:
+            _unlink(out_path)
+            err = (result.stderr or result.stdout or "ffmpeg chunk failed")[-400:]
+            raise CloudAPIError(f"Audio chunking failed: {err}", code="ffmpeg_failed")
+    return out_path
+
+
+def split_audio_for_cloud(
+    audio_path: str,
+    *,
+    target_bytes: int = CHUNK_TARGET_BYTES,
+    progress_callback: ProgressCb = None,
+) -> List[Dict[str, Any]]:
+    """
+    Split extracted audio into sequential chunks under ``target_bytes``.
+
+    Returns dicts: path, offset_seconds, duration_seconds, index, owned
+    (owned=True means this function created the file and the caller must delete it).
+    """
+    src = Path(audio_path)
+    if not src.exists():
+        raise CloudAPIError(f"Audio not found: {audio_path}", code="ffmpeg_failed")
+
+    size = src.stat().st_size
+    duration = probe_media_duration(str(src))
+    if size <= target_bytes:
+        return [
+            {
+                "path": str(src),
+                "offset_seconds": 0.0,
+                "duration_seconds": duration,
+                "index": 0,
+                "owned": False,
+            }
+        ]
+
+    ffmpeg = get_ffmpeg_path()
+    if not ffmpeg:
+        raise CloudAPIError(
+            "FFmpeg not found. Install imageio-ffmpeg or system ffmpeg.",
+            code="ffmpeg_missing",
+        )
+
+    if duration <= 0:
+        # Conservative fallback: assume ~18 kbps
+        duration = max(1.0, (size * 8) / 18000.0)
+
+    bytes_per_sec = size / max(duration, 0.1)
+    chunk_seconds = max(20.0, (target_bytes * 0.90) / max(bytes_per_sec, 1.0))
+
+    if progress_callback:
+        progress_callback(0.18, f"Audio is {size / 1024 / 1024:.2f} MB — splitting into Vercel-safe chunks…")
+
+    chunks: List[Dict[str, Any]] = []
+    start = 0.0
+    index = 0
+    try:
+        while start < duration - 0.05:
+            remaining = duration - start
+            length = min(chunk_seconds, remaining)
+            # Shrink until the encoded slice is under the target.
+            for _ in range(6):
+                path = _encode_chunk(ffmpeg, str(src), start=start, duration=length)
+                chunk_size = Path(path).stat().st_size
+                if chunk_size <= target_bytes or length <= 8.0:
+                    break
+                _unlink(path)
+                length = max(8.0, length * 0.7)
+            else:
+                path = _encode_chunk(ffmpeg, str(src), start=start, duration=length)
+                chunk_size = Path(path).stat().st_size
+
+            if chunk_size > MAX_AUDIO_BYTES:
+                _unlink(path)
+                raise CloudAPIError(
+                    f"Audio chunk still exceeds Vercel-safe limit ({chunk_size / 1024 / 1024:.2f} MB).",
+                    status_code=413,
+                    code="payload_too_large",
+                )
+
+            actual_dur = probe_media_duration(path) or length
+            chunks.append(
+                {
+                    "path": path,
+                    "offset_seconds": start,
+                    "duration_seconds": actual_dur,
+                    "index": index,
+                    "owned": True,
+                }
+            )
+            start += length
+            index += 1
+            if progress_callback:
+                progress_callback(
+                    min(0.22, 0.18 + 0.04 * (start / max(duration, 1.0))),
+                    f"Prepared chunk {index}…",
+                )
+        if not chunks:
+            raise CloudAPIError("Audio chunking produced no output.", code="ffmpeg_failed")
+        return chunks
+    except Exception:
+        for chunk in chunks:
+            if chunk.get("owned"):
+                _unlink(chunk.get("path"))
+        raise
+
+
+def _format_ts(seconds: float) -> str:
+    total = max(0, int(seconds))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def merge_chunk_transcripts(parts: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Merge sequential chunk transcripts, offsetting timestamps by each chunk start."""
+    texts: List[str] = []
+    segments: List[Dict[str, Any]] = []
+    duration = 0.0
+    language = ""
+    credits_charged = 0
+    credits_remaining = None
+    charged_any = False
+
+    for part in parts:
+        offset = float(part.get("offset_seconds") or 0.0)
+        payload = part.get("result") or {}
+        text = (payload.get("text") or "").strip()
+        if text:
+            texts.append(text)
+        language = payload.get("language") or language
+        chunk_dur = float(payload.get("duration") or part.get("duration_seconds") or 0.0)
+        duration = max(duration, offset + chunk_dur)
+        if payload.get("credits_charged") is not None:
+            try:
+                credits_charged += int(payload["credits_charged"])
+                charged_any = True
+            except (TypeError, ValueError):
+                pass
+        if payload.get("credits_remaining") is not None:
+            credits_remaining = payload.get("credits_remaining")
+        for seg in payload.get("segments") or []:
+            if not isinstance(seg, dict):
+                continue
+            start = float(seg.get("start") or 0.0) + offset
+            end = float(seg.get("end") or start) + offset
+            item = dict(seg)
+            item["start"] = start
+            item["end"] = end
+            item["timestamp"] = _format_ts(start)
+            segments.append(item)
+
+    timestamped = "\n".join(
+        f"{seg.get('timestamp') or _format_ts(float(seg.get('start') or 0))} - {seg.get('text') or ''}".rstrip()
+        for seg in segments
+    )
+    merged_text = " ".join(texts).strip()
+    return {
+        "text": merged_text,
+        "timestamped_text": timestamped or merged_text,
+        "segments": segments,
+        "duration": duration,
+        "language": language,
+        "source": "tubedesk_cloud",
+        "credits_charged": credits_charged if charged_any else None,
+        "credits_remaining": credits_remaining,
+        "chunk_count": len(parts),
+    }
+
+
+class TubeDeskCloudClient:
+    """HTTP client for TubeDesk Cloud API."""
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        base_url: Optional[str] = None,
+        timeout: float = 120.0,
+    ):
+        settings = load_user_settings()
+        self.api_key = (api_key if api_key is not None else settings.get("tubedesk_api_key") or "").strip()
+        self.base_url = (
+            base_url
+            or settings.get("tubedesk_cloud_url")
+            or TUBEDESK_CLOUD_URL
+            or "https://api.tubedesk.app"
+        ).rstrip("/")
+        self.timeout = timeout
+        self._last_status: Optional[Dict[str, Any]] = None
+        self._last_credits_charged: Optional[int] = None
+        self._skills_cache: Optional[Dict[str, Any]] = None
+
+    def _headers(self, job_title: Optional[str] = None) -> Dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Accept": "application/json",
+            "User-Agent": "TubeDesk-Desktop/1.0",
+        }
+        title = sanitize_job_title(job_title)
+        if title:
+            headers["X-TubeDesk-Job"] = title
+        return headers
+
+    def _candidate_urls(self, suffix: str) -> Tuple[str, str]:
+        suffix = suffix if suffix.startswith("/") else f"/{suffix}"
+        return (
+            f"{self.base_url}/api/v1{suffix}",
+            f"{self.base_url}/v1{suffix}",
+        )
+
+    def _request(
+        self,
+        method: str,
+        suffix: str,
+        *,
+        timeout: Optional[float] = None,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        urls = self._candidate_urls(suffix)
+        last_resp: Optional[httpx.Response] = None
+        with httpx.Client(timeout=timeout or self.timeout) as client:
+            for i, url in enumerate(urls):
+                resp = client.request(method, url, **kwargs)
+                last_resp = resp
+                if resp.status_code != 404 or i == len(urls) - 1:
+                    return resp
+        assert last_resp is not None
+        return last_resp
+
+    def _raise_for_response(self, resp: httpx.Response) -> None:
+        if resp.status_code < 400:
+            return
+        payload: Dict[str, Any] = {}
+        try:
+            payload = resp.json()
+        except Exception:
+            payload = {"detail": resp.text[:300]}
+        if not isinstance(payload, dict):
+            payload = {"message": str(payload)}
+        message = (
+            payload.get("message")
+            or payload.get("detail")
+            or payload.get("error")
+            or resp.reason_phrase
+            or f"HTTP {resp.status_code}"
+        )
+        raise CloudAPIError(
+            str(message),
+            status_code=resp.status_code,
+            code=str(payload.get("code") or ""),
+            payload=payload,
+            upgrade_url=str(payload.get("upgrade_url") or ""),
+        )
+
+    def get_account_status(self) -> Dict[str, Any]:
+        if not self.api_key:
+            raise CloudAPIError(
+                "TubeDesk API key is missing.",
+                status_code=401,
+                code="unauthorized",
+            )
+        try:
+            resp = self._request("GET", "/account/status", timeout=min(30.0, self.timeout), headers=self._headers())
+            self._raise_for_response(resp)
+            data = resp.json()
+            self._last_status = data if isinstance(data, dict) else {}
+            return self._last_status
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("Cloud request timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
+
+    def get_usage(self, *, limit: int = 25) -> Dict[str, Any]:
+        """GET /api/v1/usage — recent events + per-key spend breakdown."""
+        if not self.api_key:
+            raise CloudAPIError(
+                "TubeDesk API key is missing.",
+                status_code=401,
+                code="unauthorized",
+            )
+        limit = max(1, min(100, int(limit)))
+        try:
+            resp = self._request(
+                "GET",
+                "/usage",
+                timeout=min(30.0, self.timeout),
+                headers=self._headers(),
+                params={"limit": limit},
+            )
+            self._raise_for_response(resp)
+            data = resp.json()
+            return data if isinstance(data, dict) else {"events": [], "key_breakdown": []}
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("Cloud request timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
+
+    def get_usage_history(self, limit: int = 25) -> Dict[str, Any]:
+        """Alias used by the Usage & Cost Breakdown dialog."""
+        return self.get_usage(limit=limit)
+
+    def list_skills(self, force_refresh: bool = False) -> Dict[str, Any]:
+        """GET /api/v1/skills — active Creator Skills unlocked for this key."""
+        if not self.api_key:
+            raise CloudAPIError(
+                "TubeDesk API key is missing.",
+                status_code=401,
+                code="unauthorized",
+            )
+        if self._skills_cache is not None and not force_refresh:
+            return self._skills_cache
+        try:
+            resp = self._request(
+                "GET",
+                "/skills",
+                timeout=min(30.0, self.timeout),
+                headers=self._headers(),
+            )
+            self._raise_for_response(resp)
+            data = resp.json()
+            payload = data if isinstance(data, dict) else {}
+            skills = payload.get("skills") if isinstance(payload.get("skills"), list) else []
+            result = {
+                "skills": [s for s in skills if isinstance(s, dict)],
+                "key": payload.get("key") if isinstance(payload.get("key"), dict) else {},
+                "owner": payload.get("owner") if isinstance(payload.get("owner"), dict) else {},
+            }
+            self._skills_cache = result
+            return result
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("Cloud request timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
+
+    def run_skill(
+        self,
+        skill_slug: str,
+        transcript: Optional[str] = None,
+        topic: Optional[str] = None,
+        language: Optional[str] = None,
+        channel_memory: Optional[Dict[str, Any]] = None,
+        extra_context: Optional[str] = None,
+        job_title: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """POST /api/v1/skills/run — execute one Creator Skill billed to this key."""
+        if not self.api_key:
+            raise CloudAPIError(
+                "TubeDesk API key is missing.",
+                status_code=401,
+                code="unauthorized",
+            )
+        slug = (skill_slug or "").strip()
+        if not slug:
+            raise CloudAPIError("skill_slug is required.", status_code=400, code="error")
+        title = sanitize_job_title(job_title)
+        body = {
+            "skill_slug": slug,
+            "transcript": _plain_cap(transcript, CLOUD_TRANSCRIPT_CAP),
+            "topic": topic or "",
+            "language": language or "",
+            "channel_memory": _compact_memory(channel_memory) if channel_memory else {},
+            "extra_context": _plain_cap(extra_context, CLOUD_EXTRA_CAP),
+            "job_title": title,
+        }
+        try:
+            resp = self._request(
+                "POST",
+                "/skills/run",
+                headers={**self._headers(job_title=title), "Content-Type": "application/json"},
+                json=body,
+            )
+            self._raise_for_response(resp)
+            payload = resp.json()
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("Skill request timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
+
+        data = payload if isinstance(payload, dict) else {}
+        result = data.get("result")
+        if not isinstance(result, dict):
+            result = {"output": result} if result is not None else {}
+        return {
+            "ok": bool(data.get("ok", True)),
+            "skill_slug": data.get("skill_slug") or slug,
+            "result": result,
+            "credits_charged": data.get("credits_charged"),
+            "credits_remaining": data.get("credits_remaining"),
+            "key": data.get("key") if isinstance(data.get("key"), dict) else {},
+            "owner": data.get("owner") if isinstance(data.get("owner"), dict) else {},
+        }
+
+    def _post_transcribe_chunk(
+        self,
+        audio_path: str,
+        *,
+        language: Optional[str],
+        job_title: str,
+        chunk_index: int,
+        chunk_count: int,
+        offset_seconds: float,
+    ) -> Dict[str, Any]:
+        mime = "audio/mpeg" if audio_path.endswith(".mp3") else "audio/opus"
+        filename = Path(audio_path).name
+        audio_bytes = Path(audio_path).read_bytes()
+        data = {
+            "language": language or "",
+            "job_title": job_title,
+            "chunk_index": str(chunk_index),
+            "chunk_count": str(chunk_count),
+            "offset_seconds": f"{offset_seconds:.3f}",
+        }
+        try:
+            files = {"audio": (filename, audio_bytes, mime)}
+            resp = self._request(
+                "POST",
+                "/transcribe",
+                headers=self._headers(job_title=job_title),
+                data=data,
+                files=files,
+            )
+            self._raise_for_response(resp)
+            payload = resp.json()
+            return payload if isinstance(payload, dict) else {}
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("Transcription timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
+
+    def transcribe(
+        self,
+        video_path: str,
+        *,
+        language: Optional[str] = None,
+        job_title: Optional[str] = None,
+        progress_callback: ProgressCb = None,
+    ) -> Dict[str, Any]:
+        temps: List[str] = []
+        title = sanitize_job_title(job_title or Path(video_path).name)
+        try:
+            audio_path = extract_audio_for_cloud(
+                video_path,
+                preferred_format="opus",
+                progress_callback=progress_callback,
+            )
+            temps.append(audio_path)
+            chunks = split_audio_for_cloud(audio_path, progress_callback=progress_callback)
+            for chunk in chunks:
+                if chunk.get("owned") and chunk.get("path"):
+                    temps.append(chunk["path"])
+
+            parts: List[Dict[str, Any]] = []
+            total = len(chunks)
+            for chunk in chunks:
+                idx = int(chunk.get("index") or 0)
+                if progress_callback:
+                    progress_callback(
+                        0.25 + 0.65 * (idx / max(total, 1)),
+                        f"Uploading audio chunk {idx + 1}/{total} to TubeDesk Cloud…",
+                    )
+                payload = self._post_transcribe_chunk(
+                    chunk["path"],
+                    language=language,
+                    job_title=title,
+                    chunk_index=idx,
+                    chunk_count=total,
+                    offset_seconds=float(chunk.get("offset_seconds") or 0.0),
+                )
+                parts.append(
+                    {
+                        "offset_seconds": chunk.get("offset_seconds") or 0.0,
+                        "duration_seconds": chunk.get("duration_seconds") or 0.0,
+                        "result": _normalize_transcript(payload),
+                    }
+                )
+
+            if progress_callback:
+                progress_callback(0.95, "Cloud transcription complete")
+            if total == 1:
+                return parts[0]["result"]
+            return merge_chunk_transcripts(parts)
+        finally:
+            for path in temps:
+                _unlink(path)
+
+    def generate_seo(
+        self,
+        *,
+        filename: str,
+        transcript: str,
+        channel_memory: Optional[Dict[str, Any]] = None,
+        language: Optional[str] = None,
+        extra_instructions: Optional[str] = None,
+        video_duration_seconds: float = 0,
+        job_title: Optional[str] = None,
+        progress_callback: ProgressCb = None,
+    ) -> Dict[str, Any]:
+        if progress_callback:
+            progress_callback(0.4, "Generating SEO via TubeDesk Cloud…")
+        title = sanitize_job_title(job_title or filename)
+        body = {
+            "filename": filename,
+            "transcript": _plain_cap(transcript, CLOUD_TRANSCRIPT_CAP),
+            "channel_memory": _compact_memory(channel_memory),
+            "language": language or "",
+            "extra_instructions": _plain_cap(extra_instructions, CLOUD_EXTRA_CAP),
+            "duration_seconds": video_duration_seconds,
+            "job_title": title,
+        }
+        try:
+            resp = self._request(
+                "POST",
+                "/seo/generate",
+                headers={**self._headers(job_title=title), "Content-Type": "application/json"},
+                json=body,
+            )
+            self._raise_for_response(resp)
+            payload = resp.json()
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("SEO request timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
+
+        if progress_callback:
+            progress_callback(0.9, "Cloud SEO ready")
+        return _normalize_seo(payload)
+
+    def generate_thumbnail(
+        self,
+        *,
+        prompt: str,
+        output_path: str,
+        character_image_path: Optional[str] = None,
+        job_title: Optional[str] = None,
+        progress_callback: ProgressCb = None,
+    ) -> Tuple[bool, str]:
+        if progress_callback:
+            progress_callback(0.2, "Generating thumbnail via TubeDesk Cloud…")
+
+        title = sanitize_job_title(job_title or Path(output_path).stem)
+        files: Dict[str, Any] = {}
+        data = {"prompt": prompt, "job_title": title}
+        try:
+            if character_image_path and os.path.exists(character_image_path):
+                files["character"] = (
+                    Path(character_image_path).name,
+                    Path(character_image_path).read_bytes(),
+                    "application/octet-stream",
+                )
+            resp = self._request(
+                "POST",
+                "/thumbnail/generate",
+                headers=self._headers(job_title=title),
+                data=data,
+                files=files or None,
+            )
+            self._raise_for_response(resp)
+            content_type = resp.headers.get("content-type", "")
+            charged_hdr = resp.headers.get("X-Credits-Charged") or resp.headers.get("x-credits-charged")
+            remaining_hdr = resp.headers.get("X-Credits-Remaining") or resp.headers.get("x-credits-remaining")
+            if charged_hdr is not None:
+                try:
+                    self._last_credits_charged = int(charged_hdr)
+                except (TypeError, ValueError):
+                    self._last_credits_charged = None
+            if "application/json" in content_type:
+                payload = resp.json()
+                import base64
+                b64 = payload.get("image_base64") or payload.get("data")
+                if not b64:
+                    raise CloudAPIError("Cloud thumbnail response missing image data.", code="bad_response")
+                raw = base64.b64decode(b64)
+                if remaining_hdr is None and payload.get("credits_remaining") is not None:
+                    remaining_hdr = str(payload.get("credits_remaining"))
+            else:
+                raw = resp.content
+            if not raw or len(raw) < 500:
+                raise CloudAPIError("Cloud thumbnail was empty.", code="bad_response")
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(output_path).write_bytes(raw)
+            if progress_callback:
+                progress_callback(1.0, "Cloud thumbnail saved")
+            return True, output_path
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("Thumbnail request timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
+
+    def init_youtube_oauth(self, *, callback_port: int, state: str) -> Dict[str, Any]:
+        if not self.api_key:
+            raise CloudAPIError(
+                "TubeDesk API key is missing.",
+                status_code=401,
+                code="unauthorized",
+            )
+        resp = self._request(
+            "POST",
+            "/youtube/oauth/init",
+            timeout=min(30.0, self.timeout),
+            headers={**self._headers(), "Content-Type": "application/json"},
+            json={"callback_port": int(callback_port), "state": str(state)},
+        )
+        self._raise_for_response(resp)
+        return resp.json()
+
+    def redeem_youtube_oauth(self, handoff: str) -> Dict[str, Any]:
+        if not self.api_key:
+            raise CloudAPIError(
+                "TubeDesk API key is missing.",
+                status_code=401,
+                code="unauthorized",
+            )
+        resp = self._request(
+            "POST",
+            "/youtube/oauth/redeem",
+            timeout=min(30.0, self.timeout),
+            headers={**self._headers(), "Content-Type": "application/json"},
+            json={"handoff": str(handoff)},
+        )
+        self._raise_for_response(resp)
+        return resp.json()
+
+    def refresh_youtube_oauth(self, refresh_token: str, token_binding: str = "") -> Dict[str, Any]:
+        if not self.api_key:
+            raise CloudAPIError(
+                "TubeDesk API key is missing.",
+                status_code=401,
+                code="unauthorized",
+            )
+        resp = self._request(
+            "POST",
+            "/youtube/oauth/refresh",
+            timeout=min(30.0, self.timeout),
+            headers={**self._headers(), "Content-Type": "application/json"},
+            json={"refresh_token": str(refresh_token), "token_binding": str(token_binding or "")},
+        )
+        self._raise_for_response(resp)
+        return resp.json()
+
+    def revoke_youtube_oauth(self, token: str, token_binding: str = "") -> Dict[str, Any]:
+        if not self.api_key:
+            raise CloudAPIError(
+                "TubeDesk API key is missing.",
+                status_code=401,
+                code="unauthorized",
+            )
+        resp = self._request(
+            "POST",
+            "/youtube/oauth/revoke",
+            timeout=min(30.0, self.timeout),
+            headers={**self._headers(), "Content-Type": "application/json"},
+            json={"token": str(token), "refresh_token": str(token), "token_binding": str(token_binding or "")},
+        )
+        self._raise_for_response(resp)
+        return resp.json()
+
+    @property
+    def last_status(self) -> Optional[Dict[str, Any]]:
+        return self._last_status
+
+    @property
+    def last_credits_charged(self) -> Optional[int]:
+        return self._last_credits_charged
+
+
+def _compact_memory(memory: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if not memory or not isinstance(memory, dict):
+        return {}
+    return {
+        "entity": memory.get("entity") or {},
+        "flavour": memory.get("flavour") or {},
+        "topics": {
+            "pillars": (memory.get("topics") or {}).get("pillars") or [],
+            "frequent_topics": (memory.get("topics") or {}).get("frequent_topics") or [],
+        },
+        "tags": {
+            "top_tags": (memory.get("tags") or {}).get("top_tags") or [],
+            "index_terms": (memory.get("tags") or {}).get("index_terms") or [],
+        },
+        "agent_brief": (memory.get("agent_brief") or "")[:2500],
+        "seo_directives": (memory.get("seo_directives") or "")[:1500],
+    }
+
+
+def _normalize_transcript(payload: Dict[str, Any]) -> Dict[str, Any]:
+    text = payload.get("text") or payload.get("transcript") or ""
+    timestamped = payload.get("timestamped_text") or text
+    segments = payload.get("segments") or []
+    duration = float(payload.get("duration") or payload.get("duration_seconds") or 0)
+    language = payload.get("language") or ""
+    return {
+        "text": text,
+        "timestamped_text": timestamped,
+        "segments": segments,
+        "duration": duration,
+        "language": language,
+        "source": "tubedesk_cloud",
+        "credits_charged": payload.get("credits_charged"),
+        "credits_remaining": payload.get("credits_remaining"),
+    }
+
+
+def _normalize_seo(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "title": payload.get("title") or "Untitled Video",
+        "summary": payload.get("summary") or "",
+        "description": payload.get("description") or "",
+        "tags": payload.get("tags") or "",
+        "thumbnail_prompt": payload.get("thumbnail_prompt") or "",
+        "category_suggestion": payload.get("category_suggestion") or "Education",
+        "source": "tubedesk_cloud",
+        "credits_charged": payload.get("credits_charged"),
+        "credits_remaining": payload.get("credits_remaining"),
+    }
+
+
+def pricing_from_status(status: Optional[Dict[str, Any]]) -> Dict[str, float]:
+    out = dict(DEFAULT_PRICING)
+    pricing = (status or {}).get("pricing") if isinstance(status, dict) else None
+    if isinstance(pricing, dict):
+        for key in DEFAULT_PRICING:
+            if key in pricing:
+                try:
+                    out[key] = float(pricing[key])
+                except (TypeError, ValueError):
+                    pass
+    return out
+
+
+def format_pricing_reference(status: Optional[Dict[str, Any]] = None) -> str:
+    p = pricing_from_status(status)
+    t = int(p["transcribe_per_min"]) if p["transcribe_per_min"] == int(p["transcribe_per_min"]) else p["transcribe_per_min"]
+    s = int(p["seo_per_video"]) if p["seo_per_video"] == int(p["seo_per_video"]) else p["seo_per_video"]
+    th = int(p["thumbnail_per_image"]) if p["thumbnail_per_image"] == int(p["thumbnail_per_image"]) else p["thumbnail_per_image"]
+    return f"Transcribe: {t} cr/min · SEO: {s} cr · Thumbnail: {th} cr"
+
+
+def estimate_transcribe_credits(duration_seconds: float, pricing: Optional[Dict[str, float]] = None) -> int:
+    p = pricing or DEFAULT_PRICING
+    minutes = max(1, math.ceil(max(0.0, float(duration_seconds or 0.0)) / 60.0))
+    return max(1, int(math.ceil(minutes * float(p.get("transcribe_per_min") or 1))))
+
+
+def estimate_queue_credits(
+    videos: Sequence[Dict[str, Any]],
+    *,
+    do_transcribe: bool = True,
+    do_seo: bool = True,
+    do_thumbnail: bool = True,
+    status: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    pricing = pricing_from_status(status)
+    transcribe = 0
+    seo = 0
+    thumbnail = 0
+    selected = 0
+    for video in videos:
+        if video.get("selected") is False:
+            continue
+        selected += 1
+        duration = float(video.get("duration") or 0.0)
+        if duration <= 0:
+            size_mb = float(video.get("size_mb") or 0.0)
+            duration = max(60.0, size_mb * 8.0)  # rough fallback when probe is skipped
+        if do_transcribe:
+            transcribe += estimate_transcribe_credits(duration, pricing)
+        if do_seo:
+            seo += int(pricing["seo_per_video"])
+        if do_thumbnail:
+            thumbnail += int(pricing["thumbnail_per_image"])
+    total = transcribe + seo + thumbnail
+    return {
+        "videos": selected,
+        "transcribe": transcribe,
+        "seo": seo,
+        "thumbnail": thumbnail,
+        "total": total,
+        "pricing": pricing,
+    }
+
+
+def format_engine_banner(*, cloud: bool, status: Optional[Dict[str, Any]] = None, verified: bool = False) -> str:
+    if not cloud:
+        return "Active: Local / BYOK — Uses your PC + your own Groq key (0 TubeDesk Cloud credits)"
+    if not verified or not status:
+        return "Active: TubeDesk Cloud — Key not verified yet. Click Verify Key to load owner, label, and credits."
+    key = status.get("key") if isinstance(status.get("key"), dict) else {}
+    owner = status.get("owner") if isinstance(status.get("owner"), dict) else {}
+    label = (key.get("label") or "unnamed key").strip()
+    preview = (key.get("preview") or "td_live_…").strip()
+    email = (owner.get("email") or "unknown account").strip()
+    credits = status.get("credits_remaining")
+    credits_txt = f"{credits} credits left" if credits is not None else "credits unknown"
+    return (
+        f"Active: TubeDesk Cloud — Key: '{label}' ({preview}) • Account: {email} • {credits_txt}"
+    )
+
+
+def format_account_badge(status: Optional[Dict[str, Any]]) -> str:
+    if not status:
+        return "Cloud · —"
+    key = status.get("key") if isinstance(status.get("key"), dict) else {}
+    label = (key.get("label") or "").strip() or (status.get("plan") or "cloud")
+    credits = status.get("credits_remaining")
+    if credits is not None:
+        return f"Cloud: {label} · {credits} cr"
+    return f"Cloud: {label}"
+
+
+def format_cloud_tooltip(status: Optional[Dict[str, Any]]) -> str:
+    if not status:
+        return "TubeDesk Cloud — verify your key in Settings"
+    key = status.get("key") if isinstance(status.get("key"), dict) else {}
+    owner = status.get("owner") if isinstance(status.get("owner"), dict) else {}
+    lines = []
+    if owner.get("email"):
+        lines.append(f"Account: {owner.get('email')}")
+    if key.get("preview"):
+        lines.append(f"Key: {key.get('preview')}")
+    if key.get("label"):
+        lines.append(f"Label: {key.get('label')}")
+    if status.get("trial_active"):
+        ends = status.get("trial_ends_at") or ""
+        lines.append(f"Trial ends: {ends[:19] if isinstance(ends, str) else 'active'}")
+    elif status.get("plan"):
+        lines.append(f"Plan: {status.get('plan')}")
+    if key.get("credits_spent_by_this_key") is not None:
+        lines.append(f"This key spent: {key.get('credits_spent_by_this_key')} cr")
+    lines.append("Click for Usage & Cost Breakdown")
+    return "\n".join(lines)
+
+
+def format_cost_receipt(
+    *,
+    job_title: str,
+    action: str,
+    credits_charged: Optional[Any],
+    credits_remaining: Optional[Any] = None,
+    key_label: str = "",
+) -> str:
+    charged = credits_charged if credits_charged is not None else "?"
+    parts = [f"Receipt · {sanitize_job_title(job_title) or job_title}", action, f"{charged} cr"]
+    if key_label:
+        parts.append(f"key '{key_label}'")
+    if credits_remaining is not None:
+        parts.append(f"{credits_remaining} left")
+    return " · ".join(str(p) for p in parts)

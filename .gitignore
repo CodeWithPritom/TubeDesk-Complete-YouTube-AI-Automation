@@ -1,0 +1,93 @@
+# ── Secrets & credentials (never commit) ─────────────────────────
+.env
+.env.*
+!.env.example
+client_secrets.json
+client_secret*.json
+!client_secrets.example.json
+youtube_token.json
+**/token.json
+**/token.dpapi
+*.dpapi
+**/credentials.json
+channels/
+data/active_channel.json
+
+# ── Personal / runtime user data ─────────────────────────────────
+data/channel_memory.json
+data/description_footer.txt
+data/user_settings.json
+data/models/
+!data/models/.gitkeep
+character/*
+
+# ── Private SaaS / cloud backend (NEVER publish with desktop OSS) ─
+_vidstudio_cloud/
+!character/README.md
+!character/.gitkeep
+
+# ── Python ───────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+dist/
+build_temp/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ── Virtual environments ─────────────────────────────────────────
+venv/
+.venv/
+env/
+ENV/
+
+# ── Browser automation profiles ──────────────────────────────────
+.chatgpt_browser_profile/
+.gemini_browser_profile/
+.playwright/
+playwright-report/
+
+# ── Backups & junk ───────────────────────────────────────────────
+*.bak
+*.tmp
+*.temp
+*~
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── User media / generated outputs (local only) ──────────────────
+intro/*
+!intro/README.md
+!intro/.gitkeep
+intro/*.mp4
+intro/*.mov
+intro/*.mkv
+!intro/README.md
+*.mp4
+*.mkv
+*.mov
+*.avi
+!**/fixtures/**
+
+# Bundles / exports often created next to videos
+**/SEO_*/
+**/_bundle*/
+
+# ── IDE / OS / local agent skills ────────────────────────────────
+.idea/
+.vscode/
+.agents/
+*.code-workspace
+
+# ── Logs ─────────────────────────────────────────────────────────
+*.log
+logs/

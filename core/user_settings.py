@@ -1,0 +1,220 @@
+"""
+Gitignored local user settings for hybrid execution mode.
+
+Persists execution mode + TubeDesk API key to data/user_settings.json
+and mirrors into process env (never logged, never committed).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any, Dict
+
+from config import (
+    DEFAULT_EXECUTION_MODE,
+    DEFAULT_WHISPER_COMPUTE_TYPE,
+    DEFAULT_WHISPER_DEVICE,
+    DEFAULT_WHISPER_MODEL,
+    EXECUTION_MODE_CLOUD,
+    EXECUTION_MODE_CLOUD_LEGACY,
+    EXECUTION_MODE_LOCAL,
+    USER_SETTINGS_FILE,
+    TUBEDESK_API_KEY,
+    TUBEDESK_CLOUD_URL,
+)
+
+
+def _defaults() -> Dict[str, Any]:
+    return {
+        "execution_mode": DEFAULT_EXECUTION_MODE or EXECUTION_MODE_LOCAL,
+        "tubedesk_api_key": TUBEDESK_API_KEY or "",
+        "tubedesk_cloud_url": TUBEDESK_CLOUD_URL or "https://api.tubedesk.app",
+        "onboarding_completed": False,
+        "whisper_model": DEFAULT_WHISPER_MODEL or "medium",
+        "whisper_device": DEFAULT_WHISPER_DEVICE or "cuda",
+        "whisper_compute_type": DEFAULT_WHISPER_COMPUTE_TYPE or "float16",
+        "whisper_language": "Auto-Detect",
+        "auto_upload_captions": False,
+    }
+
+
+def load_user_settings() -> Dict[str, Any]:
+    data = _defaults()
+    path = Path(USER_SETTINGS_FILE)
+    raw: Dict[str, Any] = {}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                raw = loaded
+                data.update(raw)
+        except Exception:
+            pass
+
+    mode = str(data.get("execution_mode") or EXECUTION_MODE_LOCAL).strip().lower()
+    if mode == EXECUTION_MODE_CLOUD_LEGACY:
+        mode = EXECUTION_MODE_CLOUD
+    if mode not in (EXECUTION_MODE_LOCAL, EXECUTION_MODE_CLOUD):
+        mode = EXECUTION_MODE_LOCAL
+    data["execution_mode"] = mode
+    data["tubedesk_api_key"] = str(
+        data.get("tubedesk_api_key") or data.get("vidstudio_api_key") or ""
+    ).strip()
+    data["tubedesk_cloud_url"] = str(
+        data.get("tubedesk_cloud_url")
+        or data.get("vidstudio_cloud_url")
+        or "https://api.tubedesk.app"
+    ).rstrip("/")
+    raw_onboard = data.get("onboarding_completed")
+    data["onboarding_completed"] = raw_onboard is True or str(raw_onboard).strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    data["whisper_model"] = str(data.get("whisper_model") or DEFAULT_WHISPER_MODEL)
+    data["whisper_device"] = str(data.get("whisper_device") or DEFAULT_WHISPER_DEVICE)
+    data["whisper_compute_type"] = str(
+        data.get("whisper_compute_type") or DEFAULT_WHISPER_COMPUTE_TYPE
+    )
+    data["whisper_language"] = str(data.get("whisper_language") or "Auto-Detect")
+    raw_caps = data.get("auto_upload_captions")
+    data["auto_upload_captions"] = raw_caps is True or str(raw_caps).strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+    # Prefer live env overrides when set for this process
+    env_mode = (
+        os.getenv("TUBEDESK_EXECUTION_MODE") or os.getenv("VIDSTUDIO_EXECUTION_MODE") or ""
+    ).strip().lower()
+    if env_mode == EXECUTION_MODE_CLOUD_LEGACY:
+        env_mode = EXECUTION_MODE_CLOUD
+    if env_mode in (EXECUTION_MODE_LOCAL, EXECUTION_MODE_CLOUD):
+        data["execution_mode"] = env_mode
+    env_key = (os.getenv("TUBEDESK_API_KEY") or os.getenv("VIDSTUDIO_API_KEY") or "").strip()
+    if env_key:
+        data["tubedesk_api_key"] = env_key
+    env_url = (
+        os.getenv("TUBEDESK_CLOUD_URL") or os.getenv("VIDSTUDIO_CLOUD_URL") or ""
+    ).strip().rstrip("/")
+    if env_url:
+        data["tubedesk_cloud_url"] = env_url
+
+    return data
+
+
+def save_user_settings(
+    *,
+    execution_mode: str | None = None,
+    tubedesk_api_key: str | None = None,
+    tubedesk_cloud_url: str | None = None,
+    onboarding_completed: bool | None = None,
+    whisper_model: str | None = None,
+    whisper_device: str | None = None,
+    whisper_compute_type: str | None = None,
+    whisper_language: str | None = None,
+    auto_upload_captions: bool | None = None,
+) -> Dict[str, Any]:
+    data = load_user_settings()
+    if execution_mode is not None:
+        mode = execution_mode.strip().lower()
+        if mode == EXECUTION_MODE_CLOUD_LEGACY:
+            mode = EXECUTION_MODE_CLOUD
+        if mode not in (EXECUTION_MODE_LOCAL, EXECUTION_MODE_CLOUD):
+            mode = EXECUTION_MODE_LOCAL
+        data["execution_mode"] = mode
+    if tubedesk_api_key is not None:
+        data["tubedesk_api_key"] = tubedesk_api_key.strip()
+    if tubedesk_cloud_url is not None:
+        data["tubedesk_cloud_url"] = tubedesk_cloud_url.strip().rstrip("/")
+    if onboarding_completed is not None:
+        data["onboarding_completed"] = bool(onboarding_completed)
+    if whisper_model is not None:
+        data["whisper_model"] = str(whisper_model).strip()
+    if whisper_device is not None:
+        data["whisper_device"] = str(whisper_device).strip()
+    if whisper_compute_type is not None:
+        data["whisper_compute_type"] = str(whisper_compute_type).strip()
+    if whisper_language is not None:
+        data["whisper_language"] = str(whisper_language).strip() or "Auto-Detect"
+    if auto_upload_captions is not None:
+        data["auto_upload_captions"] = bool(auto_upload_captions)
+
+    path = Path(USER_SETTINGS_FILE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    # Mirror into process env for downstream readers (do not print values)
+    os.environ["TUBEDESK_EXECUTION_MODE"] = data["execution_mode"]
+    os.environ["TUBEDESK_API_KEY"] = data["tubedesk_api_key"]
+    os.environ["TUBEDESK_CLOUD_URL"] = data["tubedesk_cloud_url"]
+    os.environ["VIDSTUDIO_EXECUTION_MODE"] = data["execution_mode"]
+    os.environ["VIDSTUDIO_API_KEY"] = data["tubedesk_api_key"]
+    os.environ["VIDSTUDIO_CLOUD_URL"] = data["tubedesk_cloud_url"]
+
+    _mirror_dotenv_keys(data)
+    return data
+
+
+def _mirror_dotenv_keys(data: Dict[str, Any]) -> None:
+    """Best-effort update of .env keys without rewriting unrelated lines."""
+    from core.app_paths import user_data_root
+
+    env_path = user_data_root() / ".env"
+    if not env_path.exists():
+        return
+    try:
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+
+    updates = {
+        "TUBEDESK_EXECUTION_MODE": data["execution_mode"],
+        "TUBEDESK_API_KEY": data["tubedesk_api_key"],
+        "TUBEDESK_CLOUD_URL": data["tubedesk_cloud_url"],
+        "WHISPER_MODEL": data.get("whisper_model") or "",
+        "WHISPER_DEVICE": data.get("whisper_device") or "",
+        "WHISPER_COMPUTE_TYPE": data.get("whisper_compute_type") or "",
+    }
+    seen = set()
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in line:
+            out.append(line)
+            continue
+        key = line.split("=", 1)[0].strip()
+        if key in updates:
+            out.append(f"{key}={updates[key]}")
+            seen.add(key)
+        else:
+            out.append(line)
+    for key, value in updates.items():
+        if key not in seen and value:
+            out.append(f"{key}={value}")
+    try:
+        env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def get_execution_mode() -> str:
+    return load_user_settings()["execution_mode"]
+
+
+def is_cloud_mode() -> bool:
+    return get_execution_mode() == EXECUTION_MODE_CLOUD
+
+
+def is_onboarding_completed() -> bool:
+    return bool(load_user_settings().get("onboarding_completed"))
+
+
+def mask_api_key(key: str) -> str:
+    key = (key or "").strip()
+    if len(key) <= 10:
+        return "••••••••" if key else ""
+    return f"{key[:8]}…{key[-4:]}"

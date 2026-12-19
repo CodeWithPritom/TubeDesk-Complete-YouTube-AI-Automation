@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TubeDesk Insights</title>
+  <meta name="description" content="Personalized YouTube channel intelligence — analytics, memory, strategy, and content engine.">
+  <style>{{ portal_css | safe }}</style>
+  <link rel="stylesheet" href="/static/css/portal.css?v={{ asset_v }}">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231473e6'/><text x='16' y='22' text-anchor='middle' fill='white' font-size='14' font-family='Segoe UI' font-weight='700'>T</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">T</div>
+      <div>
+        <div class="brand-name">TubeDesk Insights</div>
+        <div class="brand-sub">Channel intelligence</div>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div id="account-chip" class="account-chip disconnected">
+        <img id="header-avatar" class="account-avatar" alt="" hidden>
+        <div class="account-meta">
+          <div id="header-channel-name" class="account-title">No channel attached</div>
+          <div id="header-channel-handle" class="account-handle">Connect YouTube to load live data</div>
+        </div>
+      </div>
+      <span id="header-status-badge" class="status-pill warn">Not connected</span>
+      <button id="btn-connect" class="btn btn-primary btn-sm">Connect</button>
+      <button id="btn-switch" class="btn btn-ghost btn-sm" title="Switch to a different Google / YouTube account">Switch</button>
+      <button id="btn-refresh-data" class="btn btn-ghost btn-sm">Refresh</button>
+    </div>
+  </header>
+
+  <div id="connect-banner" class="connect-banner" hidden>
+    <div>
+      <strong>Attach your YouTube channel</strong>
+      <p>OAuth loads your real subscribers, uploads, tags, and performance — no demo channel identity.</p>
+    </div>
+    <div class="banner-actions">
+      <button id="btn-banner-connect" class="btn btn-primary">Connect YouTube</button>
+    </div>
+  </div>
+
+  <div class="shell">
+    <aside class="rail">
+      <div class="rail-label">Intelligence</div>
+      <button class="rail-item active" data-tab="tab-overview">Overview</button>
+      <button class="rail-item" data-tab="tab-analytics">Video intel</button>
+      <button class="rail-item" data-tab="tab-memory">Channel memory</button>
+
+      <div class="rail-label">AI engine</div>
+      <button class="rail-item" data-tab="tab-ideas">Ideas &amp; series</button>
+      <button class="rail-item" data-tab="tab-strategy">Growth strategy</button>
+      <button class="rail-item" data-tab="tab-scripts">Script studio</button>
+      <button class="rail-item" data-tab="tab-prompts">Thumbnails</button>
+
+      <div class="rail-label">Account</div>
+      <button class="rail-item" data-tab="tab-settings">Account &amp; data</button>
+    </aside>
+
+    <main class="content">
+      <!-- Overview -->
+      <section id="tab-overview" class="pane active">
+        <div class="page-head">
+          <div>
+            <h1>Overview</h1>
+            <p class="muted" id="overview-subtitle">Live channel snapshot from your attached account</p>
+          </div>
+          <div class="quality-pill" id="data-quality-pill">Data: —</div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi"><span class="kpi-label">Subscribers</span><div class="kpi-value" id="card-subscribers">—</div></div>
+          <div class="kpi"><span class="kpi-label">Lifetime views</span><div class="kpi-value" id="card-views">—</div></div>
+          <div class="kpi"><span class="kpi-label">Videos</span><div class="kpi-value" id="card-videos">—</div></div>
+          <div class="kpi"><span class="kpi-label">Avg engagement</span><div class="kpi-value" id="card-engagement">—</div><div class="kpi-sub" id="card-avg-views">Avg views: —</div></div>
+        </div>
+
+        <div class="hero-card" id="channel-hero">
+          <img id="hero-avatar" class="hero-avatar" alt="" hidden>
+          <div class="hero-body">
+            <div class="hero-title-row">
+              <h2 id="hero-title">Connect a channel</h2>
+              <span id="hero-custom-url" class="handle"></span>
+            </div>
+            <p id="hero-desc" class="hero-desc muted">Attach YouTube to discover entity, catalogue, and performance.</p>
+            <div class="tag-row" id="hero-tags"></div>
+          </div>
+        </div>
+
+        <div class="section-head">
+          <h3>Recent uploads</h3>
+          <span class="muted" id="recent-count-lbl">—</span>
+        </div>
+        <div class="video-grid" id="recent-videos-grid">
+          <div class="empty-state">Connect and refresh to load videos.</div>
+        </div>
+      </section>
+
+      <!-- Analytics -->
+      <section id="tab-analytics" class="pane">
+        <div class="page-head">
+          <div>
+            <h1>Video intelligence</h1>
+            <p class="muted">Performance leaders, optimization targets, timing, and tag index</p>
+          </div>
+        </div>
+        <div class="split-2">
+          <div class="panel">
+            <h3 class="panel-title success">Top performing</h3>
+            <div id="top-performing-list" class="list-stack"></div>
+          </div>
+          <div class="panel">
+            <h3 class="panel-title warn">Optimization opportunities</h3>
+            <div id="under-performing-list" class="list-stack"></div>
+          </div>
+        </div>
+        <div class="split-2" style="margin-top:1rem;">
+          <div class="panel">
+            <h3 class="panel-title">Upload timing</h3>
+            <div id="best-days-container" class="list-stack"></div>
+            <div id="best-hours-container" class="list-stack" style="margin-top:0.75rem;"></div>
+          </div>
+          <div class="panel">
+            <h3 class="panel-title">Tag &amp; topic index</h3>
+            <div id="top-tags-container" class="tag-row"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Memory -->
+      <section id="tab-memory" class="pane">
+        <div class="page-head">
+          <div>
+            <h1>Channel memory</h1>
+            <p class="muted">Living profile used by SEO and AI agents — entity, flavour, topics, tags</p>
+          </div>
+          <button id="btn-refresh-memory" class="btn btn-primary">Rebuild memory</button>
+        </div>
+        <div class="split-2">
+          <div class="panel">
+            <h3 class="panel-title">Entity &amp; flavour</h3>
+            <dl class="meta-list" id="memory-entity-list"></dl>
+          </div>
+          <div class="panel">
+            <h3 class="panel-title">Topics &amp; index</h3>
+            <dl class="meta-list" id="memory-topics-list"></dl>
+          </div>
+        </div>
+        <div class="panel" style="margin-top:1rem;">
+          <h3 class="panel-title">Agent brief</h3>
+          <pre id="memory-brief" class="code-block">Refresh memory after connecting your channel.</pre>
+        </div>
+      </section>
+
+      <!-- Ideas -->
+      <section id="tab-ideas" class="pane">
+        <div class="page-head">
+          <div>
+            <h1>Ideas &amp; series</h1>
+            <p class="muted">Generated from your real catalogue and channel memory — not a fixed niche template</p>
+          </div>
+          <button id="btn-auto-research" class="btn btn-primary">Generate from my channel</button>
+        </div>
+        <details class="override-box">
+          <summary>Optional focus override</summary>
+          <div class="inline-form">
+            <input type="text" id="input-niche" class="input" placeholder="e.g. Focus on Graph Algorithms this month">
+            <button id="btn-custom-research" class="btn btn-ghost">Generate focused</button>
+          </div>
+        </details>
+        <div id="autonomous-results-container" hidden>
+          <div id="competitor-gaps-section" class="panel"></div>
+          <div class="section-head"><h3>Recommended series</h3></div>
+          <div id="series-blueprints-grid" class="card-grid"></div>
+          <div class="section-head"><h3>Standalone ideas</h3></div>
+          <div id="ideas-container" class="card-grid"></div>
+        </div>
+      </section>
+
+      <!-- Strategy -->
+      <section id="tab-strategy" class="pane">
+        <div class="page-head">
+          <div>
+            <h1>Growth strategy</h1>
+            <p class="muted">Audit grounded in live metrics + personalized memory</p>
+          </div>
+          <button id="btn-run-strategy" class="btn btn-primary">Run strategy audit</button>
+        </div>
+        <div id="strategy-results-box" hidden></div>
+        <div class="section-head">
+          <h3>Trend radar</h3>
+          <button id="btn-refresh-trends" class="btn btn-ghost btn-sm">Refresh</button>
+        </div>
+        <div id="trending-topics-grid" class="card-grid">
+          <div class="empty-state">Trends load from your memory niche.</div>
+        </div>
+      </section>
+
+      <!-- Scripts -->
+      <section id="tab-scripts" class="pane">
+        <div class="panel">
+          <div class="page-head" style="margin-bottom:1rem;">
+            <div>
+              <h1>Script studio</h1>
+              <p class="muted">Scripts follow your channel language and flavour</p>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-group grow">
+              <label>Topic / title</label>
+              <input id="script-topic-input" class="input" placeholder="Video topic">
+            </div>
+            <div class="form-group">
+              <label>Language</label>
+              <select id="script-language" class="input">
+                <option>Bangla + English (Banglish)</option>
+                <option>English</option>
+                <option>Bangla</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Minutes</label>
+              <input id="script-minutes" class="input" type="number" value="8" min="3" max="30">
+            </div>
+            <div class="form-group">
+              <label>&nbsp;</label>
+              <button id="btn-generate-script" class="btn btn-primary">Generate script</button>
+            </div>
+          </div>
+        </div>
+        <div id="script-display-box" hidden></div>
+      </section>
+
+      <!-- Prompts -->
+      <section id="tab-prompts" class="pane">
+        <div class="panel">
+          <div class="form-grid">
+            <div class="form-group grow">
+              <label>Topic for thumbnail / b-roll</label>
+              <input id="prompt-topic-input" class="input" placeholder="Topic or SEO title">
+            </div>
+            <div class="form-group">
+              <label>&nbsp;</label>
+              <button id="btn-generate-prompts" class="btn btn-primary">Generate prompts</button>
+            </div>
+          </div>
+        </div>
+        <div id="prompts-display-box" hidden>
+          <div class="panel"><div class="panel-title">Flux / Midjourney</div><div id="flux-prompt-text" class="code-block"></div></div>
+          <div class="panel"><div class="panel-title">SDXL</div><div id="sdxl-prompt-text" class="code-block"></div></div>
+          <div class="split-2">
+            <div class="panel"><div class="panel-title">Text overlay</div><div id="text-overlay-content"></div></div>
+            <div class="panel"><div class="panel-title">Palette</div><div id="palette-content"></div></div>
+          </div>
+          <div class="panel"><div class="panel-title">B-roll</div><div id="broll-prompts-list"></div></div>
+        </div>
+      </section>
+
+      <!-- Settings -->
+      <section id="tab-settings" class="pane">
+        <div class="page-head">
+          <div>
+            <h1>Account &amp; data</h1>
+            <p class="muted">Attach, switch, or detach the YouTube account powering Insights</p>
+          </div>
+        </div>
+        <div class="split-2">
+          <div class="panel">
+            <h3 class="panel-title">YouTube account</h3>
+            <p id="settings-auth-status" class="muted">Checking…</p>
+            <p id="settings-channel-line" class="settings-line">—</p>
+            <div class="btn-row">
+              <button id="btn-reauth-settings" class="btn btn-primary">Connect / re-auth</button>
+              <button id="btn-switch-settings" class="btn btn-ghost">Switch account</button>
+              <button id="btn-disconnect" class="btn btn-danger">Disconnect</button>
+            </div>
+            <p class="hint">Switch clears the saved OAuth token and opens Google sign-in for a different channel.</p>
+          </div>
+          <div class="panel">
+            <h3 class="panel-title">Data pipeline</h3>
+            <ul class="bullet-list">
+              <li>Primary source: YouTube Data API via OAuth (uploads playlist + stats)</li>
+              <li>Fallback: public scrape only if a known handle exists</li>
+              <li>Memory file: <code>data/channel_memory.json</code></li>
+              <li>Never invents a demo channel identity</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="app-toast" class="toast"></div>
+  <script src="/static/js/portal.js?v={{ asset_v }}"></script>
+</body>
+</html>

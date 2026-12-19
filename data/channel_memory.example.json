@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "updated_at": null,
+  "source": "none",
+  "channel": {
+    "id": "",
+    "title": "",
+    "handle": "",
+    "description": "",
+    "subscriber_count": 0,
+    "view_count": 0,
+    "video_count": 0,
+    "country": "",
+    "keywords": "",
+    "avatar": ""
+  },
+  "entity": {
+    "brand_name": "",
+    "creator_persona": "",
+    "audience": "",
+    "primary_language": "",
+    "secondary_language": "",
+    "category": ""
+  },
+  "flavour": {
+    "tone": "",
+    "style_notes": [],
+    "signature_phrases": [],
+    "content_format": ""
+  },
+  "topics": {
+    "pillars": [],
+    "frequent_topics": [],
+    "rising_topics": []
+  },
+  "tags": {
+    "top_tags": [],
+    "index_terms": [],
+    "hashtag_candidates": []
+  },
+  "catalogue": {
+    "analyzed_videos": 0,
+    "sample_titles": [],
+    "top_performing_titles": [],
+    "avg_title_length": 0
+  },
+  "behavior": {
+    "upload_cadence_hint": "",
+    "typical_title_patterns": [],
+    "engagement_notes": []
+  },
+  "agent_brief": "",
+  "seo_directives": "",
+  "history": []
+}
