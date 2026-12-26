@@ -31,13 +31,16 @@ class ReleaseHygieneTests(unittest.TestCase):
         self.assertTrue((ROOT / ".env.example").is_file())
 
     def test_cloud_gitignore_keeps_env_example(self):
-        cloud_ignore = ROOT / "_vidstudio_cloud" / ".gitignore"
+        cloud_dir = ROOT.parent / "tubedesk-cloud"
+        if not cloud_dir.is_dir():
+            cloud_dir = ROOT / "_vidstudio_cloud"
+        cloud_ignore = cloud_dir / ".gitignore"
         if not cloud_ignore.is_file():
             self.skipTest("cloud tree is private and may be absent")
         text = cloud_ignore.read_text(encoding="utf-8")
         self.assertIn(".env.*", text)
         self.assertIn("!.env.example", text)
-        self.assertTrue((ROOT / "_vidstudio_cloud" / ".env.example").is_file())
+        self.assertTrue((cloud_dir / ".env.example").is_file())
 
     def test_scanner_flags_personal_files_and_secret_patterns(self):
         with tempfile.TemporaryDirectory() as tmp:

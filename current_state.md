@@ -434,12 +434,13 @@ Milestone 1 hygiene is in place. Before first public push:
 | 2026-12-19 | **Multi-channel + DPAPI:** per-channel workspaces, `token.dpapi`, 3-mode YouTube connect, Publish Pack. 45 tests OK. |
 | 2026-12-19 | **Prompt 3 creator tools:** local SRT/VTT export, optional YouTube captions upload (off by default), offline CTR Preview, 9:16 Shorts Cutter. Publish Pack writes plain `transcript.txt` and copies captions. 64/64 tests OK. `dist\TubeDesk` 577.2 MB / 1566 files; `--self-check` OK. |
 | 2026-12-19 | **Launch blockers:** Cloud signup/login/OTP use an admin Appwrite session because `node-appwrite` 14 returns an empty `session.secret` without an API key. Email OTP, password auth, Google gated by `NEXT_PUBLIC_ENABLE_GOOGLE_AUTH`. Desktop channel cards, live nvidia-smi/RAM on a worker thread, `--fresh-profile`, and Leak Guard. 71 tests OK. `dist\TubeDesk` 577.2 MB / 1566 files; leak guard + `--self-check` + `--fresh-profile` OK. |
+| 2026-12-26 | **v0.5.0 release build:** Locked live Cloud URL (`https://tubedesk-cloud.vercel.app`, trial `/auth`) across desktop defaults and docs; updated Leak Guard/hygiene test paths; removed legacy `dist\VidStudio\`. 78/78 unit tests OK. `build_exe.ps1` passed PyInstaller, Leak Guard, `--self-check`, `--fresh-profile`, and Inno Setup 6.7.3 → `dist\installer\TubeDesk-Setup-x64.exe` (130.14 MB, SHA256 `61FE5A7114ED634D722A6250F70DC9225D05BF631CEC7342B130DE7DC5C860FD`). |
 
 ---
 
 ## S. One-line verdict
 
-**Cloud Email OTP/password signup works with a server Appwrite session. Desktop channel cards, live GPU/RAM status, `--fresh-profile`, and Leak Guard are in the 577.2 MB onedir. Compile `TubeDesk-Setup-x64.exe` after installing Inno Setup 6.**
+**TubeDesk Desktop v0.5.0 is built and verified: live Cloud URL locked (`https://tubedesk-cloud.vercel.app`), 78/78 tests OK, Leak Guard / `--self-check` / `--fresh-profile` OK, and `dist\installer\TubeDesk-Setup-x64.exe` (130.14 MB) compiled cleanly with Inno Setup 6.7.3.**
 
 ---
 

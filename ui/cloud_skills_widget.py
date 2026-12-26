@@ -295,7 +295,7 @@ class CloudSkillsPanel(QFrame):
         self._start_list_worker(key, settings.get("tubedesk_cloud_url"), force_refresh)
 
     def _paint_local_preview(self) -> None:
-        trial = TUBEDESK_TRIAL_URL or "https://tubedesk.app/trial"
+        trial = TUBEDESK_TRIAL_URL or "https://tubedesk-cloud.vercel.app/auth"
         self.lbl_hint.setText(
             "Local / BYOK stays free and default. TubeDesk Cloud Skills are available with 1 Cloud Key "
             f"(3-Day Free Trial): {trial}"

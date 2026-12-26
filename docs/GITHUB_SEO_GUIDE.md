@@ -21,7 +21,7 @@ Character count: 129.
 Website field (when the Cloud portal is live):
 
 ```
-https://tubedesk.app
+https://tubedesk-cloud.vercel.app
 ```
 
 ## GitHub Topics (18, ordered by search demand)
@@ -118,5 +118,5 @@ GitHub → Settings → General → Social preview:
 ## Discoverability extras
 
 - Pin this repo on the founder GitHub profile
-- Link the Cloud landing page from the README once `https://tubedesk.app` is live
+- Link the Cloud landing page from the README (live at `https://tubedesk-cloud.vercel.app`)
 - Keep `docs/CLOUD_API_CONTRACT.md` public; keep Appwrite keys private

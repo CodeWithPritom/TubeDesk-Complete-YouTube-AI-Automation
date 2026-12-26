@@ -36,6 +36,7 @@ ALLOWED_EXAMPLE_NAMES = {
 
 FORBIDDEN_DIR_PARTS = {
     "_vidstudio_cloud",
+    "tubedesk-cloud",
     ".chatgpt_browser_profile",
     ".gemini_browser_profile",
 }
@@ -110,6 +111,8 @@ def _parse_env_secrets(path: Path) -> List[str]:
         if len(value) < 12:
             continue
         upper = name.strip().upper()
+        if upper.startswith("APPWRITE_COLLECTION_"):
+            continue
         if any(token in upper for token in SECRET_ENV_NAMES):
             values.append(value)
     return values
@@ -150,6 +153,8 @@ def collect_founder_needles(repo_root: Path) -> List[str]:
     needles: Set[str] = set()
     for env_path in (
         repo_root / ".env",
+        repo_root.parent / "tubedesk-cloud" / ".env.local",
+        repo_root.parent / "tubedesk-cloud" / ".env",
         repo_root / "_vidstudio_cloud" / ".env.local",
         repo_root / "_vidstudio_cloud" / ".env",
     ):

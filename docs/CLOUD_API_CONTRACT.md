@@ -1,7 +1,7 @@
 # TubeDesk Cloud API Contract (Public)
 
 > Consumed by the open-source desktop client: `core/cloud_client.py`  
-> Base URL (production): `https://api.tubedesk.app`  
+> Base URL (production): `https://tubedesk-cloud.vercel.app`  
 > Canonical paths: `/api/v1/*` (Vercel also rewrites `/v1/*` → `/api/v1/*`)  
 > Override for local testing: `TUBEDESK_CLOUD_URL`  
 > Last updated: 2026-12-19
@@ -299,7 +299,7 @@ All errors return JSON:
   "message": "Human-readable explanation",
   "code": "unauthorized|payment_required|quota_exceeded|payload_too_large|error",
   "credits_remaining": 0,
-  "upgrade_url": "https://tubedesk.app/pricing"
+  "upgrade_url": "https://tubedesk-cloud.vercel.app/dashboard"
 }
 ```
 
@@ -342,7 +342,7 @@ Auth: `Authorization: Bearer td_live_…`
 
 **200**
 ```json
-{ "ok": true, "auth_url": "https://tubedesk.app/api/v1/youtube/oauth/start?token=<signed_session>" }
+{ "ok": true, "auth_url": "https://tubedesk-cloud.vercel.app/api/v1/youtube/oauth/start?token=<signed_session>" }
 ```
 
 **503** `{ "code": "cloud_youtube_oauth_not_configured" }` when Google broker env is missing.

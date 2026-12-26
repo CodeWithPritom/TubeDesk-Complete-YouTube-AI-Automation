@@ -17,7 +17,7 @@ Creators should own their pipeline. Identity comes from **your YouTube OAuth acc
 | Mode | Best for | What you bring | Where compute runs |
 |------|----------|----------------|--------------------|
 | **TubeDesk Local (Free / BYOK)** | GPU PCs, privacy, full control | Groq API key + optional Google OAuth client | Your machine (Whisper / optional Playwright) |
-| **TubeDesk Cloud Key** | Low-spec PCs, zero local model setup | `td_live_...` key (3-day or 100-credit trial → paid) | TubeDesk Cloud (transcribe / SEO / thumbs / skills) |
+| **TubeDesk Cloud Key** | Low-spec PCs, zero local model setup | `td_live_...` key ([3-day / 100-credit trial](https://tubedesk-cloud.vercel.app/auth) → paid) | [TubeDesk Cloud](https://tubedesk-cloud.vercel.app) (transcribe / SEO / thumbs / skills) |
 | **Traditional tools (vidIQ / TubeBuddy)** | Browser analytics overlays | Browser extension account | Extension + YouTube Studio |
 
 This repository is the **open-source creator studio** desktop app (`tubedesk-desktop`). Cloud backend and hosted web app stay in a separate private repo.
@@ -111,7 +111,7 @@ Yes. Local Whisper and Cloud transcription handle Bangla, Banglish, English, and
 On Local / BYOK, tokens stay on your PC. TubeDesk never invents a channel brand.
 
 **How does the Cloud API trial work?**  
-Start a trial, paste one `td_live_` key into Settings, and use Cloud until 3 days or 100 credits expire.
+Start a trial at [tubedesk-cloud.vercel.app/auth](https://tubedesk-cloud.vercel.app/auth), paste one `td_live_` key into Settings, and use Cloud until 3 days or 100 credits expire.
 
 ---
 

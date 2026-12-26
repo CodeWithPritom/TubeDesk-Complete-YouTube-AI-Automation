@@ -1,7 +1,7 @@
 # Present State — TubeDesk / YouTube SEO Automation Studio
 
 > Living snapshot of what exists *now*. Update this file whenever a milestone lands.
-> Last updated: 2026-12-19 (4-pillar security, context isolation, CSP/CSRF/SSRF, YouTube token binding)
+> Last updated: 2026-12-26 (v0.5.0 release: live Cloud URL locked, 78/78 tests OK, Windows installer compiled)
 
 ---
 
@@ -44,7 +44,7 @@
 12. **System HUD** — CPU / RAM / GPU in status bar  
 13. **Hybrid execution mode** — Settings: Local/BYOK (default) vs TubeDesk Cloud (`td_live_…`); active engine/billing banner from enriched `GET /v1/account/status` (`owner.email`, `key.label`/`preview`, `pricing`, credits, trial); Usage & Cost Breakdown via `GET /v1/usage` including `skill_slug`; SEO workspace **Cloud Creator Skills** panel (`GET /v1/skills`, `POST /v1/skills/run`) with per-key billing attribution; queue pre-flight credit estimate; status-bar key/credits pill; Vercel-safe 3.8 MB audio auto-chunking on `POST /v1/transcribe`  
 14. **Commercial desktop 4A** — `pythonw` daily launch, splash, `logs/tubedesk.log`, hardware scan + Whisper auto-config, Settings model manager (byte progress, cancel, disk preflight), first-run wizard. Whisper prefs persist in `data/user_settings.json`.  
-15. **Windows packaging 4B** — `BUNDLE_ROOT` / `USER_DATA_ROOT`, frozen `--portal-server`, `--self-check`, Open Data Folder, `build/tubedesk.spec` + `build_exe.ps1`. Lean onedir is **577.2 MB** / 1566 files (pandas/pyarrow/Playwright/unused Qt excluded). `dist\TubeDesk\TubeDesk.exe --self-check` OK. Installer compile needs Inno Setup 6.
+15. **Windows packaging 4B** — `BUNDLE_ROOT` / `USER_DATA_ROOT`, frozen `--portal-server`, `--self-check`, Open Data Folder, `build/tubedesk.spec` + `build_exe.ps1`. Lean onedir is **577.2 MB** / 1566 files (pandas/pyarrow/Playwright/unused Qt excluded). `dist\TubeDesk\TubeDesk.exe --self-check`, `--fresh-profile`, and Leak Guard OK. Per-user installer compiled with Inno Setup 6.7.3 → `dist\installer\TubeDesk-Setup-x64.exe` (**130.14 MB**).
 16. **Creator captions** — every processed video writes `captions.srt` + `captions.vtt` beside the bundle. Language follows the transcript (`en` fallback). YouTube Auto-Upload Captions is OFF by default and labeled 400 quota / `force-ssl`.
 17. **CTR Preview** — offline Dark/Light feed mock on the SEO toolbar and Settings thumbnail card. Apply Title updates the inspector, in-memory SEO, and matching Publish queue title. No remote avatar fetch.
 18. **Shorts Cutter** — dialog from Queue and from Shorts Clip Finder output. Local FFmpeg 9:16 blur-pad or center crop, optional burn-in, Cancel-safe Windows file cleanup. Clips over 60s / 180s are flagged; export is not blocked. Nav rail stays unchanged.
@@ -135,3 +135,4 @@
 | 2026-12-19 | **Prompt 3:** captions SRT/VTT, offline CTR Preview, local Shorts Cutter. Publish Pack `transcript.txt` extracts dict text/segments and copies captions. 64/64 tests OK. `dist\TubeDesk` 577.2 MB / 1566 files; `--self-check` OK. |
 | 2026-12-19 | **Launch blockers:** Cloud admin sessions + Email OTP; Google button off until Console OAuth is ready. Desktop n8n-style channel cards, background nvidia-smi/RAM, `--fresh-profile`, Leak Guard. 71 tests OK. Rebuild leak guard / self-check / fresh-profile OK. |
 | 2026-12-19 | **4-pillar hardening:** Cloud CSP/CSRF/SSRF/body caps/DTO leak fix, stateless YouTube `token_binding`, billing verify POST, context-guard wrapping. Desktop localhost bind/CORS, log redaction, path containment, channel-switch job guard. 78 tests OK. Cloud tsc/build OK. |
+| 2026-12-26 | **v0.5.0 release:** Locked live Cloud URL (`https://tubedesk-cloud.vercel.app`, trial `/auth`), updated Leak Guard + hygiene test paths, removed legacy `dist\VidStudio\`. 78/78 tests OK. `build_exe.ps1` passed all gates + Inno Setup 6.7.3 → `dist\installer\TubeDesk-Setup-x64.exe` (130.14 MB, SHA256 `61FE5A7114ED634D722A6250F70DC9225D05BF631CEC7342B130DE7DC5C860FD`). |

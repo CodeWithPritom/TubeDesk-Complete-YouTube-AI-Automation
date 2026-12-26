@@ -427,7 +427,7 @@ class TubeDeskCloudClient:
             base_url
             or settings.get("tubedesk_cloud_url")
             or TUBEDESK_CLOUD_URL
-            or "https://api.tubedesk.app"
+            or "https://tubedesk-cloud.vercel.app"
         ).rstrip("/")
         self.timeout = timeout
         self._last_status: Optional[Dict[str, Any]] = None

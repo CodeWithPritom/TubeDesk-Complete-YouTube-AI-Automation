@@ -75,12 +75,12 @@ TUBEDESK_API_KEY = _env_first("TUBEDESK_API_KEY", "VIDSTUDIO_API_KEY")
 TUBEDESK_CLOUD_URL = _env_first(
     "TUBEDESK_CLOUD_URL",
     "VIDSTUDIO_CLOUD_URL",
-    default="https://api.tubedesk.app",
+    default="https://tubedesk-cloud.vercel.app",
 ).rstrip("/")
 TUBEDESK_TRIAL_URL = _env_first(
     "TUBEDESK_TRIAL_URL",
     "VIDSTUDIO_TRIAL_URL",
-    default="https://tubedesk.app/trial",
+    default="https://tubedesk-cloud.vercel.app/auth",
 )
 USER_SETTINGS_FILE = BASE_DIR / "data" / "user_settings.json"
 

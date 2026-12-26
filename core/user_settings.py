@@ -30,7 +30,7 @@ def _defaults() -> Dict[str, Any]:
     return {
         "execution_mode": DEFAULT_EXECUTION_MODE or EXECUTION_MODE_LOCAL,
         "tubedesk_api_key": TUBEDESK_API_KEY or "",
-        "tubedesk_cloud_url": TUBEDESK_CLOUD_URL or "https://api.tubedesk.app",
+        "tubedesk_cloud_url": TUBEDESK_CLOUD_URL or "https://tubedesk-cloud.vercel.app",
         "onboarding_completed": False,
         "whisper_model": DEFAULT_WHISPER_MODEL or "medium",
         "whisper_device": DEFAULT_WHISPER_DEVICE or "cuda",
@@ -65,7 +65,7 @@ def load_user_settings() -> Dict[str, Any]:
     data["tubedesk_cloud_url"] = str(
         data.get("tubedesk_cloud_url")
         or data.get("vidstudio_cloud_url")
-        or "https://api.tubedesk.app"
+        or "https://tubedesk-cloud.vercel.app"
     ).rstrip("/")
     raw_onboard = data.get("onboarding_completed")
     data["onboarding_completed"] = raw_onboard is True or str(raw_onboard).strip().lower() in (

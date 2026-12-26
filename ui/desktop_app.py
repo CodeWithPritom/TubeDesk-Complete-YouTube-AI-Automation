@@ -2956,7 +2956,7 @@ class DesktopMainWindow(QMainWindow):
 
     def _open_vidstudio_trial(self):
         import webbrowser
-        webbrowser.open(TUBEDESK_TRIAL_URL or "https://tubedesk.app/trial")
+        webbrowser.open(TUBEDESK_TRIAL_URL or "https://tubedesk-cloud.vercel.app/auth")
 
     def _verify_vidstudio_key(self):
         self._persist_execution_settings()

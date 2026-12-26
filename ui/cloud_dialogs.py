@@ -27,7 +27,7 @@ def trial_signup_url(error: Optional[Exception] = None) -> str:
     from_payload = getattr(error, "upgrade_url", None) if error else None
     if isinstance(from_payload, str) and from_payload.strip():
         return from_payload.strip()
-    return TUBEDESK_TRIAL_URL or "https://tubedesk.app/trial"
+    return TUBEDESK_TRIAL_URL or "https://tubedesk-cloud.vercel.app/auth"
 
 
 def show_cloud_api_error(parent: Optional[QWidget], error: Exception) -> None:
