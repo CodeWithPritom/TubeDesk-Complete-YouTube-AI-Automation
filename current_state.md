@@ -436,12 +436,13 @@ Milestone 1 hygiene is in place. Before first public push:
 | 2026-12-19 | **Launch blockers:** Cloud signup/login/OTP use an admin Appwrite session because `node-appwrite` 14 returns an empty `session.secret` without an API key. Email OTP, password auth, Google gated by `NEXT_PUBLIC_ENABLE_GOOGLE_AUTH`. Desktop channel cards, live nvidia-smi/RAM on a worker thread, `--fresh-profile`, and Leak Guard. 71 tests OK. `dist\TubeDesk` 577.2 MB / 1566 files; leak guard + `--self-check` + `--fresh-profile` OK. |
 | 2026-12-26 | **v0.5.0 release build:** Locked live Cloud URL (`https://tubedesk-cloud.vercel.app`, trial `/auth`) across desktop defaults and docs; updated Leak Guard/hygiene test paths; removed legacy `dist\VidStudio\`. 78/78 unit tests OK. `build_exe.ps1` passed PyInstaller, Leak Guard, `--self-check`, `--fresh-profile`, and Inno Setup 6.7.3 → `dist\installer\TubeDesk-Setup-x64.exe` (130.14 MB, SHA256 `61FE5A7114ED634D722A6250F70DC9225D05BF631CEC7342B130DE7DC5C860FD`). |
 | 2026-12-27 | **v0.6.0 Creator UX release:** DPAPI BYO multi-provider key vault (`ai_keys.dpapi`, Groq/Gemini/OpenAI), Channel DNA v2 + `✨ Optimize Profile with AI`, `AI: Ready / Setup Needed` pill, `My Channel ▾` switcher, empty-state Queue + collapsed `Activity Log ▴`, 3-tab Settings, graceful No-AI-Key captions-only Queue, universal SEO defaults, and Gemini/OpenAI/DPAPI Leak Guard rules. 87/87 tests OK. `build_exe.ps1` passed all gates → `dist\installer\TubeDesk-Setup-x64.exe` (130.18 MB, SHA256 `E99B202AC1253178F040650323E92C8B1E61AF1428FC915DBF87F9D69353B8C6`). |
+| 2026-12-27 | **v0.6.1 frozen launch fix:** Fixed `ModuleNotFoundError: No module named 'core.bundle_loader'` by recursively adding all `core`, `ui` (excluding `ui.app`), and `portal` submodules to `build/tubedesk.spec` `hiddenimports`. Upgraded `main.py --self-check` to import all 49 critical modules, resolve `core.__all__`, and boot `DesktopMainWindow` offscreen (`GUI_BOOT=OK`). 88/88 tests OK. Rebuilt `dist\installer\TubeDesk-Setup-x64.exe` (130.19 MB, SHA256 `9E5786FB7ABA226EFC900649926F1F6EE9DB19B303CCD9AAD32113BDAB059647`). |
 
 ---
 
 ## S. One-line verdict
 
-**TubeDesk Desktop v0.6.0 is built and verified: Creator UX + Channel DNA + AI Key Gate + universal defaults, 87/87 tests OK, Leak Guard / `--self-check` / `--fresh-profile` OK, and `dist\installer\TubeDesk-Setup-x64.exe` (130.18 MB) compiled cleanly with Inno Setup 6.7.3.**
+**TubeDesk Desktop v0.6.1 fixes the frozen `core.bundle_loader` crash permanently: recursive `hiddenimports` for all `core`/`ui`/`portal` modules, 88/88 tests OK, frozen `--self-check` (`GUI_BOOT=OK`) / `--fresh-profile` / Leak Guard OK, and `dist\installer\TubeDesk-Setup-x64.exe` (130.19 MB) compiled cleanly.**
 
 ---
 

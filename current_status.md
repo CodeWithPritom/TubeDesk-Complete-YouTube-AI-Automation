@@ -13,7 +13,7 @@
 | Product | **TubeDesk Desktop** (`tubedesk-desktop`) |
 | Type | Native Windows desktop studio (PyQt6) + local FastAPI Insights Portal |
 | License | **AGPL-3.0** (`LICENSE`) |
-| Version | `APP_VERSION = "0.6.0"` (overridable via `TUBEDESK_VERSION` / `VIDSTUDIO_VERSION`) |
+| Version | `APP_VERSION = "0.6.1"` (overridable via `TUBEDESK_VERSION` / `VIDSTUDIO_VERSION`) |
 | Installed Data Root | `%LOCALAPPDATA%\TubeDesk` (frozen exe) or repo root (source dev) |
 | Default Execution Mode | `local_byok` (free, local Whisper GPU/CPU + creator's Groq API key) |
 | Optional Hybrid Mode | `tubedesk_cloud` via public HTTP contract (`docs/CLOUD_API_CONTRACT.md`) |
@@ -68,7 +68,7 @@
 - `portal/templates/index.html`, `portal/static/css/portal.css`, `portal/static/js/portal.js`
 
 ### `build/` & `docs/`
-- `build/tubedesk.spec` — Lean PyInstaller onedir spec (excludes `torch`, `streamlit`, `pandas`, `pyarrow`, `playwright`, unused Qt modules; optional CUDA via `TUBEDESK_BUNDLE_CUDA=1`)
+- `build/tubedesk.spec` — Lean PyInstaller onedir spec (recursively discovers all `core`, `ui` except `ui.app`, and `portal` modules into `hiddenimports` so PEP 562 lazy imports are never dropped; excludes `torch`, `streamlit`, `pandas`, `pyarrow`, `playwright`, unused Qt modules; optional CUDA via `TUBEDESK_BUNDLE_CUDA=1`)
 - `build/tubedesk_installer.iss` — Per-user Inno Setup 6 installer (`TubeDesk-Setup-x64.exe`, `PrivilegesRequired=lowest`, optional user-data cleanup on uninstall)
 - `build/build_exe.ps1` — Full pipeline: version read → PyInstaller → Leak Guard → `--self-check` → `--fresh-profile` check → Inno Setup `ISCC.exe`
 - `build/scan_release.py` — Leak Guard scanner failing builds on personal files, forbidden directories, secret regexes, or local founder strings
@@ -124,14 +124,14 @@
 
 | Item | Verified Status |
 |------|-----------------|
-| Git Branch | `main` (`v0.6.0` release committed & tagged locally — ready to push) |
-| Latest Base Commit | `f4fb97f` (`v0.5.0`) → superseded by local `v0.6.0` release commit |
-| Git Remote / Tags | Public `origin` configured; annotated tag `v0.6.0` created locally (not yet pushed) |
-| Unit Tests | **87 / 87 passed** (`0` failures, `0` errors, `0` skipped — 11.6s, incl. 9 Phase 1 Creator UX / DNA / AI Gate tests) |
+| Git Branch | `main` (`v0.6.1` hotfix committed & tagged locally — ready to test & push) |
+| Latest Base Commit | `38b646d` (`v0.6.0`, already pushed) → superseded by local `v0.6.1` hotfix commit |
+| Git Remote / Tags | Public `origin` configured (`v0.5.0`, `v0.6.0` on remote); annotated tag `v0.6.1` created locally (not yet pushed) |
+| Unit Tests | **88 / 88 passed** (`0` failures, `0` errors, `0` skipped — 11.7s, incl. recursive spec discovery + full GUI self-check test) |
 | Onedir Build | `dist\TubeDesk\TubeDesk.exe` **present** (577.2 MB, 1,566 files; legacy `dist\VidStudio\` removed) |
-| Leak Guard & Self-Checks | `LEAK GUARD OK` (`0` hits, incl. Gemini/OpenAI/DPAPI checks) · `--self-check` OK · `--fresh-profile` isolation OK |
-| Installer (`TubeDesk-Setup-x64.exe`) | **COMPILED (`v0.6.0`)** — `dist\installer\TubeDesk-Setup-x64.exe` (**130.18 MB**, `136,506,151` bytes) |
-| Installer SHA256 | `E99B202AC1253178F040650323E92C8B1E61AF1428FC915DBF87F9D69353B8C6` |
+| Leak Guard & Self-Checks | `LEAK GUARD OK` (`0` hits) · frozen `--self-check` OK (**49 modules + `core.__all__` + `GUI_BOOT=OK`**) · frozen `--fresh-profile` isolation OK |
+| Installer (`TubeDesk-Setup-x64.exe`) | **COMPILED (`v0.6.1`)** — `dist\installer\TubeDesk-Setup-x64.exe` (**130.19 MB**, `136,510,415` bytes) |
+| Installer SHA256 | `9E5786FB7ABA226EFC900649926F1F6EE9DB19B303CCD9AAD32113BDAB059647` |
 | Inno Setup 6 (`ISCC.exe`) | Inno Setup 6.7.3 at `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe` (detected automatically by `build\build_exe.ps1`) |
 | `.env.example` Keys | `GROQ_API_KEY`, `GROQ_FALLBACK_KEY`, `GROQ_MODEL`, `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE_TYPE`, `TUBEDESK_API_KEY`, `TUBEDESK_CLOUD_URL`, `TUBEDESK_EXECUTION_MODE`, `TUBEDESK_TRIAL_URL` |
 
@@ -149,10 +149,10 @@
    - 78 / 78 unit tests passed (`0` failures, `0` errors, `0` skipped).
    - `.\build\build_exe.ps1` passed PyInstaller, Leak Guard (`LEAK GUARD OK`), `--self-check`, `--fresh-profile`, and Inno Setup 6.7.3 → `dist\installer\TubeDesk-Setup-x64.exe` (**130.14 MB**, SHA256 `61FE5A7114ED634D722A6250F70DC9225D05BF631CEC7342B130DE7DC5C860FD`).
    - Legacy `dist\VidStudio\` removed.
-3. [ ] **Publish Public GitHub Release `v0.6.0`:**
-   - Push `main` and annotated tag `v0.6.0` to `origin`.
-   - Apply About description, 18 GitHub Topics, and Social Preview from `docs/GITHUB_SEO_GUIDE.md`.
-   - Publish GitHub Release `v0.6.0` attaching `TubeDesk-Setup-x64.exe` (130.18 MB) and SHA256 `E99B202AC1253178F040650323E92C8B1E61AF1428FC915DBF87F9D69353B8C6`.
+3. [ ] **Test Locally & Publish Public GitHub Release `v0.6.1`:**
+   - Install & launch `dist\installer\TubeDesk-Setup-x64.exe` (`v0.6.1`) locally to confirm clean startup.
+   - Push `main` and annotated tag `v0.6.1` to `origin`.
+   - Publish GitHub Release `v0.6.1` attaching `TubeDesk-Setup-x64.exe` (130.19 MB) and SHA256 `9E5786FB7ABA226EFC900649926F1F6EE9DB19B303CCD9AAD32113BDAB059647`.
 4. **Post-Launch Backlog:**
    - Phase B: Extract `ProcessingWorker`, `YouTubeAuthWorker`, `YouTubeUploadWorker`, and dialogs out of `ui/desktop_app.py`.
    - Wire Auto-Pilot to Publish scheduler/playlist options.

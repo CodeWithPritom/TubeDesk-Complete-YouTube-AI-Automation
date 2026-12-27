@@ -111,7 +111,12 @@ def run_portal_server() -> int:
 
 
 def run_self_check() -> int:
-    """Headless packaging verification used by build/build_exe.ps1."""
+    """Comprehensive packaging verification: assets, all app modules, and offscreen GUI boot."""
+    import importlib
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ["TUBEDESK_SKIP_WIZARD"] = "1"
+
     from core.app_logging import setup_app_logging, get_logger
     from core.app_paths import bundle_root, ensure_user_data_dirs, user_data_root
 
@@ -145,21 +150,121 @@ def run_self_check() -> int:
     except Exception as e:
         errors.append(f"imageio_ffmpeg import failed: {e}")
 
-    try:
-        from portal.server import app as portal_app  # noqa: F401
-    except Exception as e:
-        errors.append(f"portal.server import failed: {e}")
+    required_modules = (
+        "core.ai_gate",
+        "core.app_logging",
+        "core.app_paths",
+        "core.bundle_loader",
+        "core.channel_dna",
+        "core.channel_memory",
+        "core.channel_workspace",
+        "core.chapter_validator",
+        "core.cloud_client",
+        "core.context_guard",
+        "core.file_manager",
+        "core.hardware_profiler",
+        "core.image_generator",
+        "core.log_redact",
+        "core.model_manager",
+        "core.path_guard",
+        "core.provider_router",
+        "core.publish_pack",
+        "core.secret_store",
+        "core.seo_generator",
+        "core.shorts_cutter",
+        "core.subtitle_exporter",
+        "core.system_monitor",
+        "core.transcriber",
+        "core.user_settings",
+        "core.video_editor",
+        "core.win_process",
+        "core.youtube_oauth",
+        "core.youtube_uploader",
+        "ui.ai_connect_dialog",
+        "ui.channel_dna_widget",
+        "ui.cloud_dialogs",
+        "ui.cloud_skills_widget",
+        "ui.ctr_preview_dialog",
+        "ui.desktop_app",
+        "ui.help_guide",
+        "ui.hw_scan",
+        "ui.model_manager_widget",
+        "ui.queue_empty_state",
+        "ui.setup_wizard",
+        "ui.shell",
+        "ui.shorts_cutter_widget",
+        "ui.splash",
+        "ui.theme",
+        "ui.views",
+        "ui.youtube_connect_dialog",
+        "portal.server",
+        "portal.youtube_analytics",
+        "portal.ai_strategist",
+    )
+    for mod_name in required_modules:
+        try:
+            importlib.import_module(mod_name)
+        except Exception as e:
+            errors.append(f"Module import failed ({mod_name}): {e}")
 
+    # Verify PEP 562 lazy exports on core/__init__.py resolve cleanly
     try:
-        import core.transcriber  # noqa: F401
-    except Exception as e:
-        errors.append(f"core.transcriber import failed: {e}")
+        import core
 
-    try:
-        import core.subtitle_exporter  # noqa: F401
-        import core.shorts_cutter  # noqa: F401
+        optional_playwright = {
+            "ChatGPTThumbnailGenerator",
+            "generate_chatgpt_thumbnail",
+            "GeminiThumbnailGenerator",
+            "generate_gemini_thumbnail",
+        }
+        for export_name in getattr(core, "__all__", ()):
+            if export_name in optional_playwright:
+                continue
+            getattr(core, export_name)
     except Exception as e:
-        errors.append(f"creator feature import failed: {e}")
+        errors.append(f"core lazy export resolution failed: {e}")
+
+    # Verify full offscreen GUI startup (catches frozen-only missing imports & Qt issues)
+    gui_boot_status = "SKIPPED"
+    if not errors:
+        win = None
+        app = None
+        try:
+            from PyQt6.QtWidgets import QApplication
+            from ui.desktop_app import DesktopMainWindow
+
+            app = QApplication.instance() or QApplication(["TubeDesk", "--self-check"])
+            win = DesktopMainWindow()
+            win.show()
+            app.processEvents()
+            title = win.windowTitle()
+            if not title.startswith("TubeDesk"):
+                errors.append(f"Unexpected window title: {title!r}")
+            else:
+                gui_boot_status = "OK"
+        except Exception as e:
+            errors.append(f"Offscreen GUI boot failed: {e}")
+        finally:
+            if win is not None:
+                try:
+                    timer = getattr(win, "monitor_timer", None)
+                    if timer is not None:
+                        timer.stop()
+                    win.close()
+                    if app is not None:
+                        app.processEvents()
+                    mm = getattr(win, "model_manager", None)
+                    scan = getattr(mm, "_scan", None) if mm is not None else None
+                    if scan is not None and scan.isRunning():
+                        scan.wait(3000)
+                    stats = getattr(win, "_stats_worker", None)
+                    if stats is not None and stats.isRunning():
+                        stats.wait(3000)
+                    win.deleteLater()
+                    if app is not None:
+                        app.processEvents()
+                except Exception:
+                    pass
 
     if errors:
         for err in errors:
@@ -167,14 +272,14 @@ def run_self_check() -> int:
             print(f"SELF-CHECK FAIL: {err}")
         return 1
 
-    log.info("self-check ok bundle=%s user=%s", bundle, user)
+    log.info("self-check ok bundle=%s user=%s gui_boot=%s", bundle, user, gui_boot_status)
     try:
         from core.app_paths import user_data_path
 
         marker = user_data_path("logs", "self_check.txt")
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(
-            f"SELF-CHECK OK\nBUNDLE_ROOT={bundle}\nUSER_DATA_ROOT={user}\n",
+            f"SELF-CHECK OK\nBUNDLE_ROOT={bundle}\nUSER_DATA_ROOT={user}\nGUI_BOOT={gui_boot_status}\n",
             encoding="utf-8",
         )
     except Exception:
@@ -182,6 +287,7 @@ def run_self_check() -> int:
     print("SELF-CHECK OK")
     print(f"BUNDLE_ROOT={bundle}")
     print(f"USER_DATA_ROOT={user}")
+    print(f"GUI_BOOT={gui_boot_status}")
     return 0
 
 

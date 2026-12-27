@@ -41,19 +41,27 @@ if (
         for dll in bin_dir.glob("*.dll"):
             binaries.append((str(dll), "."))
 
+def _discover_package_modules(pkg_name: str, skip: set[str] | None = None) -> list[str]:
+    """Recursively include every .py module so lazy/PEP 562 imports are never dropped."""
+    skip_set = skip or set()
+    pkg_dir = ROOT / pkg_name
+    found: list[str] = []
+    if not pkg_dir.is_dir():
+        return found
+    for py_file in sorted(pkg_dir.rglob("*.py")):
+        rel = py_file.relative_to(ROOT).with_suffix("")
+        parts = rel.parts
+        if parts[-1] == "__init__":
+            mod = ".".join(parts[:-1])
+        else:
+            mod = ".".join(parts)
+        if not mod or mod in skip_set or "__pycache__" in parts:
+            continue
+        found.append(mod)
+    return found
+
+
 hiddenimports = [
-    "ui.cloud_skills_widget",
-    "ui.cloud_dialogs",
-    "ui.ctr_preview_dialog",
-    "ui.shorts_cutter_widget",
-    "ui.youtube_connect_dialog",
-    "ui.hw_scan",
-    "core.system_monitor",
-    "core.subtitle_exporter",
-    "core.shorts_cutter",
-    "portal.server",
-    "portal.youtube_analytics",
-    "portal.ai_strategist",
     "uvicorn",
     "uvicorn.logging",
     "uvicorn.loops",
@@ -74,8 +82,12 @@ hiddenimports = [
     "PyQt6.QtGui",
     "PyQt6.QtWidgets",
 ]
+hiddenimports += _discover_package_modules("core")
+hiddenimports += _discover_package_modules("ui", skip={"ui.app"})
+hiddenimports += _discover_package_modules("portal")
 hiddenimports += collect_submodules("uvicorn")
 hiddenimports += collect_submodules("faster_whisper")
+hiddenimports = sorted(set(hiddenimports))
 
 excludes = [
     "torch",
