@@ -110,6 +110,7 @@ class ChannelDNAWidget(QWidget):
         self.host = host
         self._opt_worker: Optional[_ProfileOptimizeWorker] = None
         self._active_channel_id = ""
+        self._last_mtime_ns = (0, 0)
         self._build_ui()
         self.reload_from_workspace()
 
@@ -278,9 +279,35 @@ class ChannelDNAWidget(QWidget):
             f"Language match — Whisper ({w_model}): {w['label']} · AI ({llm_model}): {l['label']}. {w['message']}"
         )
 
+    @staticmethod
+    def _workspace_mtime_ns(channel_id: str) -> tuple[int, int]:
+        from core.channel_workspace import footer_path, memory_path
+
+        def _stat_ns(p) -> int:
+            try:
+                return int(p.stat().st_mtime_ns)
+            except OSError:
+                return 0
+
+        return (_stat_ns(memory_path(channel_id)), _stat_ns(footer_path(channel_id)))
+
+    def reload_if_modified_externally(self) -> bool:
+        """Reload Channel DNA from disk if workspace or file mtime changed externally."""
+        if self.is_optimizing():
+            return False
+        from core.channel_workspace import read_active_channel_id
+
+        cid = read_active_channel_id()
+        mtimes = self._workspace_mtime_ns(cid)
+        if cid != self._active_channel_id or mtimes != self._last_mtime_ns:
+            self.reload_from_workspace()
+            return True
+        return False
+
     def reload_from_workspace(self) -> None:
         info = load_channel_dna()
         self._active_channel_id = info.get("channel_id") or ""
+        self._last_mtime_ns = self._workspace_mtime_ns(self._active_channel_id)
         dna = info.get("dna") or {}
 
         self.txt_channel_name.setText(str(dna.get("channel_name") or ""))
@@ -314,6 +341,7 @@ class ChannelDNAWidget(QWidget):
         dna = self._collect_dna()
         footer = self.txt_footer.toPlainText()
         save_channel_dna(dna, description_footer=footer)
+        self._last_mtime_ns = self._workspace_mtime_ns(self._active_channel_id)
         self.lbl_status.setText("Saved! Every future video on this channel inherits this profile.")
         self.lbl_status.setStyleSheet("color: #2d9d78;")
         self.profile_saved.emit()

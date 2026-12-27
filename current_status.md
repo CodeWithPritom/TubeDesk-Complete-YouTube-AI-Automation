@@ -66,10 +66,10 @@
 - `setup_wizard.py` (includes optional Channel DNA step), `model_manager_widget.py`, `splash.py`, `hw_scan.py`, `help_guide.py`
 - `app.py` — legacy Streamlit fallback (partial feature set)
 
-### `portal/` (Local FastAPI SPA at `http://127.0.0.1:8000`)
-- `portal/server.py` (400 lines) — REST API + HTML shell, localhost CORS allowlist, per-request active workspace binding, `no-store` asset headers
-- `portal/youtube_analytics.py`, `portal/ai_strategist.py`
-- `portal/templates/index.html`, `portal/static/css/portal.css`, `portal/static/js/portal.js`
+### `portal/` (Local FastAPI SPA at `http://127.0.0.1:8000` — Live-Synced with Desktop)
+- `portal/server.py` — Threadpool (`def`) REST API, strict local-origin CSRF guard (`Sec-Fetch-Site: cross-site`, `Origin: null`, foreign `Origin`/`Referer` → `403`), `no-store, private` across `/`, `/static/*`, and `/api/*`, secret-redacted structured error codes (`ai_not_configured`, `ollama_stopped`, `insufficient_credits`, `cloud_auth_error`, `browser_profile_locked`, `browser_signin_required`), `/brand/icon.png` & `/favicon.ico`, zero-secret `/api/status`, two-way `/api/dna`, `/api/dna/optimize`, `/api/workspaces`, `/api/workspaces/switch`, safe offline `_sync_channel_memory()`, and live 3-mode `POST /api/thumbnails/generate` + `safe_child` preview route
+- `portal/youtube_analytics.py`, `portal/ai_strategist.py` (stateless per-request router across Ollama / DPAPI BYO / TubeDesk Cloud skills, global zero-bias prompts, normalized `hot_topics` / `viral_ideas` / script / prompt schemas)
+- `portal/templates/index.html`, `portal/static/css/portal.css`, `portal/static/js/portal.js` (new brand logo/favicon, topbar live AI Engine pill + workspace switcher, editable `Channel DNA` tab, dynamic `GLOBAL_LANGUAGES` dropdowns, 3-mode Thumbnail generator + preview, inline AI/credits/lock callout banner)
 
 ### `build/` & `docs/`
 - `build/tubedesk.spec` — Lean PyInstaller onedir spec (recursively discovers all `core`, `ui` except `ui.app`, and `portal` modules into `hiddenimports` so PEP 562 lazy imports are never dropped; excludes `torch`, `streamlit`, `pandas`, `pyarrow`, `playwright`, unused Qt modules; optional CUDA via `TUBEDESK_BUNDLE_CUDA=1`)
@@ -80,7 +80,7 @@
 - `docs/CLOUD_API_CONTRACT.md` — Public HTTP contract for Cloud mode
 - `docs/GITHUB_SEO_GUIDE.md` — Repo name, About text, 18 topics, Release `v0.5.0` template, social preview checklist
 
-### `tests/` (122 unit tests across 13 files + `mock_cloud_server.py`)
+### `tests/` (129 unit tests across 14 files + `mock_cloud_server.py`)
 | Test File | Tests | Coverage |
 |-----------|-------|----------|
 | `tests/test_cloud_mode.py` | 12 | Hybrid mode routing, Cloud client, Creator Skills, usage attribution |
@@ -95,6 +95,7 @@
 | `tests/test_phase1_visual_ux.py` | 5 | AST unescaped `&` guard across `ui/*.py`, SVG icons dark/light 2× DPR, BGR `COLORREF` helper, 5-col Whisper table / `groq_model_combo` placement / `QToolButton` nav icons, 4-step YouTube wizard + Private-only note |
 | `tests/test_phase2_models_and_thumbnails.py` | 10 | Loopback-only Ollama HTTP client (tags/ps/pull/cancel/warm/unload/delete/chat), SEO & DNA Ollama integration, SystemDetector, Whisper runtime unload registry, Fal.ai redaction/DPAPI/Leak Guard, 3-mode thumbnail routing, Option A spec check, 6-item nav UI smoke |
 | `tests/test_phase3_cloud_auth_and_analytics.py` | 5 | Loopback 1-click browser login happy path + replay 410 + state mismatch + HTTPS guard, usage breakdown analytics, `AccountPlanCard` trial/paid states, brand icon assets |
+| `tests/test_portal_sync.py` | 7 | Portal live AI switching (unconfigured/Ollama/BYO/Cloud/`402`/`401`), 3-mode thumbnail gen + `409` lock + `401` sign-in + `safe_child` preview, two-way DNA v2 + offline preservation, zero secret leakage in `/api/status`, strict CSRF guard + `no-store`, brand icons & spec check, `hot_topics` |
 | `tests/test_release_hygiene.py` | 8 | Leak Guard (incl. `browser_profiles/`), `.gitignore`, `--fresh-profile`, `nvidia-smi` parser, clean connect dialog labels |
 
 ---
@@ -144,6 +145,12 @@
     - **UI Polish & Compatibility Hints:** Fixed clipped `QGroupBox` titles (`ui/theme.py`), added live Gemini/ChatGPT session badges + `Sign in` / `Verify Session` / `Test Thumbnail` in `ui/thumbnail_engine_card.py`, humanized `groq_model_combo` (`itemData` preserved), wired `_sync_ollama_row_buttons()` + `Check / Sign In` + compatibility hints in `ui/models_hub_view.py`, added editable global language combos + live hints in `ui/channel_dna_widget.py` and `ui/setup_wizard.py` (plus clean installed-model state hiding `btn_dl` and removing raw `int8_float16`), and added `core.browser_session` & `core.language_support` to `main.py --self-check`.
     - **Clean Test Hygiene:** Fixed `ResourceWarning` unclosed file handle in `tests/test_phase3_cloud_auth_and_analytics.py`.
 
+11. **Insights Portal Live Sync (Bundled & Verified in `v0.7.1`):**
+    - Replaced startup-cached `AIStrategist` singleton with per-request routing across **Local Ollama**, **DPAPI BYO (`groq`/`gemini`/`openai`)**, and **TubeDesk Cloud** (`run_skill` + structured `402`/`401`/`429` handling), plus `AINotConfiguredError` (`503`).
+    - Hardened `portal/server.py` with strict local-origin CSRF guard (`Sec-Fetch-Site: cross-site`, `Origin: null`, foreign `Origin`/`Referer` → `403`), `Cache-Control: no-store, private` on `/`, `/static/*`, and `/api/*`, secret redaction via `redact_secrets()`, and threadpool (`def`) handlers for all blocking I/O.
+    - Added `/brand/icon.png`, `/favicon.ico`, zero-secret `/api/status`, two-way `/api/dna` & `/api/dna/optimize`, `/api/workspaces` & `/api/workspaces/switch`, safe offline `_sync_channel_memory()`, live 3-mode `POST /api/thumbnails/generate` + `safe_child` preview, atomic `.tmp`→`fsync`→`os.replace` writes in `core/channel_memory.py` & `core/channel_dna.py`, and external-change reload on `WindowActivate` in `ui/channel_dna_widget.py` / `ui/desktop_app.py`.
+    - Updated Portal HTML/CSS/JS with the new brand logo/favicon, topbar AI status pill & workspace switcher, editable `Channel DNA` tab, dynamic `GLOBAL_LANGUAGES`, fixed Trend Radar `hot_topics`, inline AI/credits/lock callout banner, and full jargon scrub.
+
 ---
 
 ## 4. Non-Negotiable Engineering, Security & UI Guardrails
@@ -166,11 +173,11 @@
 | Git Branch | `main` (`v0.7.1` committed & tagged locally — ready to test & push) |
 | Latest Base Commit | `38b646d` (`v0.6.0`, on remote) → superseded by local `v0.6.1`, `v0.7.0` & `v0.7.1` |
 | Git Remote / Tags | Public `origin` configured (`v0.5.0`, `v0.6.0` on remote); annotated tags `v0.7.0`, `v0.7.1` created locally (not yet pushed) |
-| Unit Tests | **122 / 122 passed** (`0` failures, `0` errors, `0` skipped, `0` warnings — 16.9s, incl. Global Language/Browser + Phase 1/2/3 + AST `&` guard) |
-| Onedir Build | `dist\TubeDesk\TubeDesk.exe` **present** (`687.41 MB`, `1,698` files; lightweight Playwright driver `129` files, `0` Chromium/`ms-playwright`, `0` raw `assets/brand/` PNGs, `0` `browser_profiles/` files) |
+| Unit Tests | **129 / 129 passed** (`0` failures, `0` errors, `0` skipped, `0` warnings — 16.5s, incl. Portal Sync + Global Language/Browser + Phase 1/2/3 + AST `&` guard) |
+| Onedir Build | `dist\TubeDesk\TubeDesk.exe` **present** (`687.44 MB`, `1,698` files; portal templates/static & brand icons verified; lightweight Playwright driver `129` files, `0` Chromium/`ms-playwright`, `0` raw `assets/brand/` PNGs, `0` `browser_profiles/` files) |
 | Leak Guard & Self-Checks | `LEAK GUARD OK` (`0` hits) · frozen `--self-check` OK (`QtSvg` + `playwright` + `core.browser_session` + `core.language_support` + `GUI_BOOT=OK`) · frozen `--fresh-profile` isolation OK (`GUI_BOOT=OK`) |
-| Installer (`TubeDesk-Setup-x64.exe`) | **COMPILED (`v0.7.1`)** — `dist\installer\TubeDesk-Setup-x64.exe` (**157.54 MB**, `165,191,814` bytes) |
-| Installer SHA256 | `166863530539D7D347245232B99D16969FC616AAD1FCEB8584715BBBCE091AA1` |
+| Installer (`TubeDesk-Setup-x64.exe`) | **COMPILED (`v0.7.1`)** — `dist\installer\TubeDesk-Setup-x64.exe` (**157.57 MB**, `165,225,264` bytes) |
+| Installer SHA256 | `EC5DAE18B658A754917A8F1910E940B82789FF718FB9C355D97501F7D7056A52` |
 | Inno Setup 6 (`ISCC.exe`) | Inno Setup 6.7.3 at `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe` (detected automatically by `build\build_exe.ps1`) |
 | `.env.example` Keys | `GROQ_API_KEY`, `GROQ_FALLBACK_KEY`, `GROQ_MODEL`, `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE_TYPE`, `TUBEDESK_API_KEY`, `TUBEDESK_CLOUD_URL`, `TUBEDESK_EXECUTION_MODE`, `TUBEDESK_TRIAL_URL` |
 
@@ -191,7 +198,7 @@
 3. [ ] **Test Locally & Publish Public GitHub Release `v0.7.1`:**
    - Install & launch `dist\installer\TubeDesk-Setup-x64.exe` (`v0.7.1`) locally to confirm global 99+ language hints, honest Gemini/ChatGPT session tracking + `Test Thumbnail`, crisp SVG icons, DWM titlebars, `Models` hub, brand icon, and 1-click Cloud browser login.
    - Push `main` and annotated tag `v0.7.1` to `origin`.
-   - Publish GitHub Release `v0.7.1` attaching `TubeDesk-Setup-x64.exe` (157.54 MB) and SHA256 `166863530539D7D347245232B99D16969FC616AAD1FCEB8584715BBBCE091AA1`.
+   - Publish GitHub Release `v0.7.1` attaching `TubeDesk-Setup-x64.exe` (157.57 MB) and SHA256 `EC5DAE18B658A754917A8F1910E940B82789FF718FB9C355D97501F7D7056A52`.
 4. **Post-Launch Backlog:**
    - Phase B: Extract `ProcessingWorker`, `YouTubeAuthWorker`, `YouTubeUploadWorker`, and dialogs out of `ui/desktop_app.py`.
    - Wire Auto-Pilot to Publish scheduler/playlist options.

@@ -11,6 +11,7 @@ all inherit the creator's exact voice automatically.
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -196,7 +197,12 @@ def save_channel_dna(
     if description_footer is not None:
         fp = footer_path(cid, root)
         fp.parent.mkdir(parents=True, exist_ok=True)
-        fp.write_text(str(description_footer), encoding="utf-8")
+        tmp_fp = fp.with_suffix(".txt.tmp")
+        with open(tmp_fp, "w", encoding="utf-8") as f:
+            f.write(str(description_footer))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_fp, fp)
 
     # Reflect custom offline workspace label cleanly without touching OAuth metadata
     if cid == "local_workspace" and current.get("channel_name"):

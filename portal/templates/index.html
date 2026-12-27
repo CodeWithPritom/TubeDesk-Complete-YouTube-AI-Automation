@@ -4,40 +4,55 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>TubeDesk Insights</title>
-  <meta name="description" content="Personalized YouTube channel intelligence — analytics, memory, strategy, and content engine.">
+  <meta name="description" content="Personalized YouTube channel intelligence synced with TubeDesk Desktop — analytics, Channel DNA, strategy, scripts, and thumbnails.">
   <style>{{ portal_css | safe }}</style>
   <link rel="stylesheet" href="/static/css/portal.css?v={{ asset_v }}">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231473e6'/><text x='16' y='22' text-anchor='middle' fill='white' font-size='14' font-family='Segoe UI' font-weight='700'>T</text></svg>">
+  <link rel="icon" href="/favicon.ico">
+  <link rel="apple-touch-icon" href="/brand/icon.png">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-mark">T</div>
+      <img src="/brand/icon.png" class="brand-logo" alt="TubeDesk">
       <div>
         <div class="brand-name">TubeDesk Insights</div>
-        <div class="brand-sub">Channel intelligence</div>
+        <div class="brand-sub">Synced with Desktop</div>
       </div>
     </div>
 
     <div class="topbar-right">
+      <span id="header-ai-pill" class="status-pill" title="Synced with TubeDesk Desktop AI Engine">AI: Checking…</span>
+      <select id="workspace-switcher" class="input workspace-select" aria-label="Active channel workspace" title="Switch channel workspace">
+        <option value="local_workspace">My Channel</option>
+      </select>
       <div id="account-chip" class="account-chip disconnected">
         <img id="header-avatar" class="account-avatar" alt="" hidden>
         <div class="account-meta">
           <div id="header-channel-name" class="account-title">No channel attached</div>
-          <div id="header-channel-handle" class="account-handle">Connect YouTube to load live data</div>
+          <div id="header-channel-handle" class="account-handle">Offline workspace ready</div>
         </div>
       </div>
-      <span id="header-status-badge" class="status-pill warn">Not connected</span>
+      <span id="header-status-badge" class="status-pill warn">Offline</span>
       <button id="btn-connect" class="btn btn-primary btn-sm">Connect</button>
-      <button id="btn-switch" class="btn btn-ghost btn-sm" title="Switch to a different Google / YouTube account">Switch</button>
+      <button id="btn-switch" class="btn btn-ghost btn-sm" title="Switch to a different Google / YouTube account">Switch Account</button>
       <button id="btn-refresh-data" class="btn btn-ghost btn-sm">Refresh</button>
     </div>
   </header>
 
+  <div id="ai-callout-banner" class="callout-banner" hidden>
+    <div>
+      <strong id="ai-callout-title">AI Setup Needed</strong>
+      <p id="ai-callout-body">Open TubeDesk Desktop → Settings → AI &amp; Connections to connect a free AI key, Local Ollama, or TubeDesk Cloud.</p>
+    </div>
+    <div class="banner-actions">
+      <button id="btn-dismiss-callout" class="btn btn-ghost btn-sm">Dismiss</button>
+    </div>
+  </div>
+
   <div id="connect-banner" class="connect-banner" hidden>
     <div>
-      <strong>Attach your YouTube channel</strong>
-      <p>OAuth loads your real subscribers, uploads, tags, and performance — no demo channel identity.</p>
+      <strong>Work offline or connect your YouTube channel</strong>
+      <p>All AI Studio tools work right now using your saved Channel DNA. Connect YouTube anytime to pull live subscribers, views, and top uploads.</p>
     </div>
     <div class="banner-actions">
       <button id="btn-banner-connect" class="btn btn-primary">Connect YouTube</button>
@@ -49,9 +64,9 @@
       <div class="rail-label">Intelligence</div>
       <button class="rail-item active" data-tab="tab-overview">Overview</button>
       <button class="rail-item" data-tab="tab-analytics">Video intel</button>
-      <button class="rail-item" data-tab="tab-memory">Channel memory</button>
+      <button class="rail-item" data-tab="tab-memory">Channel DNA</button>
 
-      <div class="rail-label">AI engine</div>
+      <div class="rail-label">AI Studio</div>
       <button class="rail-item" data-tab="tab-ideas">Ideas &amp; series</button>
       <button class="rail-item" data-tab="tab-strategy">Growth strategy</button>
       <button class="rail-item" data-tab="tab-scripts">Script studio</button>
@@ -67,7 +82,7 @@
         <div class="page-head">
           <div>
             <h1>Overview</h1>
-            <p class="muted" id="overview-subtitle">Live channel snapshot from your attached account</p>
+            <p class="muted" id="overview-subtitle">Live channel snapshot synced with TubeDesk Desktop</p>
           </div>
           <div class="quality-pill" id="data-quality-pill">Data: —</div>
         </div>
@@ -83,10 +98,10 @@
           <img id="hero-avatar" class="hero-avatar" alt="" hidden>
           <div class="hero-body">
             <div class="hero-title-row">
-              <h2 id="hero-title">Connect a channel</h2>
+              <h2 id="hero-title">Offline Workspace Ready</h2>
               <span id="hero-custom-url" class="handle"></span>
             </div>
-            <p id="hero-desc" class="hero-desc muted">Attach YouTube to discover entity, catalogue, and performance.</p>
+            <p id="hero-desc" class="hero-desc muted">Set your Channel DNA to power ideas, scripts, and thumbnails — or connect YouTube to load live performance metrics.</p>
             <div class="tag-row" id="hero-tags"></div>
           </div>
         </div>
@@ -96,7 +111,7 @@
           <span class="muted" id="recent-count-lbl">—</span>
         </div>
         <div class="video-grid" id="recent-videos-grid">
-          <div class="empty-state">Connect and refresh to load videos.</div>
+          <div class="empty-state">Connect YouTube and refresh to see recent uploads.</div>
         </div>
       </section>
 
@@ -131,28 +146,83 @@
         </div>
       </section>
 
-      <!-- Memory -->
+      <!-- Channel DNA (two-way synced with Desktop) -->
       <section id="tab-memory" class="pane">
         <div class="page-head">
           <div>
-            <h1>Channel memory</h1>
-            <p class="muted">Living profile used by SEO and AI agents — entity, flavour, topics, tags</p>
+            <h1>Channel DNA</h1>
+            <p class="muted">Two-way synced with TubeDesk Desktop — set once, shared across SEO, scripts, ideas, and thumbnails</p>
           </div>
-          <button id="btn-refresh-memory" class="btn btn-primary">Rebuild memory</button>
+          <div class="banner-actions">
+            <button id="btn-optimize-dna" class="btn btn-primary">✨ Optimize with AI</button>
+            <button id="btn-save-dna" class="btn">Save Channel DNA</button>
+            <button id="btn-refresh-memory" class="btn btn-ghost">Sync from YouTube</button>
+          </div>
         </div>
+
+        <div class="panel" style="margin-bottom:1rem;">
+          <div class="dna-grid">
+            <div class="form-group">
+              <label for="dna-channel-name">Channel Name</label>
+              <input id="dna-channel-name" class="input" placeholder="e.g. PixelCraft Studio">
+            </div>
+            <div class="form-group">
+              <label for="dna-niche">Niche / Topic</label>
+              <input id="dna-niche" class="input" placeholder="e.g. Tech Reviews, Cooking, Fitness, Tutorials">
+            </div>
+            <div class="form-group">
+              <label for="dna-language">Primary Language</label>
+              <select id="dna-language" class="input"></select>
+            </div>
+            <div class="form-group">
+              <label for="dna-tone">Voice / Tone</label>
+              <select id="dna-tone" class="input"></select>
+            </div>
+            <div class="form-group">
+              <label for="dna-audience">Target Audience</label>
+              <input id="dna-audience" class="input" placeholder="e.g. Curious beginners buying their first camera">
+            </div>
+            <div class="form-group">
+              <label for="dna-thumbnail-style">Thumbnail Style</label>
+              <input id="dna-thumbnail-style" class="input" placeholder="e.g. Clean bold subject, high contrast, 2-word text">
+            </div>
+            <div class="form-group span-2">
+              <label for="dna-rough-notes">Rough Notes / Sample Idea</label>
+              <textarea id="dna-rough-notes" class="input" rows="2" placeholder="Jot rough notes about your channel, then click Optimize with AI."></textarea>
+            </div>
+            <div class="form-group span-2">
+              <label for="dna-positioning">Channel Positioning</label>
+              <input id="dna-positioning" class="input" placeholder="Your sharp 1-sentence channel promise">
+            </div>
+            <div class="form-group span-2">
+              <label for="dna-hook-style">Hook Style</label>
+              <input id="dna-hook-style" class="input" placeholder="How your intros grab attention in the first 10 seconds">
+            </div>
+            <div class="form-group span-2">
+              <label for="dna-pillars">SEO Keyword Pillars (comma-separated)</label>
+              <input id="dna-pillars" class="input" placeholder="e.g. camera guides, budget gear, creator tips">
+            </div>
+            <div class="form-group span-2">
+              <label for="dna-footer">Default Description Footer</label>
+              <textarea id="dna-footer" class="input" rows="3" placeholder="Optional social links, sponsor blurb, or subscribe CTA."></textarea>
+            </div>
+          </div>
+          <p id="dna-status-line" class="hint" style="margin-top:0.65rem;"></p>
+        </div>
+
         <div class="split-2">
           <div class="panel">
-            <h3 class="panel-title">Entity &amp; flavour</h3>
+            <h3 class="panel-title">Synced Channel Profile</h3>
             <dl class="meta-list" id="memory-entity-list"></dl>
           </div>
           <div class="panel">
-            <h3 class="panel-title">Topics &amp; index</h3>
+            <h3 class="panel-title">Topics &amp; Tag Index</h3>
             <dl class="meta-list" id="memory-topics-list"></dl>
           </div>
         </div>
         <div class="panel" style="margin-top:1rem;">
-          <h3 class="panel-title">Agent brief</h3>
-          <pre id="memory-brief" class="code-block">Refresh memory after connecting your channel.</pre>
+          <h3 class="panel-title">AI Context Brief</h3>
+          <pre id="memory-brief" class="code-block">Save your Channel DNA or sync from YouTube to generate your brief.</pre>
         </div>
       </section>
 
@@ -161,14 +231,14 @@
         <div class="page-head">
           <div>
             <h1>Ideas &amp; series</h1>
-            <p class="muted">Generated from your real catalogue and channel memory — not a fixed niche template</p>
+            <p class="muted">Tailored to your active Channel DNA and recent uploads (works offline too)</p>
           </div>
-          <button id="btn-auto-research" class="btn btn-primary">Generate from my channel</button>
+          <button id="btn-auto-research" class="btn btn-primary">Generate ideas</button>
         </div>
         <details class="override-box">
           <summary>Optional focus override</summary>
           <div class="inline-form">
-            <input type="text" id="input-niche" class="input" placeholder="e.g. Focus on Graph Algorithms this month">
+            <input type="text" id="input-niche" class="input" placeholder="e.g. Beginner-friendly videos to grow watch time this month">
             <button id="btn-custom-research" class="btn btn-ghost">Generate focused</button>
           </div>
         </details>
@@ -186,7 +256,7 @@
         <div class="page-head">
           <div>
             <h1>Growth strategy</h1>
-            <p class="muted">Audit grounded in live metrics + personalized memory</p>
+            <p class="muted">Action plan grounded in your live metrics and Channel DNA</p>
           </div>
           <button id="btn-run-strategy" class="btn btn-primary">Run strategy audit</button>
         </div>
@@ -196,7 +266,7 @@
           <button id="btn-refresh-trends" class="btn btn-ghost btn-sm">Refresh</button>
         </div>
         <div id="trending-topics-grid" class="card-grid">
-          <div class="empty-state">Trends load from your memory niche.</div>
+          <div class="empty-state">Click Refresh to generate trend ideas for your Channel DNA niche.</div>
         </div>
       </section>
 
@@ -206,24 +276,20 @@
           <div class="page-head" style="margin-bottom:1rem;">
             <div>
               <h1>Script studio</h1>
-              <p class="muted">Scripts follow your channel language and flavour</p>
+              <p class="muted">Scripts follow your Channel DNA tone and any of 17+ global languages</p>
             </div>
           </div>
           <div class="form-grid">
             <div class="form-group grow">
-              <label>Topic / title</label>
+              <label for="script-topic-input">Topic / title</label>
               <input id="script-topic-input" class="input" placeholder="Video topic">
             </div>
             <div class="form-group">
-              <label>Language</label>
-              <select id="script-language" class="input">
-                <option>Bangla + English (Banglish)</option>
-                <option>English</option>
-                <option>Bangla</option>
-              </select>
+              <label for="script-language">Language</label>
+              <select id="script-language" class="input"></select>
             </div>
             <div class="form-group">
-              <label>Minutes</label>
+              <label for="script-minutes">Minutes</label>
               <input id="script-minutes" class="input" type="number" value="8" min="3" max="30">
             </div>
             <div class="form-group">
@@ -232,31 +298,53 @@
             </div>
           </div>
         </div>
-        <div id="script-display-box" hidden></div>
+        <div id="script-display-box" hidden style="margin-top:1rem;"></div>
       </section>
 
-      <!-- Prompts -->
+      <!-- Thumbnails (synced 3-mode generator + prompt lab) -->
       <section id="tab-prompts" class="pane">
         <div class="panel">
+          <div class="page-head" style="margin-bottom:0.85rem;">
+            <div>
+              <h1>Thumbnails &amp; visual prompts</h1>
+              <p class="muted">Uses your exact Desktop Thumbnail Engine setting (Visible Browser, Fast Image API, or Local Engine)</p>
+            </div>
+            <span id="thumb-engine-pill" class="status-pill">Engine: Checking…</span>
+          </div>
           <div class="form-grid">
             <div class="form-group grow">
-              <label>Topic for thumbnail / b-roll</label>
-              <input id="prompt-topic-input" class="input" placeholder="Topic or SEO title">
+              <label for="prompt-topic-input">Video topic or thumbnail prompt</label>
+              <input id="prompt-topic-input" class="input" placeholder="Topic, SEO title, or visual scene description">
             </div>
             <div class="form-group">
               <label>&nbsp;</label>
-              <button id="btn-generate-prompts" class="btn btn-primary">Generate prompts</button>
+              <div class="banner-actions">
+                <button id="btn-generate-thumbnail" class="btn btn-primary">Generate thumbnail</button>
+                <button id="btn-generate-prompts" class="btn btn-ghost">Generate prompts</button>
+              </div>
             </div>
           </div>
+          <p id="thumb-status-line" class="hint"></p>
         </div>
-        <div id="prompts-display-box" hidden>
-          <div class="panel"><div class="panel-title">Flux / Midjourney</div><div id="flux-prompt-text" class="code-block"></div></div>
-          <div class="panel"><div class="panel-title">SDXL</div><div id="sdxl-prompt-text" class="code-block"></div></div>
-          <div class="split-2">
+
+        <div id="thumb-preview-box" class="panel" hidden style="margin-top:1rem;">
+          <div class="section-head" style="margin-top:0;">
+            <h3>Generated 16:9 thumbnail preview</h3>
+            <a id="thumb-download-link" class="btn btn-ghost btn-sm" download="thumbnail.jpg">Download image</a>
+          </div>
+          <div class="thumb-preview-wrap">
+            <img id="thumb-preview-img" class="thumb-preview-img" alt="Generated thumbnail preview">
+          </div>
+        </div>
+
+        <div id="prompts-display-box" hidden style="margin-top:1rem;">
+          <div class="panel"><div class="panel-title">Flux / Gemini</div><div id="flux-prompt-text" class="code-block"></div></div>
+          <div class="panel" style="margin-top:0.75rem;"><div class="panel-title">SDXL / Local</div><div id="sdxl-prompt-text" class="code-block"></div></div>
+          <div class="split-2" style="margin-top:0.75rem;">
             <div class="panel"><div class="panel-title">Text overlay</div><div id="text-overlay-content"></div></div>
             <div class="panel"><div class="panel-title">Palette</div><div id="palette-content"></div></div>
           </div>
-          <div class="panel"><div class="panel-title">B-roll</div><div id="broll-prompts-list"></div></div>
+          <div class="panel" style="margin-top:0.75rem;"><div class="panel-title">B-roll cues</div><div id="broll-prompts-list"></div></div>
         </div>
       </section>
 
@@ -265,7 +353,7 @@
         <div class="page-head">
           <div>
             <h1>Account &amp; data</h1>
-            <p class="muted">Attach, switch, or detach the YouTube account powering Insights</p>
+            <p class="muted">Manage your connected YouTube account and synced Desktop engines</p>
           </div>
         </div>
         <div class="split-2">
@@ -274,20 +362,21 @@
             <p id="settings-auth-status" class="muted">Checking…</p>
             <p id="settings-channel-line" class="settings-line">—</p>
             <div class="btn-row">
-              <button id="btn-reauth-settings" class="btn btn-primary">Connect / re-auth</button>
+              <button id="btn-reauth-settings" class="btn btn-primary">Connect YouTube</button>
               <button id="btn-switch-settings" class="btn btn-ghost">Switch account</button>
               <button id="btn-disconnect" class="btn btn-danger">Disconnect</button>
             </div>
-            <p class="hint">Switch clears the saved OAuth token and opens Google sign-in for a different channel.</p>
+            <p class="hint">Switch account clears the active sign-in token and opens Google sign-in for another channel.</p>
           </div>
           <div class="panel">
-            <h3 class="panel-title">Data pipeline</h3>
+            <h3 class="panel-title">Synced Desktop engines</h3>
             <ul class="bullet-list">
-              <li>Primary source: YouTube Data API via OAuth (uploads playlist + stats)</li>
-              <li>Fallback: public scrape only if a known handle exists</li>
-              <li>Memory file: <code>data/channel_memory.json</code></li>
-              <li>Never invents a demo channel identity</li>
+              <li>Active AI: <strong id="settings-ai-label">—</strong></li>
+              <li>Thumbnail Engine: <strong id="settings-thumb-label">—</strong></li>
+              <li>Active Workspace: <strong id="settings-workspace-label">—</strong></li>
+              <li>All API keys stay encrypted locally on your PC and are never sent to this browser page.</li>
             </ul>
+            <p class="hint">Change AI providers, Ollama models, or Thumbnail modes anytime inside TubeDesk Desktop → Settings or Models.</p>
           </div>
         </div>
       </section>

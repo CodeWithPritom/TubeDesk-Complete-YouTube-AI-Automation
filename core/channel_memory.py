@@ -9,6 +9,7 @@ stay aligned with the creator's real catalogue instead of generic defaults.
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from collections import Counter
@@ -149,8 +150,12 @@ class ChannelMemoryStore:
     def save(self, memory: Dict[str, Any]) -> Path:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         memory["updated_at"] = _now_iso()
-        with open(self.path, "w", encoding="utf-8") as f:
+        tmp_path = self.path.with_suffix(".json.tmp")
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(memory, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, self.path)
         self._cache = memory
         return self.path
 

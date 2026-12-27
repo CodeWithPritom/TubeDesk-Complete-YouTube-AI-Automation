@@ -1,7 +1,7 @@
 # TubeDesk — Current State (A → Z)
 
 > **এই ফাইল = পুরো প্রজেক্টের এখনকার সম্পূর্ণ অবস্থা।**  
-> Last updated: **2026-12-27** (v0.7.1 release: global 99+ language engine, non-Latin script preservation, honest browser sessions, Ollama Hub, 3-mode Thumbnails, 1-click Cloud login, 122/122 tests OK, installer 157.54 MB)  
+> Last updated: **2026-12-27** (v0.7.1 release: live-synced Insights Portal, global 99+ language engine, non-Latin script preservation, honest browser sessions, Ollama Hub, 3-mode Thumbnails, 1-click Cloud login, 129/129 tests OK, installer 157.57 MB)  
 > Project root: `<your-clone>/youtube_automation`  
 > Product direction: **Open-Core** desktop + private `_vidstudio_cloud/` (Next.js/Appwrite/Vercel, gitignored) → move to `tubedesk-cloud`
 

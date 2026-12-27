@@ -65,7 +65,7 @@ def generate_recurring_schedule(
 warnings.filterwarnings("ignore", category=FutureWarning)
 warnings.filterwarnings("ignore", category=UserWarning)
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QDateTime, QDate, QTime, QSize
+from PyQt6.QtCore import Qt, QEvent, QThread, pyqtSignal, QTimer, QDateTime, QDate, QTime, QSize
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QPixmap, QFont, QColor
 from PyQt6.QtWidgets import (
     QApplication,
@@ -1136,6 +1136,18 @@ class DesktopMainWindow(QMainWindow):
             self._refresh_cloud_skills_panel()
         elif workspace_id == "models" and hasattr(self, "models_hub"):
             self.models_hub.refresh_all()
+        elif workspace_id == "settings":
+            from core.channel_workspace import read_active_channel_id
+
+            active_cid = read_active_channel_id()
+            dna_w = getattr(self, "channel_dna_widget", None)
+            if dna_w is not None and not dna_w.is_optimizing():
+                dna_w.reload_from_workspace()
+                if getattr(dna_w, "_active_channel_id", "") != active_cid or hasattr(self, "_refresh_channel_chip"):
+                    self._refresh_channel_chip()
+            t_card = getattr(self, "thumbnail_engine_card", None)
+            if t_card is not None and hasattr(t_card, "refresh_session_badges"):
+                t_card.refresh_session_badges()
         set_nav_active(self.nav_buttons, workspace_id, theme_name=getattr(self, "current_theme", "dark"))
         titles = {ws_id: label for ws_id, label, _ in WORKSPACES}
         if hasattr(self, "lbl_workspace_title"):
@@ -3522,6 +3534,15 @@ class DesktopMainWindow(QMainWindow):
                     self._log(f"Error launching AI Portal server: {e}", "error")
 
         webbrowser.open(url)
+
+    def changeEvent(self, event):
+        """Reload Channel DNA & channel chip if modified externally (e.g. via Insights Portal)."""
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowActivate:
+            dna_w = getattr(self, "channel_dna_widget", None)
+            if dna_w is not None and hasattr(dna_w, "reload_if_modified_externally"):
+                if dna_w.reload_if_modified_externally() and hasattr(self, "_refresh_channel_chip"):
+                    self._refresh_channel_chip()
 
     def closeEvent(self, event):
         """Clean up background timers and workers when window closes."""

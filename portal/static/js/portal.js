@@ -1,24 +1,34 @@
-/* TubeDesk Insights — accurate channel intelligence frontend */
+/* TubeDesk Insights — dynamically synced with TubeDesk Desktop v0.7.1 */
 
 let currentScriptData = null;
 let lastChannel = null;
+let portalStatus = null;
 
 document.addEventListener("DOMContentLoaded", () => {
   initNavigation();
   initActions();
   bootstrap();
+  window.addEventListener("focus", () => loadPortalStatus());
 });
 
 async function bootstrap() {
+  await loadPortalStatus();
   await loadAuthStatus();
-  await loadDashboardData(true);
-  await loadMemory();
-  loadTrendingRadar();
+  await Promise.all([
+    loadDashboardData(false),
+    loadDna(),
+    loadMemory(),
+  ]);
 }
 
 function initNavigation() {
   document.querySelectorAll(".rail-item").forEach((item) => {
-    item.addEventListener("click", () => switchTab(item.getAttribute("data-tab")));
+    item.addEventListener("click", () => {
+      const tabId = item.getAttribute("data-tab");
+      switchTab(tabId);
+      if (tabId === "tab-memory") loadDna();
+      if (tabId === "tab-prompts" || tabId === "tab-settings") loadPortalStatus();
+    });
   });
 }
 
@@ -36,7 +46,41 @@ function showToast(message) {
   if (!toast) return;
   toast.textContent = message;
   toast.classList.add("show");
-  setTimeout(() => toast.classList.remove("show"), 3200);
+  setTimeout(() => toast.classList.remove("show"), 3400);
+}
+
+function showAiCallout(title, body) {
+  const banner = document.getElementById("ai-callout-banner");
+  const t = document.getElementById("ai-callout-title");
+  const b = document.getElementById("ai-callout-body");
+  if (!banner) return;
+  if (t) t.textContent = title;
+  if (b) b.textContent = body;
+  banner.hidden = false;
+}
+
+function hideAiCallout() {
+  const banner = document.getElementById("ai-callout-banner");
+  if (banner) banner.hidden = true;
+}
+
+function handleStructuredError(data, fallbackMsg) {
+  const code = data?.code || "";
+  const detail = data?.detail || fallbackMsg || "Request failed.";
+  if (code === "ai_not_configured") {
+    showAiCallout("AI Setup Needed", detail);
+  } else if (code === "ollama_stopped") {
+    showAiCallout("Local Ollama Is Stopped", detail);
+  } else if (code === "insufficient_credits") {
+    showAiCallout("Out of Cloud Credits", detail);
+  } else if (code === "cloud_auth_error") {
+    showAiCallout("Cloud Sign-In Required", detail);
+  } else if (code === "browser_profile_locked") {
+    showAiCallout("Browser Sign-In Window Open", detail);
+  } else if (code === "browser_signin_required") {
+    showAiCallout("Thumbnail Browser Sign-In Required", detail);
+  }
+  showToast(detail);
 }
 
 function fmt(n) {
@@ -56,24 +100,27 @@ function copyText(text) {
   navigator.clipboard.writeText(text).then(() => showToast("Copied"));
 }
 
-function copyBoxText(id) {
-  const el = document.getElementById(id);
-  if (el) copyText(el.innerText || el.textContent || "");
-}
-
 function initActions() {
   const bind = (id, fn) => {
     const el = document.getElementById(id);
     if (el) el.addEventListener("click", fn);
   };
 
-  bind("btn-refresh-data", () => loadDashboardData(true));
+  bind("btn-dismiss-callout", hideAiCallout);
+  bind("btn-refresh-data", async () => {
+    await loadPortalStatus();
+    await loadDashboardData(true);
+    await loadDna();
+    await loadMemory();
+  });
   bind("btn-connect", () => startAuth("connect"));
   bind("btn-banner-connect", () => startAuth("connect"));
   bind("btn-switch", () => startAuth("switch"));
   bind("btn-reauth-settings", () => startAuth("connect"));
   bind("btn-switch-settings", () => startAuth("switch"));
   bind("btn-disconnect", disconnectAccount);
+  bind("btn-save-dna", saveDna);
+  bind("btn-optimize-dna", optimizeDna);
   bind("btn-refresh-memory", refreshMemory);
   bind("btn-auto-research", () => runAutonomousResearch(null));
   bind("btn-custom-research", () => {
@@ -83,7 +130,95 @@ function initActions() {
   bind("btn-run-strategy", runStrategyAudit);
   bind("btn-refresh-trends", loadTrendingRadar);
   bind("btn-generate-script", generateScript);
+  bind("btn-generate-thumbnail", generateThumbnail);
   bind("btn-generate-prompts", generatePrompts);
+
+  const switcher = document.getElementById("workspace-switcher");
+  if (switcher) {
+    switcher.addEventListener("change", () => switchWorkspace(switcher.value));
+  }
+}
+
+async function loadPortalStatus() {
+  try {
+    const res = await fetch("/api/status");
+    const data = await res.json();
+    if (!data.success) return;
+    portalStatus = data;
+
+    // Live AI Engine Pill
+    const aiPill = document.getElementById("header-ai-pill");
+    const ai = data.ai || {};
+    if (aiPill) {
+      aiPill.textContent = ai.pill_text || "AI: Setup Needed";
+      aiPill.title = ai.tooltip || "";
+      aiPill.className = "status-pill " + (ai.ready ? "ok" : "warn");
+    }
+    const aiSettingsLbl = document.getElementById("settings-ai-label");
+    if (aiSettingsLbl) aiSettingsLbl.textContent = ai.pill_text || "Not connected";
+
+    // Live Thumbnail Engine Pill
+    const thumb = data.thumbnail || {};
+    const thumbPill = document.getElementById("thumb-engine-pill");
+    if (thumbPill) {
+      thumbPill.textContent = thumb.label || "Thumbnail Engine";
+      const ok = thumb.mode !== "browser" || !!thumb.sessions?.[thumb.browser_provider]?.signed_in;
+      thumbPill.className = "status-pill " + (ok ? "ok" : "warn");
+    }
+    const thumbSettingsLbl = document.getElementById("settings-thumb-label");
+    if (thumbSettingsLbl) thumbSettingsLbl.textContent = thumb.label || "—";
+
+    // Workspace Switcher
+    const ws = data.workspace || {};
+    const switcher = document.getElementById("workspace-switcher");
+    if (switcher && Array.isArray(ws.workspaces)) {
+      const currentVal = ws.active_id || "";
+      switcher.innerHTML = ws.workspaces
+        .map((w) => `<option value="${esc(w.id)}">${esc(w.name)}${w.connected ? " ✓" : ""}</option>`)
+        .join("");
+      if (currentVal) switcher.value = currentVal;
+    }
+    const wsSettingsLbl = document.getElementById("settings-workspace-label");
+    if (wsSettingsLbl) wsSettingsLbl.textContent = ws.active_name || "My Channel";
+
+    // Populate global languages & tones dropdowns
+    populateSelectOptions("dna-language", data.languages || [], data.active_language);
+    populateSelectOptions("dna-tone", data.voice_tones || [], null);
+    populateSelectOptions("script-language", data.languages || [], data.active_language);
+  } catch (err) {
+    console.error("Status sync error:", err);
+  }
+}
+
+function populateSelectOptions(id, values, preferred) {
+  const sel = document.getElementById(id);
+  if (!sel || !Array.isArray(values) || !values.length) return;
+  const prev = sel.value;
+  sel.innerHTML = values.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  if (prev && values.includes(prev)) sel.value = prev;
+  else if (preferred && values.includes(preferred)) sel.value = preferred;
+}
+
+async function switchWorkspace(channelId) {
+  if (!channelId) return;
+  try {
+    const res = await fetch("/api/workspaces/switch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channel_id: channelId }),
+    });
+    const data = await res.json();
+    if (!data.success) {
+      showToast(data.detail || "Could not switch workspace");
+      return;
+    }
+    showToast(`Switched to ${data.workspace?.active_name || "workspace"}`);
+    await loadPortalStatus();
+    await loadAuthStatus();
+    await Promise.all([loadDashboardData(false), loadDna(), loadMemory()]);
+  } catch (err) {
+    showToast("Workspace switch failed");
+  }
 }
 
 async function startAuth(mode) {
@@ -92,7 +227,6 @@ async function startAuth(mode) {
     const res = await fetch(endpoint, { method: "POST" });
     const data = await res.json();
     showToast(data.message || "Complete Google sign-in in your browser…");
-    // Poll briefly for token / channel after OAuth
     let tries = 0;
     const timer = setInterval(async () => {
       tries += 1;
@@ -100,24 +234,26 @@ async function startAuth(mode) {
       if (lastChannel?.connected || tries >= 24) {
         clearInterval(timer);
         if (lastChannel?.connected) {
+          await loadPortalStatus();
           await loadDashboardData(true);
           await refreshMemory();
-          showToast("Channel attached");
+          showToast("YouTube channel connected");
         }
       }
     }, 2500);
   } catch (err) {
     console.error(err);
-    showToast("Could not start OAuth");
+    showToast("Could not start Google sign-in");
   }
 }
 
 async function disconnectAccount() {
-  if (!confirm("Disconnect YouTube from Insights? This removes the local OAuth token.")) return;
+  if (!confirm("Disconnect YouTube from Insights? This removes the local sign-in token.")) return;
   try {
     const res = await fetch("/api/auth/disconnect", { method: "POST" });
     const data = await res.json();
     showToast(data.message || "Disconnected");
+    await loadPortalStatus();
     await loadAuthStatus();
     await loadDashboardData(true);
   } catch (err) {
@@ -149,10 +285,12 @@ function paintAccountChrome(channel, authStatus) {
   const settingsLine = document.getElementById("settings-channel-line");
 
   if (chip) chip.classList.toggle("connected", connected);
-  if (name) name.textContent = connected ? channel.title || "Connected channel" : "No channel attached";
-  if (handle) handle.textContent = connected
-    ? (channel.handle || channel.custom_url || channel.id || "OAuth connected")
-    : "Connect YouTube to load live data";
+  if (name) name.textContent = connected ? channel.title || "Connected channel" : "Offline workspace";
+  if (handle) {
+    handle.textContent = connected
+      ? (channel.handle || channel.custom_url || channel.id || "Connected")
+      : "Channel DNA active";
+  }
 
   if (avatar) {
     if (connected && channel.avatar) {
@@ -164,15 +302,15 @@ function paintAccountChrome(channel, authStatus) {
   }
 
   if (badge) {
-    badge.textContent = connected ? (authStatus || "Connected") : "Not connected";
+    badge.textContent = connected ? "Connected" : "Offline";
     badge.className = "status-pill " + (connected ? "ok" : "warn");
   }
   if (banner) banner.hidden = connected;
-  if (settingsStatus) settingsStatus.textContent = authStatus || (connected ? "Connected" : "Not connected");
+  if (settingsStatus) settingsStatus.textContent = connected ? (authStatus || "Connected") : "Offline workspace (YouTube not attached)";
   if (settingsLine) {
     settingsLine.textContent = connected
       ? `${channel.title || "Channel"} ${channel.handle || ""} · ${fmt(channel.subscriber_count)} subs · ${fmt(channel.video_count)} videos · ${fmt(channel.view_count)} views`
-      : "No channel attached";
+      : "No YouTube channel attached yet";
   }
 
   document.title = connected && channel.title
@@ -214,7 +352,7 @@ async function loadDashboardData(forceRefresh = false) {
     if (videosPayload.success) renderVideos(videosPayload.data || []);
   } catch (err) {
     console.error(err);
-    if (grid) grid.innerHTML = '<div class="empty-state">Failed to load channel data. Connect YouTube and retry.</div>';
+    if (grid) grid.innerHTML = '<div class="empty-state">Unable to load uploads right now.</div>';
   }
 }
 
@@ -227,17 +365,17 @@ function paintHero(channel) {
   const tags = document.getElementById("hero-tags");
   const sub = document.getElementById("overview-subtitle");
 
-  if (title) title.textContent = connected ? (channel.title || "Connected channel") : "Connect a channel";
+  if (title) title.textContent = connected ? (channel.title || "Connected channel") : "Offline Workspace Ready";
   if (url) url.textContent = channel.custom_url || "";
   if (desc) {
     desc.textContent = connected
       ? (channel.description || "No channel description provided.")
-      : "Attach YouTube to discover entity, catalogue, and performance.";
+      : "Use Channel DNA, Ideas, Growth Strategy, Scripts, and Thumbnails right away — or connect YouTube to load live analytics.";
   }
   if (sub) {
     sub.textContent = connected
-      ? `Live snapshot · ${channel.auth_status || "connected"}`
-      : "Attach an account to load accurate metrics";
+      ? "Live analytics snapshot synced with TubeDesk Desktop"
+      : "Working offline with your saved Channel DNA";
   }
   if (avatar) {
     if (channel.avatar) {
@@ -272,7 +410,7 @@ function renderAnalytics(summary) {
 
   const quality = document.getElementById("data-quality-pill");
   if (quality) {
-    const q = summary.data_quality || (summary.connected ? "live" : "none");
+    const q = summary.data_quality || (summary.connected ? "live" : "offline");
     quality.textContent = `Data: ${q} · analyzed ${summary.total_analyzed || 0} uploads`;
   }
 
@@ -282,7 +420,7 @@ function renderAnalytics(summary) {
   const days = document.getElementById("best-days-container");
   if (days) {
     if (!summary.best_days || !summary.best_days.length) {
-      days.innerHTML = '<p class="muted">Not enough ISO publish timestamps to compute upload days yet.</p>';
+      days.innerHTML = '<p class="muted">Connect YouTube to analyze your best upload days.</p>';
     } else {
       const maxViews = Math.max(...summary.best_days.map((d) => d.avg_views || 1), 1);
       days.innerHTML = summary.best_days.map((d) => {
@@ -321,7 +459,7 @@ function renderVideoList(containerId, videos, ranked) {
   const el = document.getElementById(containerId);
   if (!el) return;
   if (!videos.length) {
-    el.innerHTML = '<p class="muted">No videos in this sample.</p>';
+    el.innerHTML = '<p class="muted">No videos loaded yet.</p>';
     return;
   }
   el.innerHTML = videos.map((v, idx) => `
@@ -339,10 +477,10 @@ function renderVideoList(containerId, videos, ranked) {
 function renderVideos(videos) {
   const container = document.getElementById("recent-videos-grid");
   const countLbl = document.getElementById("recent-count-lbl");
-  if (countLbl) countLbl.textContent = videos.length ? `${videos.length} recent uploads` : "No uploads loaded";
+  if (countLbl) countLbl.textContent = videos.length ? `${videos.length} recent uploads` : "Offline mode";
   if (!container) return;
   if (!videos.length) {
-    container.innerHTML = '<div class="empty-state">No videos found. Connect OAuth and refresh.</div>';
+    container.innerHTML = '<div class="empty-state">No uploads loaded yet. Connect YouTube anytime to sync recent videos.</div>';
     return;
   }
   container.innerHTML = videos.map((v) => {
@@ -366,6 +504,117 @@ function renderVideos(videos) {
   }).join("");
 }
 
+// --------------------------------------------------------------------------
+// Two-Way Channel DNA
+// --------------------------------------------------------------------------
+async function loadDna() {
+  try {
+    const res = await fetch("/api/dna");
+    const payload = await res.json();
+    if (!payload.success) return;
+    populateSelectOptions("dna-language", payload.languages || [], payload.data?.dna?.primary_language);
+    populateSelectOptions("dna-tone", payload.voice_tones || [], payload.data?.dna?.voice_tone);
+    fillDnaForm(payload.data || {});
+  } catch (err) {
+    console.error("DNA load error:", err);
+  }
+}
+
+function fillDnaForm(info) {
+  const dna = info.dna || {};
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val || "";
+  };
+  setVal("dna-channel-name", dna.channel_name);
+  setVal("dna-niche", dna.niche);
+  setVal("dna-audience", dna.target_audience);
+  setVal("dna-thumbnail-style", dna.thumbnail_style);
+  setVal("dna-rough-notes", dna.rough_notes);
+  setVal("dna-positioning", dna.positioning);
+  setVal("dna-hook-style", dna.hook_style);
+  setVal("dna-pillars", Array.isArray(dna.keyword_pillars) ? dna.keyword_pillars.join(", ") : "");
+  setVal("dna-footer", info.description_footer || "");
+
+  const langSel = document.getElementById("dna-language");
+  if (langSel && dna.primary_language) langSel.value = dna.primary_language;
+  const toneSel = document.getElementById("dna-tone");
+  if (toneSel && dna.voice_tone) toneSel.value = dna.voice_tone;
+
+  const line = document.getElementById("dna-status-line");
+  if (line) {
+    line.textContent = dna.ai_optimized_at
+      ? `AI-optimized profile synced (${String(dna.ai_optimized_at).slice(0, 10)})`
+      : "Changes save directly to your active Desktop channel workspace.";
+  }
+}
+
+function collectDnaForm() {
+  const val = (id) => document.getElementById(id)?.value?.trim() || "";
+  return {
+    channel_name: val("dna-channel-name"),
+    niche: val("dna-niche"),
+    primary_language: val("dna-language") || "Auto-Detect",
+    voice_tone: val("dna-tone") || "Educational",
+    target_audience: val("dna-audience"),
+    thumbnail_style: val("dna-thumbnail-style"),
+    rough_notes: val("dna-rough-notes"),
+    positioning: val("dna-positioning"),
+    hook_style: val("dna-hook-style"),
+    keyword_pillars: val("dna-pillars"),
+    description_footer: document.getElementById("dna-footer")?.value || "",
+  };
+}
+
+async function saveDna() {
+  const btn = document.getElementById("btn-save-dna");
+  if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+  try {
+    const res = await fetch("/api/dna", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(collectDnaForm()),
+    });
+    const data = await res.json();
+    if (data.success) {
+      fillDnaForm(data.data || {});
+      await Promise.all([loadPortalStatus(), loadMemory()]);
+      showToast("Channel DNA saved & synced with Desktop");
+    } else {
+      handleStructuredError(data, "Could not save Channel DNA");
+    }
+  } catch (err) {
+    showToast("Could not save Channel DNA");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Save Channel DNA"; }
+  }
+}
+
+async function optimizeDna() {
+  const btn = document.getElementById("btn-optimize-dna");
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Optimizing…'; }
+  hideAiCallout();
+  try {
+    const res = await fetch("/api/dna/optimize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(collectDnaForm()),
+    });
+    const data = await res.json();
+    if (data.success) {
+      fillDnaForm(data.dna || {});
+      await Promise.all([loadPortalStatus(), loadMemory()]);
+      showToast("Channel DNA optimized & saved!");
+    } else {
+      handleStructuredError(data, "Could not optimize Channel DNA");
+    }
+  } catch (err) {
+    showToast("Optimization request failed");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "✨ Optimize with AI"; }
+  }
+}
+
 async function loadMemory() {
   try {
     const res = await fetch("/api/memory");
@@ -378,26 +627,20 @@ async function loadMemory() {
 
 async function refreshMemory() {
   const btn = document.getElementById("btn-refresh-memory");
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span> Rebuilding…';
-  }
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Syncing…'; }
   try {
     const res = await fetch("/api/memory/refresh", { method: "POST" });
     const data = await res.json();
     if (data.success) {
       paintMemory(data.data || {});
-      showToast("Channel memory rebuilt");
+      showToast("Synced with YouTube channel");
     } else {
-      showToast("Memory refresh failed");
+      handleStructuredError(data, "Sync failed");
     }
   } catch (err) {
-    showToast("Memory refresh failed");
+    showToast("Sync failed");
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "Rebuild memory";
-    }
+    if (btn) { btn.disabled = false; btn.textContent = "Sync from YouTube"; }
   }
 }
 
@@ -408,31 +651,31 @@ function paintMemory(summary) {
   if (entity) {
     entity.innerHTML = `
       <div><dt>Brand</dt><dd>${esc(summary.brand || "—")} ${esc(summary.handle || "")}</dd></div>
-      <div><dt>Persona</dt><dd>${esc(summary.persona || "—")}</dd></div>
+      <div><dt>Positioning</dt><dd>${esc(summary.persona || "—")}</dd></div>
       <div><dt>Audience</dt><dd>${esc(summary.audience || "—")}</dd></div>
       <div><dt>Language</dt><dd>${esc(summary.language || "—")}</dd></div>
       <div><dt>Tone</dt><dd>${esc(summary.tone || "—")}</dd></div>
-      <div><dt>Updated</dt><dd>${esc(summary.updated_at || "—")} · ${esc(summary.source || "")}</dd></div>
+      <div><dt>Updated</dt><dd>${esc(summary.updated_at || "—")}</dd></div>
     `;
   }
   if (topics) {
     topics.innerHTML = `
       <div><dt>Pillars</dt><dd>${esc((summary.pillars || []).join(", ") || "—")}</dd></div>
       <div><dt>Frequent topics</dt><dd>${esc((summary.frequent_topics || []).slice(0, 16).join(", ") || "—")}</dd></div>
-      <div><dt>Index terms</dt><dd>${esc((summary.index_terms || []).slice(0, 20).join(", ") || "—")}</dd></div>
       <div><dt>Top tags</dt><dd>${esc((summary.top_tags || []).slice(0, 16).join(", ") || "—")}</dd></div>
       <div><dt>Videos analyzed</dt><dd>${fmt(summary.analyzed_videos)}</dd></div>
     `;
   }
-  if (brief) brief.textContent = summary.agent_brief || "Refresh memory after connecting your channel.";
+  if (brief) brief.textContent = summary.agent_brief || "Save your Channel DNA or sync from YouTube to generate your brief.";
 }
 
+// --------------------------------------------------------------------------
+// AI Studio Tools
+// --------------------------------------------------------------------------
 async function runAutonomousResearch(customOverride) {
   const btn = document.getElementById("btn-auto-research");
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span> Analyzing catalogue…';
-  }
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Generating…'; }
+  hideAiCallout();
   try {
     const res = await fetch("/api/ai/auto-ideas", {
       method: "POST",
@@ -447,17 +690,14 @@ async function runAutonomousResearch(customOverride) {
         box.hidden = false;
         box.scrollIntoView({ behavior: "smooth", block: "start" });
       }
-      showToast("Ideas generated from your channel");
+      showToast("Ideas generated");
     } else {
-      showToast("Research failed — connect channel and rebuild memory");
+      handleStructuredError(data, "Could not generate ideas");
     }
   } catch (err) {
-    showToast("Research failed");
+    showToast("Could not generate ideas");
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "Generate from my channel";
-    }
+    if (btn) { btn.disabled = false; btn.textContent = "Generate ideas"; }
   }
 }
 
@@ -468,7 +708,7 @@ function renderAutonomousResearch(data) {
     const weaknesses = landscape.competitor_weaknesses || [];
     section.innerHTML = `
       <div style="margin-bottom:0.75rem;">
-        <div class="muted">Detected niche</div>
+        <div class="muted">Focus niche</div>
         <h3 style="margin-top:0.25rem;">${esc(data.detected_niche || "—")}</h3>
         <div class="tag-row">${(data.core_content_pillars || []).map((p) => `<span class="tag">${esc(p)}</span>`).join("")}</div>
       </div>
@@ -521,10 +761,8 @@ function prepareScriptPrompt(encodedTitle) {
 async function runStrategyAudit() {
   const btn = document.getElementById("btn-run-strategy");
   const box = document.getElementById("strategy-results-box");
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span> Auditing…';
-  }
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Auditing…'; }
+  hideAiCallout();
   try {
     const res = await fetch("/api/ai/strategy", { method: "POST" });
     const data = await res.json();
@@ -537,7 +775,7 @@ async function runStrategyAudit() {
           <p style="margin-top:0.65rem;">${esc(s.executive_summary || s.raw_analysis || "")}</p>
           <div class="split-2" style="margin-top:1rem;">
             <div><h4 class="panel-title success">Strengths</h4><ul class="bullet-list">${(s.key_strengths || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
-            <div><h4 class="panel-title warn">Bottlenecks</h4><ul class="bullet-list">${(s.growth_bottlenecks || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
+            <div><h4 class="panel-title warn">Growth opportunities</h4><ul class="bullet-list">${(s.growth_bottlenecks || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
           </div>
           <p style="margin-top:0.85rem;"><strong>Patterns:</strong> ${esc(s.top_performing_patterns || "")}</p>
           <p style="margin-top:0.45rem;"><strong>Schedule:</strong> ${esc(s.optimal_upload_schedule || "")}</p>
@@ -546,36 +784,44 @@ async function runStrategyAudit() {
         </div>`;
       showToast("Strategy audit ready");
     } else {
-      showToast("Strategy audit failed");
+      handleStructuredError(data, "Strategy audit failed");
     }
   } catch (err) {
     showToast("Strategy audit failed");
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "Run strategy audit";
-    }
+    if (btn) { btn.disabled = false; btn.textContent = "Run strategy audit"; }
   }
 }
 
 async function loadTrendingRadar() {
   const grid = document.getElementById("trending-topics-grid");
   if (grid) grid.innerHTML = '<div class="loading"><span class="spinner"></span> Loading trends…</div>';
+  hideAiCallout();
   try {
     const res = await fetch("/api/ai/trending");
     const data = await res.json();
     if (!grid) return;
+    if (!data.success) {
+      grid.innerHTML = `<div class="empty-state">${esc(data.detail || "Connect AI in TubeDesk Desktop to load trends.")}</div>`;
+      handleStructuredError(data, "Trends unavailable");
+      return;
+    }
     const payload = data.data || {};
-    const topics = payload.trending_topics || payload.topics || payload.trends || [];
+    const topics = payload.hot_topics || payload.trending_topics || payload.topics || payload.trends || [];
     if (Array.isArray(topics) && topics.length) {
       grid.innerHTML = topics.map((t) => {
         if (typeof t === "string") return `<article class="idea-card"><h4>${esc(t)}</h4></article>`;
-        return `<article class="idea-card"><h4>${esc(t.title || t.topic || "Trend")}</h4><p class="muted">${esc(t.reason || t.description || "")}</p></article>`;
+        return `<article class="idea-card">
+          <h4>${esc(t.topic || t.title || "Trend")}</h4>
+          ${t.trend_velocity ? `<div class="tag-row"><span class="tag">${esc(t.trend_velocity)}</span></div>` : ""}
+          <p class="muted" style="margin-top:0.4rem;">${esc(t.search_intent || t.reason || t.description || "")}</p>
+          ${t.recommended_angle ? `<p style="margin-top:0.35rem;"><strong>Angle:</strong> ${esc(t.recommended_angle)}</p>` : ""}
+        </article>`;
       }).join("");
     } else if (payload.raw_analysis) {
       grid.innerHTML = `<pre class="code-block">${esc(payload.raw_analysis)}</pre>`;
     } else {
-      grid.innerHTML = '<div class="empty-state">No trend data yet. Rebuild memory and retry.</div>';
+      grid.innerHTML = '<div class="empty-state">No trend topics returned yet.</div>';
     }
   } catch (err) {
     if (grid) grid.innerHTML = '<div class="empty-state">Trend radar unavailable.</div>';
@@ -588,10 +834,8 @@ async function generateScript() {
   const language = document.getElementById("script-language")?.value;
   const minutes = Number(document.getElementById("script-minutes")?.value || 8);
   const btn = document.getElementById("btn-generate-script");
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span> Writing…';
-  }
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Writing…'; }
+  hideAiCallout();
   try {
     const res = await fetch("/api/ai/script", {
       method: "POST",
@@ -605,14 +849,50 @@ async function generateScript() {
       box.hidden = false;
       box.innerHTML = `<pre class="code-block">${esc(JSON.stringify(data.data, null, 2))}</pre>`;
       showToast("Script ready");
-    } else showToast("Script generation failed");
+    } else {
+      handleStructuredError(data, "Script generation failed");
+    }
   } catch (err) {
     showToast("Script generation failed");
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "Generate script";
+    if (btn) { btn.disabled = false; btn.textContent = "Generate script"; }
+  }
+}
+
+async function generateThumbnail() {
+  const prompt = document.getElementById("prompt-topic-input")?.value?.trim();
+  if (!prompt) return showToast("Enter a topic or thumbnail prompt");
+  const btn = document.getElementById("btn-generate-thumbnail");
+  const statusLine = document.getElementById("thumb-status-line");
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Generating…'; }
+  if (statusLine) statusLine.textContent = "Generating 16:9 thumbnail using your Desktop Thumbnail Engine…";
+  hideAiCallout();
+  try {
+    const res = await fetch("/api/thumbnails/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: prompt, prompt }),
+    });
+    const data = await res.json();
+    if (data.success && data.preview_url) {
+      const box = document.getElementById("thumb-preview-box");
+      const img = document.getElementById("thumb-preview-img");
+      const dl = document.getElementById("thumb-download-link");
+      if (img) img.src = `${data.preview_url}?t=${Date.now()}`;
+      if (dl) dl.href = data.preview_url;
+      if (box) box.hidden = false;
+      if (statusLine) statusLine.textContent = `Ready — generated via ${data.engine_mode} (${data.provider}).`;
+      showToast("Thumbnail generated!");
+      loadPortalStatus();
+    } else {
+      if (statusLine) statusLine.textContent = data.detail || "Could not generate thumbnail.";
+      handleStructuredError(data, "Could not generate thumbnail");
     }
+  } catch (err) {
+    if (statusLine) statusLine.textContent = "Thumbnail generation request failed.";
+    showToast("Thumbnail request failed");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Generate thumbnail"; }
   }
 }
 
@@ -620,10 +900,8 @@ async function generatePrompts() {
   const topic = document.getElementById("prompt-topic-input")?.value?.trim();
   if (!topic) return showToast("Enter a topic");
   const btn = document.getElementById("btn-generate-prompts");
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span> Generating…';
-  }
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Generating…'; }
+  hideAiCallout();
   try {
     const res = await fetch("/api/ai/prompts", {
       method: "POST",
@@ -644,13 +922,12 @@ async function generatePrompts() {
       const list = p.b_roll_prompts || [];
       broll.innerHTML = list.map((x) => `<div class="muted">• ${esc(x)}</div>`).join("") || "—";
       showToast("Prompts ready");
-    } else showToast("Prompt generation failed");
+    } else {
+      handleStructuredError(data, "Prompt generation failed");
+    }
   } catch (err) {
     showToast("Prompt generation failed");
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "Generate prompts";
-    }
+    if (btn) { btn.disabled = false; btn.textContent = "Generate prompts"; }
   }
 }
