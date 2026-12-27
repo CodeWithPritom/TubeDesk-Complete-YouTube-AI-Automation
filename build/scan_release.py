@@ -18,6 +18,7 @@ FORBIDDEN_NAMES = {
     "youtube_token.json",
     "token.json",
     "token.dpapi",
+    "ai_keys.dpapi",
     "credentials.json",
     "channel_memory.json",
     "user_settings.json",
@@ -46,6 +47,8 @@ SECRET_KEY_RE = re.compile(
     r"gsk_[A-Za-z0-9]{20,}"
     r"|td_live_[A-Za-z0-9_\-]{16,}"
     r"|vs_live_[A-Za-z0-9_\-]{16,}"
+    r"|AIza[0-9A-Za-z_\-]{20,}"
+    r"|sk-[0-9A-Za-z_\-]{20,}"
     r"|standard_[a-f0-9]{40,}"
     r")",
     re.IGNORECASE,

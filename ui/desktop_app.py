@@ -153,6 +153,7 @@ from ui.shell import (
     build_nav_rail,
     build_status_bar,
     set_nav_active,
+    update_ai_status_pill,
     update_channel_chip,
     update_cloud_status_label,
     WORKSPACES,
@@ -227,6 +228,8 @@ class ProcessingWorker(QThread):
         tubedesk_api_key: str = "",
         cloud_url: Optional[str] = None,
         auto_upload_captions: bool = False,
+        skip_ai: bool = False,
+        byo_provider: str = "groq",
     ):
         super().__init__()
         self.video_queue = video_queue
@@ -252,6 +255,8 @@ class ProcessingWorker(QThread):
         self.tubedesk_api_key = tubedesk_api_key or ""
         self.cloud_url = cloud_url
         self.auto_upload_captions = bool(auto_upload_captions)
+        self.skip_ai = bool(skip_ai)
+        self.byo_provider = byo_provider or "groq"
         self._is_cancelled = False
         self._last_cloud_error: Optional[Exception] = None
 
@@ -416,45 +421,61 @@ class ProcessingWorker(QThread):
                 if self._is_cancelled:
                     break
 
-                # 2. AI SEO Generation (Local Groq or TubeDesk Cloud)
-                if cloud_mode:
-                    self.log_signal.emit("🧠 Generating SEO via TubeDesk Cloud…", "info")
-                else:
-                    self.log_signal.emit(f"🧠 Querying Groq LLM ({self.groq_model}) for SEO metadata...", "info")
-                self.progress_signal.emit((idx / total_videos) + (0.68 / total_videos), f"SEO Generation: {file_name}...")
-
-                def _seo_progress(pct, msg):
-                    self.log_signal.emit(f"[SEO] {msg}", "info")
-
-                seo_result, seo_gen = generate_seo_for_mode(
-                    mode=self.execution_mode,
-                    filename=file_name,
-                    timestamped_transcript=transcript_result.get(
-                        "timestamped_text", transcript_result.get("text", "")
-                    ),
-                    video_duration_seconds=transcript_result.get("duration", 0),
-                    extra_instructions=self.custom_instructions,
-                    groq_keys=self.groq_keys,
-                    groq_model=self.groq_model,
-                    language=lang_arg,
-                    tubedesk_api_key=self.tubedesk_api_key,
-                    cloud_url=self.cloud_url,
-                    seo_gen=seo_gen,
-                    progress_callback=_seo_progress,
-                )
-
-                seo_title = seo_result.get("title", raw_title)
-                self.log_signal.emit(f"✨ SEO Title: {seo_title}", "success")
-                if cloud_mode:
+                # 2. AI SEO Generation (Local BYO or TubeDesk Cloud) — gracefully skipped if no AI key
+                if self.skip_ai and not cloud_mode:
+                    seo_result = {
+                        "title": raw_title,
+                        "summary": "",
+                        "description": "",
+                        "tags": "",
+                        "thumbnail_prompt": "",
+                        "ai_skipped": True,
+                    }
+                    seo_title = raw_title
                     self.log_signal.emit(
-                        format_cost_receipt(
-                            job_title=file_name,
-                            action="seo",
-                            credits_charged=seo_result.get("credits_charged"),
-                            credits_remaining=seo_result.get("credits_remaining"),
-                        ),
+                        "ℹ️ Captions ready · Click ✨ Optimize Video to generate AI SEO",
                         "info",
                     )
+                else:
+                    if cloud_mode:
+                        self.log_signal.emit("🧠 Generating SEO via TubeDesk Cloud…", "info")
+                    else:
+                        self.log_signal.emit(f"🧠 Generating SEO ({self.byo_provider})...", "info")
+                    self.progress_signal.emit((idx / total_videos) + (0.68 / total_videos), f"SEO Generation: {file_name}...")
+
+                    def _seo_progress(pct, msg):
+                        self.log_signal.emit(f"[SEO] {msg}", "info")
+
+                    seo_result, seo_gen = generate_seo_for_mode(
+                        mode=self.execution_mode,
+                        filename=file_name,
+                        timestamped_transcript=transcript_result.get(
+                            "timestamped_text", transcript_result.get("text", "")
+                        ),
+                        video_duration_seconds=transcript_result.get("duration", 0),
+                        extra_instructions=self.custom_instructions,
+                        groq_keys=self.groq_keys,
+                        groq_model=self.groq_model,
+                        byo_provider=self.byo_provider,
+                        language=lang_arg,
+                        tubedesk_api_key=self.tubedesk_api_key,
+                        cloud_url=self.cloud_url,
+                        seo_gen=seo_gen,
+                        progress_callback=_seo_progress,
+                    )
+
+                    seo_title = seo_result.get("title", raw_title)
+                    self.log_signal.emit(f"✨ SEO Title: {seo_title}", "success")
+                    if cloud_mode:
+                        self.log_signal.emit(
+                            format_cost_receipt(
+                                job_title=file_name,
+                                action="seo",
+                                credits_charged=seo_result.get("credits_charged"),
+                                credits_remaining=seo_result.get("credits_remaining"),
+                            ),
+                            "info",
+                        )
 
                 # 3. File Organization & Renaming
                 final_video_path = video_path
@@ -489,9 +510,9 @@ class ProcessingWorker(QThread):
                 except Exception as cap_err:
                     self.log_signal.emit(f"⚠️ Caption export notice: {cap_err}", "warning")
 
-                # 4. AI Thumbnail Generation
+                # 4. AI Thumbnail Generation (skipped gracefully when no AI key is configured)
                 thumbnail_image_path = ""
-                if self.auto_thumbnail:
+                if self.auto_thumbnail and not (self.skip_ai and not cloud_mode):
                     prompt = seo_result.get("thumbnail_prompt", "")
                     if prompt:
                         self.log_signal.emit(f"🎨 Generating AI Thumbnail via {self.thumbnail_engine}...", "info")
@@ -607,6 +628,11 @@ class ProcessingWorker(QThread):
                     except Exception as yt_err:
                         self.log_signal.emit(f"❌ Auto-Pilot Upload Failed: {str(yt_err)}", "error")
 
+                seo_notice = (
+                    "Captions ready · Click ✨ Optimize Video to generate AI SEO"
+                    if self.skip_ai and not cloud_mode
+                    else ""
+                )
                 result_payload = {
                     "video_index": orig_idx,
                     "original_path": video_path,
@@ -615,11 +641,12 @@ class ProcessingWorker(QThread):
                     "filename": file_name,
                     "transcript": transcript_result,
                     "seo": seo_result,
+                    "seo_notice": seo_notice,
                     "thumbnail_image": thumbnail_image_path,
                     "captions_srt": caption_info.get("srt") or "",
                     "captions_vtt": caption_info.get("vtt") or "",
                     "caption_language": caption_info.get("language") or "en",
-                    "status": "Success"
+                    "status": "Captions ready" if seo_notice else "Success",
                 }
 
                 self.video_done_signal.emit(result_payload)
@@ -1103,8 +1130,12 @@ class DesktopMainWindow(QMainWindow):
             on_portal=self._open_ai_portal,
             on_help=self._show_instructions,
             on_add_channel=self._add_youtube_channel,
+            on_ai_status=self._open_ai_connect_dialog,
+            on_channel_menu=self._show_channel_menu,
         )
         self.lbl_workspace_title = top_refs["workspace_title"]
+        self.btn_ai_status = top_refs.get("btn_ai_status")
+        self.btn_channel_switcher = top_refs.get("btn_channel_switcher")
         self.channel_chip = top_refs["channel_chip"]
         self.lbl_channel_chip = top_refs["channel_label"]
         self.btn_connect_top = top_refs["btn_connect"]
@@ -1154,11 +1185,12 @@ class DesktopMainWindow(QMainWindow):
         self.lbl_status_cloud = status_refs.get("cloud")
         self.sys_status_lbl = status_refs["meter"]
         if self.lbl_status_cloud is not None:
-            self.lbl_status_cloud.clicked.connect(self._open_cloud_usage_dialog)
+            self.lbl_status_cloud.clicked.connect(self._on_status_ai_clicked)
         main_layout.addWidget(status_bar)
 
         self._log("TubeDesk ready. Add videos or drop a folder into Queue to begin.", "info")
         QTimer.singleShot(400, self._refresh_insights_ui)
+        QTimer.singleShot(500, self._refresh_ai_status_ui)
         QTimer.singleShot(800, self._refresh_cloud_status_bar)
 
     def _show_instructions(self):
@@ -1356,6 +1388,9 @@ class DesktopMainWindow(QMainWindow):
         self._poll_system_stats()
 
     def _log(self, message: str, level: str = "info"):
+        from core.log_redact import redact_secrets
+
+        safe_msg = redact_secrets(str(message or ""))
         timestamp = time.strftime("[%H:%M:%S]")
         color = "#94a3b8"
         if level == "success":
@@ -1365,7 +1400,7 @@ class DesktopMainWindow(QMainWindow):
         elif level == "error":
             color = "#ef4444"
 
-        html_msg = f'<span style="color: #64748b;">{timestamp}</span> <span style="color: {color};">{message}</span>'
+        html_msg = f'<span style="color: #64748b;">{timestamp}</span> <span style="color: {color};">{safe_msg}</span>'
         self.console_log.append(html_msg)
 
     # ----------------------------------------------------------------------
@@ -1389,10 +1424,11 @@ class DesktopMainWindow(QMainWindow):
                 connected=True,
                 title=pretty,
                 detail=f"{subs} subscribers",
+                switcher_btn=getattr(self, "btn_channel_switcher", None),
             )
             QTimer.singleShot(100, lambda: self._sync_channel_playlists(silent=True))
         else:
-            self.lbl_channel_name.setText("Offline workspace — connect YouTube when you want direct upload")
+            self.lbl_channel_name.setText("Ready to export — connect YouTube only for direct upload")
             self.btn_auth_yt.setText("Connect YouTube")
             update_channel_chip(
                 self.channel_chip,
@@ -1400,6 +1436,7 @@ class DesktopMainWindow(QMainWindow):
                 self.btn_connect_top,
                 connected=False,
                 title=display,
+                switcher_btn=getattr(self, "btn_channel_switcher", None),
             )
 
     def _active_job_block_reason(self) -> str:
@@ -1411,6 +1448,12 @@ class DesktopMainWindow(QMainWindow):
         worker = getattr(dialog, "worker", None) if dialog is not None else None
         if worker is not None and worker.isRunning():
             return "Shorts Cutter is still rendering. Wait for it to finish or cancel before switching channels."
+        dna_widget = getattr(self, "channel_dna_widget", None)
+        if dna_widget is not None and hasattr(dna_widget, "is_optimizing") and dna_widget.is_optimizing():
+            return "Channel DNA optimization is still running. Wait for it to finish before switching channels."
+        opt_worker = getattr(self, "_video_optimize_worker", None)
+        if opt_worker is not None and opt_worker.isRunning():
+            return "Video optimization is still running. Wait for it to finish before switching channels."
         return ""
 
     def _guard_active_jobs(self) -> bool:
@@ -1447,14 +1490,187 @@ class DesktopMainWindow(QMainWindow):
         self._clear_channel_ui_state()
         self.character_image_path = find_workspace_character() or _find_character_image()
         intro = find_workspace_intro()
-        if intro:
-            self.intro_video_path = intro
-            if hasattr(self, "txt_intro_path"):
-                self.txt_intro_path.setText(intro)
+        self.intro_video_path = intro or ""
+        if hasattr(self, "txt_intro_path"):
+            self.txt_intro_path.setText(self.intro_video_path)
         meta = load_meta(read_active_channel_id())
         self._log(f"Active workspace: {meta.get('title') or meta.get('channel_id')}", "info")
+        if hasattr(self, "channel_dna_widget"):
+            self.channel_dna_widget.reload_from_workspace()
         self._refresh_insights_ui()
+        self._refresh_ai_status_ui()
+        self._refresh_empty_state_checklist()
         self._check_youtube_status()
+
+    def _show_channel_menu(self):
+        from PyQt6.QtWidgets import QMenu
+        from core.channel_workspace import list_workspaces, read_active_channel_id, set_active_channel, workspace_display_name
+
+        btn = getattr(self, "btn_channel_switcher", None)
+        if btn is None:
+            return
+        menu = QMenu(self)
+        active = read_active_channel_id()
+        for meta in list_workspaces():
+            cid = str(meta.get("channel_id") or "")
+            label = workspace_display_name(meta).replace("My Local Workspace (Offline)", "My Channel")
+            act = menu.addAction(f"✓ {label}" if cid == active else label)
+            act.triggered.connect(lambda _=False, target=cid: self._switch_channel_by_id(target))
+        menu.addSeparator()
+        act_dna = menu.addAction("Edit Channel DNA…")
+        act_dna.triggered.connect(self._open_channel_dna_settings)
+        act_add = menu.addAction("+ Connect YouTube Channel…")
+        act_add.triggered.connect(self._add_youtube_channel)
+        act_mgr = menu.addAction("Manage Channels…")
+        act_mgr.triggered.connect(self._authenticate_youtube)
+        menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+
+    def _switch_channel_by_id(self, channel_id: str):
+        from core.channel_workspace import read_active_channel_id, set_active_channel
+
+        if not channel_id or channel_id == read_active_channel_id():
+            return
+        if not self._guard_active_jobs():
+            return
+        set_active_channel(channel_id)
+        self._reload_active_workspace_ui()
+
+    def _open_channel_dna_settings(self):
+        self._switch_workspace("settings")
+        if hasattr(self, "settings_tabs"):
+            self.settings_tabs.setCurrentIndex(0)
+
+    def _on_channel_dna_saved(self):
+        self._refresh_insights_ui()
+        self._refresh_empty_state_checklist()
+        self._check_youtube_status()
+
+    def _open_ai_connect_dialog(self):
+        from ui.ai_connect_dialog import ConnectAIDialog
+
+        dlg = ConnectAIDialog(self, feature_name="AI SEO, Profile Optimization & Thumbnails")
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            if dlg.cloud_status:
+                self._cloud_account_status = dlg.cloud_status
+            self._sync_ai_widgets_after_connect()
+
+    def _sync_ai_widgets_after_connect(self):
+        from core.ai_gate import get_active_byo_credentials
+
+        settings = load_user_settings()
+        byo = get_active_byo_credentials()
+        if hasattr(self, "key_input") and byo.get("api_key"):
+            self.key_input.setText(byo["api_key"])
+        if hasattr(self, "vidstudio_key_input") and settings.get("tubedesk_api_key"):
+            self.vidstudio_key_input.setText(settings["tubedesk_api_key"])
+        self._reload_execution_mode_ui()
+        self._refresh_ai_status_ui()
+        self._refresh_empty_state_checklist()
+        self._refresh_cloud_status_bar(force=True)
+
+    def _on_status_ai_clicked(self):
+        if get_execution_mode() == EXECUTION_MODE_CLOUD and load_user_settings().get("tubedesk_api_key"):
+            self._open_cloud_usage_dialog()
+        else:
+            self._open_ai_connect_dialog()
+
+    def _refresh_ai_status_ui(self):
+        from core.ai_gate import get_ai_status
+
+        st = get_ai_status(cloud_status=self._cloud_account_status)
+        update_ai_status_pill(
+            getattr(self, "btn_ai_status", None),
+            ready=bool(st["ready"]),
+            text=st["pill_text"],
+            tooltip=st["tooltip"],
+        )
+        if hasattr(self, "lbl_engine_billing_banner"):
+            self.lbl_engine_billing_banner.setText(f"{st['pill_text']} — {st['tooltip']}")
+        self._refresh_empty_state_checklist()
+
+    def _refresh_empty_state_checklist(self):
+        empty = getattr(self, "queue_empty_state", None)
+        if empty is None:
+            return
+        from core.ai_gate import get_ai_status
+        from core.channel_dna import channel_dna_is_configured
+
+        empty.refresh_checklist(
+            channel_ready=channel_dna_is_configured(),
+            ai_ready=bool(get_ai_status(cloud_status=self._cloud_account_status)["ready"]),
+            has_videos=bool(self.video_queue),
+        )
+
+    def _optimize_current_video(self):
+        from ui.ai_connect_dialog import ensure_ai_ready
+        from ui.channel_dna_widget import VideoOptimizeWorker
+
+        if not ensure_ai_ready(self, feature_name="Optimize Video"):
+            return
+        idx = self.combo_inspect_video.currentIndex() if hasattr(self, "combo_inspect_video") else -1
+        if idx not in self.processed_results:
+            QMessageBox.information(
+                self,
+                "Process a video first",
+                "Drop a video in Queue and run transcription first so Optimize Video can read its transcript.",
+            )
+            return
+        res = self.processed_results[idx]
+        tr = res.get("transcript") or {}
+        transcript_text = tr.get("timestamped_text") or tr.get("text") or ""
+        if not transcript_text.strip():
+            QMessageBox.information(self, "No transcript yet", "Transcribe this video first before running AI SEO.")
+            return
+        if hasattr(self, "btn_optimize_video"):
+            self.btn_optimize_video.setEnabled(False)
+            self.btn_optimize_video.setText("Optimizing…")
+        if hasattr(self, "btn_queue_optimize"):
+            self.btn_queue_optimize.setEnabled(False)
+        self._video_optimize_worker = VideoOptimizeWorker(
+            video_index=idx,
+            filename=str(res.get("filename") or ""),
+            transcript=transcript_text,
+            duration_seconds=float(tr.get("duration") or 0.0),
+            custom_instructions=self.txt_custom_instructions.text().strip() if hasattr(self, "txt_custom_instructions") else "",
+            parent=self,
+        )
+        self._video_optimize_worker.finished_ok.connect(self._on_video_optimized)
+        self._video_optimize_worker.failed.connect(self._on_video_optimize_failed)
+        self._video_optimize_worker.start()
+
+    def _on_video_optimized(self, idx: int, seo_data: dict):
+        if hasattr(self, "btn_optimize_video"):
+            self.btn_optimize_video.setEnabled(True)
+            self.btn_optimize_video.setText("✨ Optimize Video")
+        if hasattr(self, "btn_queue_optimize"):
+            self.btn_queue_optimize.setEnabled(True)
+        if idx in self.processed_results:
+            self.processed_results[idx]["seo"] = seo_data
+            self.processed_results[idx]["seo_notice"] = ""
+            self.processed_results[idx]["status"] = "Success"
+            bundle = self.processed_results[idx].get("bundle_folder") or ""
+            fname = self.processed_results[idx].get("final_video_path") or self.processed_results[idx].get("filename") or "video"
+            if bundle and os.path.isdir(bundle):
+                try:
+                    export_seo_metadata(output_dir=bundle, base_filename=Path(fname).stem, seo_data=seo_data)
+                except Exception:
+                    pass
+            self._display_video_deliverables(self.processed_results[idx])
+            if idx < self.table.rowCount():
+                self.table.setItem(idx, 2, QTableWidgetItem("Done"))
+            self._switch_workspace("seo")
+        self._refresh_cloud_status_bar(force=True)
+        self._refresh_ai_status_ui()
+
+    def _on_video_optimize_failed(self, err: str):
+        if hasattr(self, "btn_optimize_video"):
+            self.btn_optimize_video.setEnabled(True)
+            self.btn_optimize_video.setText("✨ Optimize Video")
+        if hasattr(self, "btn_queue_optimize"):
+            self.btn_queue_optimize.setEnabled(True)
+        if hasattr(self, "activity_log"):
+            self.activity_log.mark_error()
+        QMessageBox.warning(self, "Optimize Video", err)
 
     def _authenticate_youtube(self):
         self._open_channel_dialog(add_mode=False)
@@ -1509,7 +1725,8 @@ class DesktopMainWindow(QMainWindow):
                 self.lbl_channel_chip,
                 self.btn_connect_top,
                 connected=False,
-                title="My Local Workspace (Offline)",
+                title="My Channel",
+                switcher_btn=getattr(self, "btn_channel_switcher", None),
             )
             if hasattr(self, "lbl_status_job"):
                 self.lbl_status_job.setText("Ready")
@@ -1651,6 +1868,14 @@ class DesktopMainWindow(QMainWindow):
         self.lbl_queue_count.setText(f"Queue: {len(self.video_queue)}")
         if hasattr(self, "lbl_status_queue"):
             self.lbl_status_queue.setText(f"Queue: {len(self.video_queue)}")
+        has_videos = bool(self.video_queue)
+        if hasattr(self, "queue_view_stack"):
+            self.queue_view_stack.setCurrentIndex(1 if has_videos else 0)
+        if hasattr(self, "queue_action_bar"):
+            self.queue_action_bar.setVisible(has_videos)
+        if hasattr(self, "progress_bar"):
+            self.progress_bar.setVisible(has_videos)
+        self._refresh_empty_state_checklist()
         self._refresh_queue_cost_estimate()
 
     def _on_sort_queue_changed(self, index: int):
@@ -1826,7 +2051,10 @@ class DesktopMainWindow(QMainWindow):
         else:
             self.thumb_img_label.setText("No thumbnail generated yet.")
 
-        self.lbl_inspect_status.setText(f"Viewing: {res.get('filename', '')}")
+        if res.get("seo_notice"):
+            self.lbl_inspect_status.setText(res["seo_notice"])
+        else:
+            self.lbl_inspect_status.setText(f"Viewing: {res.get('filename', '')}")
         self._refresh_cloud_skills_panel()
 
     def _open_current_video_folder(self):
@@ -2558,6 +2786,9 @@ class DesktopMainWindow(QMainWindow):
             QMessageBox.information(self, "Queue Empty", "Please add at least one video to the queue.")
             return
 
+        from core.ai_gate import get_active_byo_credentials, save_byo_key
+        from ui.ai_connect_dialog import ensure_ai_ready
+
         # Persist current engine settings before run
         self._persist_execution_settings()
         settings = load_user_settings()
@@ -2566,26 +2797,25 @@ class DesktopMainWindow(QMainWindow):
 
         primary_k = self.key_input.text().strip()
         fallback_k = self.fallback_key_input.text().strip()
-        groq_keys = [k for k in [primary_k, fallback_k] if k]
+        byo_creds = get_active_byo_credentials()
+        byo_provider = byo_creds.get("provider") or "groq"
+        if primary_k and byo_provider == "groq" and primary_k != byo_creds.get("api_key"):
+            save_byo_key("groq", primary_k, fallback_key=fallback_k)
+        groq_keys = [k for k in [primary_k or byo_creds.get("api_key", ""), fallback_k or byo_creds.get("fallback_key", "")] if k]
 
+        skip_ai = False
         if execution_mode == EXECUTION_MODE_CLOUD:
             if not tubedesk_key:
-                QMessageBox.warning(
-                    self,
-                    "Missing TubeDesk API Key",
-                    "Cloud mode is selected but no TubeDesk API key is set.\n\n"
-                    "Open Settings → Execution Engine Mode, paste your td_live_… key, "
-                    "or switch back to Local / BYOK.",
-                )
-                return
+                if not ensure_ai_ready(self, feature_name="TubeDesk Cloud processing"):
+                    return
+                settings = load_user_settings()
+                execution_mode = settings.get("execution_mode") or EXECUTION_MODE_LOCAL
+                tubedesk_key = settings.get("tubedesk_api_key") or ""
+                if execution_mode == EXECUTION_MODE_CLOUD and not tubedesk_key:
+                    return
         elif not groq_keys:
-            QMessageBox.warning(
-                self,
-                "Missing Groq API Key",
-                "Local / BYOK mode needs at least one Groq API key.\n\n"
-                "Add it in Settings → Groq API, or switch to TubeDesk Cloud API.",
-            )
-            return
+            # Graceful No-AI-Key queue run: local Whisper captions + Intro + bundle still work free!
+            skip_ai = True
 
         self.btn_start.setEnabled(False)
         self.btn_stop.setEnabled(True)
@@ -2641,6 +2871,8 @@ class DesktopMainWindow(QMainWindow):
                 getattr(self, "chk_auto_captions", None) and self.chk_auto_captions.isChecked()
             ),
             cloud_url=settings.get("tubedesk_cloud_url"),
+            skip_ai=skip_ai,
+            byo_provider=byo_provider,
         )
 
         self.worker.progress_signal.connect(self._on_progress_update)
@@ -2754,7 +2986,11 @@ class DesktopMainWindow(QMainWindow):
         idx = result["video_index"]
         self.processed_results[idx] = result
 
-        status_text = "Done" if result["status"] == "Success" else "Error"
+        raw_status = result.get("status") or ""
+        if result.get("seo_notice"):
+            status_text = result["seo_notice"]
+        else:
+            status_text = "Done" if raw_status in ("Success", "Captions ready") else "Error"
         self.table.setItem(idx, 2, QTableWidgetItem(status_text))
         
         final_p = result.get("final_video_path", "")
@@ -2784,13 +3020,17 @@ class DesktopMainWindow(QMainWindow):
         self._cloud_account_status = None
         QTimer.singleShot(200, lambda: self._refresh_cloud_status_bar(force=True))
 
-        success_count = sum(1 for r in self.processed_results.values() if r.get("status") == "Success")
+        success_count = sum(1 for r in self.processed_results.values() if r.get("status") in ("Success", "Captions ready"))
+        captions_only = sum(1 for r in self.processed_results.values() if r.get("seo_notice"))
         total = len(self.video_queue)
-        QMessageBox.information(
-            self,
-            "Processing complete",
-            f"Batch finished.\n\nProcessed successfully: {success_count}/{total} video(s)."
-        )
+        if captions_only and captions_only == success_count:
+            msg = (
+                f"Captions ready for {success_count}/{total} video(s).\n\n"
+                "Click ✨ Optimize Video in the SEO tab whenever you want to generate AI SEO."
+            )
+        else:
+            msg = f"Batch finished.\n\nProcessed successfully: {success_count}/{total} video(s)."
+        QMessageBox.information(self, "Processing complete", msg)
         if success_count:
             self._switch_workspace("seo")
 
@@ -2803,6 +3043,8 @@ class DesktopMainWindow(QMainWindow):
 
     def _on_error(self, filename: str, err: str):
         self._log(f"Error on {filename}: {err}", "error")
+        if hasattr(self, "activity_log"):
+            self.activity_log.mark_error()
         if hasattr(self, "lbl_status_job"):
             self.lbl_status_job.setText(f"Error: {filename}")
         # Cloud dialogs are owned by _on_cloud_error (main thread via cloud_error_signal)
@@ -2918,14 +3160,15 @@ class DesktopMainWindow(QMainWindow):
             return
         primary = self.key_input.text().strip() if hasattr(self, "key_input") else ""
         if primary:
-            self.lbl_groq_hint.setText("Groq key detected — ready for Local / BYOK SEO.")
-            self.lbl_groq_hint.setStyleSheet("")
+            self.lbl_groq_hint.setText("AI key detected — ready for titles, SEO & descriptions.")
+            self.lbl_groq_hint.setStyleSheet("color: #2d9d78;")
         else:
             self.lbl_groq_hint.setText(
-                "No Groq API key set. Add a key for Local / BYOK, or switch Execution Engine "
-                "to TubeDesk Cloud API. The app still starts without a key."
+                "No AI key yet — Captions & 9:16 Shorts still work free! "
+                "Add a free key or click Connect / Change AI Key above to unlock AI features."
             )
-            self.lbl_groq_hint.setStyleSheet("color: #e34850;")
+            self.lbl_groq_hint.setStyleSheet("color: #e68619;")
+        self._refresh_ai_status_ui()
 
     def _on_execution_mode_changed(self, *_args):
         if not hasattr(self, "execution_mode_combo"):
@@ -3052,13 +3295,16 @@ class DesktopMainWindow(QMainWindow):
     def _refresh_queue_cost_estimate(self):
         if not hasattr(self, "lbl_queue_cost_estimate"):
             return
-        if get_execution_mode() != EXECUTION_MODE_CLOUD:
-            self.lbl_queue_cost_estimate.setText("0 TubeDesk credits (Local BYOK)")
+        if get_execution_mode() != EXECUTION_MODE_CLOUD or not self.video_queue:
+            self.lbl_queue_cost_estimate.setText("")
+            self.lbl_queue_cost_estimate.setVisible(False)
             return
         selected = [v for v in self.video_queue if v.get("selected", True)]
         if not selected:
-            self.lbl_queue_cost_estimate.setText("Cloud estimate: queue a video to see credit cost")
+            self.lbl_queue_cost_estimate.setText("")
+            self.lbl_queue_cost_estimate.setVisible(False)
             return
+        self.lbl_queue_cost_estimate.setVisible(True)
         self._ensure_queue_durations()
         do_thumb = True
         if hasattr(self, "chk_auto_thumbnail"):
@@ -3085,16 +3331,19 @@ class DesktopMainWindow(QMainWindow):
     def _refresh_cloud_status_bar(self, force: bool = False):
         if not hasattr(self, "lbl_status_cloud") or self.lbl_status_cloud is None:
             return
+        from core.ai_gate import get_ai_status
+
         mode = get_execution_mode()
         if mode != EXECUTION_MODE_CLOUD:
+            st = get_ai_status()
             update_cloud_status_label(
                 self.lbl_status_cloud,
                 active=True,
-                text="Engine: Local BYOK",
-                tooltip="Local / BYOK — uses this PC and your Groq key (0 TubeDesk Cloud credits)",
-                clickable=False,
+                text=st["pill_text"],
+                tooltip=st["tooltip"],
+                clickable=True,
             )
-            self._refresh_engine_billing_ui()
+            self._refresh_ai_status_ui()
             return
         if force:
             self._cloud_account_status = None

@@ -554,6 +554,35 @@ class MockCloudHandler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True})
             return
 
+        if path == "/v1/channel/optimize-profile":
+            try:
+                body = json.loads(raw.decode("utf-8") or "{}")
+            except json.JSONDecodeError:
+                body = {}
+            ok, remaining, charged = self._charge(key, "skill", job or "Channel DNA", skill_slug="channel-dna-optimizer", cost=2)
+            if not ok:
+                self._err(402, "payment_required", "Insufficient credits.", remaining)
+                return
+            name = str(body.get("channel_name") or "Your Channel").strip()
+            niche = str(body.get("niche") or "Creator Content").strip()
+            audience = str(body.get("target_audience") or f"Viewers interested in {niche}").strip()
+            self._json(
+                200,
+                {
+                    "ok": True,
+                    "profile": {
+                        "positioning": f"{name} helps {audience.lower()} get clear, actionable results in {niche}.",
+                        "target_audience": audience,
+                        "keyword_pillars": [niche, f"{niche} tips", f"{niche} guide"],
+                        "hook_style": "Lead with the outcome in the first 8 seconds, then show the proof.",
+                        "description_template": "Thanks for watching! Subscribe for new weekly videos.",
+                    },
+                    "credits_charged": charged,
+                    "credits_remaining": remaining,
+                },
+            )
+            return
+
         if path == "/v1/thumbnail/generate":
             ok, remaining, charged = self._charge(key, "thumbnail", job)
             if not ok:

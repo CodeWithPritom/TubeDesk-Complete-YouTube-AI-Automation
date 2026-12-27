@@ -37,6 +37,8 @@ def _defaults() -> Dict[str, Any]:
         "whisper_compute_type": DEFAULT_WHISPER_COMPUTE_TYPE or "float16",
         "whisper_language": "Auto-Detect",
         "auto_upload_captions": False,
+        "ai_provider": "groq",
+        "ai_model": "",
     }
 
 
@@ -85,6 +87,8 @@ def load_user_settings() -> Dict[str, Any]:
         "true",
         "yes",
     )
+    data["ai_provider"] = str(data.get("ai_provider") or "groq").strip().lower() or "groq"
+    data["ai_model"] = str(data.get("ai_model") or "").strip()
 
     # Prefer live env overrides when set for this process
     env_mode = (
@@ -117,6 +121,8 @@ def save_user_settings(
     whisper_compute_type: str | None = None,
     whisper_language: str | None = None,
     auto_upload_captions: bool | None = None,
+    ai_provider: str | None = None,
+    ai_model: str | None = None,
 ) -> Dict[str, Any]:
     data = load_user_settings()
     if execution_mode is not None:
@@ -142,6 +148,10 @@ def save_user_settings(
         data["whisper_language"] = str(whisper_language).strip() or "Auto-Detect"
     if auto_upload_captions is not None:
         data["auto_upload_captions"] = bool(auto_upload_captions)
+    if ai_provider is not None:
+        data["ai_provider"] = str(ai_provider).strip().lower() or "groq"
+    if ai_model is not None:
+        data["ai_model"] = str(ai_model).strip()
 
     path = Path(USER_SETTINGS_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)

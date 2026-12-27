@@ -1,12 +1,12 @@
 """
-Adobe-inspired application chrome helpers for TubeDesk.
+Clean creator-first application chrome helpers for TubeDesk.
 """
 
 from __future__ import annotations
 
 from typing import Callable, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import Qt, QSize
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -21,11 +21,11 @@ from ui.theme import APP_NAME, APP_SUBTITLE
 
 
 WORKSPACES: List[Tuple[str, str, str]] = [
-    ("queue", "Queue", "Batch process videos"),
-    ("seo", "SEO", "Review titles, tags, thumbnails"),
+    ("queue", "Queue", "Drop videos to create SEO, captions & Shorts"),
+    ("seo", "SEO", "Review titles, descriptions, tags & thumbnails"),
     ("publish", "Publish", "Upload and schedule to YouTube"),
-    ("insights", "Insights", "Channel analytics and AI strategy"),
-    ("settings", "Settings", "Full app control — APIs, Whisper, automation, intro, thumbnails"),
+    ("insights", "Insights", "Channel analytics and growth portal"),
+    ("settings", "Settings", "Channel DNA, AI & Connections, and Advanced tools"),
 ]
 
 
@@ -36,15 +36,17 @@ def build_top_bar(
     on_portal: Callable[[], None],
     on_help: Optional[Callable[[], None]] = None,
     on_add_channel: Optional[Callable[[], None]] = None,
+    on_ai_status: Optional[Callable[[], None]] = None,
+    on_channel_menu: Optional[Callable[[], None]] = None,
 ) -> Tuple[QFrame, Dict[str, QWidget]]:
-    """Application top bar: brand, workspace title, channel chip, actions."""
+    """Minimal top bar: Brand · Workspace · AI Status Pill · Channel Switcher · ? · Theme."""
     bar = QFrame()
     bar.setObjectName("topBar")
     bar.setFixedHeight(48)
 
     layout = QHBoxLayout(bar)
-    layout.setContentsMargins(12, 0, 12, 0)
-    layout.setSpacing(12)
+    layout.setContentsMargins(14, 0, 14, 0)
+    layout.setSpacing(10)
 
     brand_wrap = QWidget()
     brand_col = QVBoxLayout(brand_wrap)
@@ -61,7 +63,7 @@ def build_top_bar(
     divider = QFrame()
     divider.setObjectName("topBarDivider")
     divider.setFixedWidth(1)
-    divider.setFixedHeight(28)
+    divider.setFixedHeight(26)
     layout.addWidget(divider)
 
     workspace_title = QLabel("Queue")
@@ -70,58 +72,64 @@ def build_top_bar(
 
     layout.addStretch(1)
 
-    channel_chip = QFrame()
-    channel_chip.setObjectName("channelChip")
-    channel_chip.setProperty("connected", False)
-    chip_layout = QHBoxLayout(channel_chip)
-    chip_layout.setContentsMargins(10, 4, 8, 4)
-    chip_layout.setSpacing(8)
+    # Subtle AI status pill ("AI: Ready" green / "AI: Setup Needed" amber)
+    btn_ai_status = QPushButton("AI: Setup Needed")
+    btn_ai_status.setObjectName("aiStatusPill")
+    btn_ai_status.setProperty("ready", "false")
+    btn_ai_status.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn_ai_status.setToolTip("Optional for Captions & Shorts. Click to connect AI in 30 seconds.")
+    if on_ai_status:
+        btn_ai_status.clicked.connect(on_ai_status)
+    layout.addWidget(btn_ai_status)
 
-    channel_label = QLabel("YouTube · Not connected")
-    channel_label.setObjectName("statusLabel")
-    chip_layout.addWidget(channel_label)
-
-    btn_connect = QPushButton("Connect")
-    btn_connect.setObjectName("actionBtn")
-    btn_connect.setCursor(Qt.CursorShape.PointingHandCursor)
-    btn_connect.setFixedHeight(26)
-    btn_connect.clicked.connect(on_connect)
-    chip_layout.addWidget(btn_connect)
-    btn_add_channel = QPushButton("+ Add Channel")
-    btn_add_channel.setObjectName("ghostBtn")
-    btn_add_channel.setCursor(Qt.CursorShape.PointingHandCursor)
-    btn_add_channel.setFixedHeight(26)
-    if on_add_channel:
-        btn_add_channel.clicked.connect(on_add_channel)
+    # Single sleek Channel Switcher Pill ("My Channel ▾")
+    btn_channel_switcher = QPushButton("My Channel ▾")
+    btn_channel_switcher.setObjectName("channelSwitcherBtn")
+    btn_channel_switcher.setProperty("connected", "false")
+    btn_channel_switcher.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn_channel_switcher.setToolTip("Switch channel, edit Channel DNA, or connect YouTube")
+    if on_channel_menu:
+        btn_channel_switcher.clicked.connect(on_channel_menu)
     else:
-        btn_add_channel.clicked.connect(on_connect)
-    chip_layout.addWidget(btn_add_channel)
-    layout.addWidget(channel_chip)
+        btn_channel_switcher.clicked.connect(on_connect)
+    layout.addWidget(btn_channel_switcher)
 
-    btn_help = QPushButton("Instructions")
+    # Hidden compatibility frame/widgets so legacy references stay valid without clutter
+    channel_chip = QFrame()
+    channel_chip.setVisible(False)
+    channel_chip.setProperty("connected", False)
+    channel_label = QLabel("My Channel")
+    channel_label.setVisible(False)
+    btn_connect = QPushButton("Connect")
+    btn_connect.setVisible(False)
+    btn_connect.clicked.connect(on_connect)
+    btn_add_channel = QPushButton("+ Add Channel")
+    btn_add_channel.setVisible(False)
+    btn_add_channel.clicked.connect(on_add_channel or on_connect)
+    btn_portal = QPushButton("Insights Portal")
+    btn_portal.setVisible(False)
+    btn_portal.clicked.connect(on_portal)
+
+    btn_help = QPushButton("?")
     btn_help.setObjectName("ghostBtn")
     btn_help.setCursor(Qt.CursorShape.PointingHandCursor)
-    btn_help.setToolTip("Full software guidelines — how to use TubeDesk properly")
+    btn_help.setFixedWidth(30)
+    btn_help.setToolTip("Help & quick guide")
     if on_help:
         btn_help.clicked.connect(on_help)
     layout.addWidget(btn_help)
 
-    btn_portal = QPushButton("Insights Portal")
-    btn_portal.setObjectName("ghostBtn")
-    btn_portal.setCursor(Qt.CursorShape.PointingHandCursor)
-    btn_portal.setToolTip("Open the local AI analytics portal")
-    btn_portal.clicked.connect(on_portal)
-    layout.addWidget(btn_portal)
-
     btn_theme = QPushButton("Light")
     btn_theme.setObjectName("ghostBtn")
     btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
-    btn_theme.setFixedWidth(64)
+    btn_theme.setFixedWidth(56)
     btn_theme.clicked.connect(on_theme)
     layout.addWidget(btn_theme)
 
     refs = {
         "workspace_title": workspace_title,
+        "btn_ai_status": btn_ai_status,
+        "btn_channel_switcher": btn_channel_switcher,
         "channel_chip": channel_chip,
         "channel_label": channel_label,
         "btn_connect": btn_connect,
@@ -195,11 +203,11 @@ def build_status_bar() -> Tuple[QFrame, Dict[str, QWidget]]:
     queue.setObjectName("statusLabel")
     layout.addWidget(queue)
 
-    cloud = QPushButton("Engine: Local BYOK")
+    cloud = QPushButton("AI: Setup Needed")
     cloud.setObjectName("statusCloudPill")
     cloud.setFlat(True)
-    cloud.setCursor(Qt.CursorShape.ArrowCursor)
-    cloud.setToolTip("Local / BYOK — uses this PC and your Groq key (0 TubeDesk Cloud credits)")
+    cloud.setCursor(Qt.CursorShape.PointingHandCursor)
+    cloud.setToolTip("Optional for Captions & Shorts. Click to connect AI in 30 seconds.")
     layout.addWidget(cloud)
 
     layout.addStretch(1)
@@ -219,7 +227,7 @@ def update_cloud_status_label(
     tooltip: str = "",
     clickable: bool = False,
 ) -> None:
-    """Show engine / cloud credits badge in the status bar."""
+    """Show clean AI readiness / Cloud credits badge in the status bar."""
     if not active:
         label.setVisible(False)
         if hasattr(label, "setText"):
@@ -227,12 +235,25 @@ def update_cloud_status_label(
         return
     label.setVisible(True)
     if hasattr(label, "setText"):
-        label.setText(text or "Engine: Local BYOK")
+        label.setText(text or "AI: Setup Needed")
     label.setToolTip(tooltip or "")
-    if clickable:
-        label.setCursor(Qt.CursorShape.PointingHandCursor)
-    else:
-        label.setCursor(Qt.CursorShape.ArrowCursor)
+    label.setCursor(Qt.CursorShape.PointingHandCursor if clickable else Qt.CursorShape.ArrowCursor)
+
+
+def update_ai_status_pill(
+    pill: Optional[QPushButton],
+    *,
+    ready: bool,
+    text: str,
+    tooltip: str = "",
+) -> None:
+    if pill is None:
+        return
+    pill.setText(text)
+    pill.setToolTip(tooltip)
+    pill.setProperty("ready", "true" if ready else "false")
+    pill.style().unpolish(pill)
+    pill.style().polish(pill)
 
 
 def update_channel_chip(
@@ -243,18 +264,36 @@ def update_channel_chip(
     connected: bool,
     title: str = "",
     detail: str = "",
+    switcher_btn: Optional[QPushButton] = None,
 ) -> None:
     chip.setProperty("connected", connected)
     chip.style().unpolish(chip)
     chip.style().polish(chip)
+
+    clean_title = (title or "").strip()
+    if clean_title in ("My Local Workspace (Offline)", "Local workspace", ""):
+        clean_title = "My Channel"
+    # Strip internal parenthetical tags for the sleek pill
+    display_pill = clean_title.replace(" (Offline)", "").replace(" (YouTube)", "").strip() or "My Channel"
+
     if connected:
-        text = title or "YouTube channel"
-        if "(YouTube)" not in text and "(Offline)" not in text:
+        text = clean_title
+        if "(YouTube)" not in text:
             text = f"{text} (YouTube)"
         if detail:
             text = f"{text} · {detail}"
         label.setText(text)
         connect_btn.setText("Switch")
+        if switcher_btn is not None:
+            switcher_btn.setText(f"{display_pill} ▾")
+            switcher_btn.setProperty("connected", "true")
+            switcher_btn.style().unpolish(switcher_btn)
+            switcher_btn.style().polish(switcher_btn)
     else:
-        label.setText(title or "My Local Workspace (Offline)")
+        label.setText(clean_title)
         connect_btn.setText("Connect")
+        if switcher_btn is not None:
+            switcher_btn.setText(f"{display_pill} ▾")
+            switcher_btn.setProperty("connected", "false")
+            switcher_btn.style().unpolish(switcher_btn)
+            switcher_btn.style().polish(switcher_btn)

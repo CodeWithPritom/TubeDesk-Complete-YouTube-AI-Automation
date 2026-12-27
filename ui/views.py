@@ -18,30 +18,30 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QSplitter,
+    QStackedWidget,
+    QTabWidget,
     QTableWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
-    QProgressBar,
 )
 
 from config import (
-    DEFAULT_WHISPER_MODEL,
-    DEFAULT_WHISPER_DEVICE,
-    DEFAULT_WHISPER_COMPUTE_TYPE,
-    AVAILABLE_WHISPER_MODELS,
     AVAILABLE_COMPUTE_TYPES,
-    DEFAULT_GROQ_MODEL,
-    PRIMARY_GROQ_KEY,
-    FALLBACK_GROQ_KEY,
+    AVAILABLE_WHISPER_MODELS,
     DEFAULT_AUTO_ATTACH_INTRO,
-    EXECUTION_MODE_LOCAL,
+    DEFAULT_GROQ_MODEL,
+    DEFAULT_WHISPER_COMPUTE_TYPE,
+    DEFAULT_WHISPER_DEVICE,
+    DEFAULT_WHISPER_MODEL,
     EXECUTION_MODE_CLOUD,
-    TUBEDESK_TRIAL_URL,
+    EXECUTION_MODE_LOCAL,
+    FALLBACK_GROQ_KEY,
+    PRIMARY_GROQ_KEY,
 )
 
 
@@ -52,18 +52,37 @@ def _toolbar_strip() -> QFrame:
 
 
 def build_queue_workspace(win: Any) -> QWidget:
+    from ui.queue_empty_state import CollapsibleActivityLog, QueueEmptyStateWidget
+
     page = QWidget()
     page.setObjectName("workspaceChrome")
     layout = QVBoxLayout(page)
     layout.setContentsMargins(10, 10, 10, 10)
     layout.setSpacing(8)
 
+    # Stacked center: Empty-State Drop Canvas (0) vs Active Queue Table (1)
+    win.queue_view_stack = QStackedWidget()
+
+    win.queue_empty_state = QueueEmptyStateWidget(
+        on_add_video=win._add_video_files_dialog,
+        on_add_folder=win._add_folder_dialog,
+        on_step_channel=win._open_channel_dna_settings,
+        on_step_ai=win._open_ai_connect_dialog,
+    )
+    win.queue_view_stack.addWidget(win.queue_empty_state)
+
+    active_wrap = QWidget()
+    active_layout = QVBoxLayout(active_wrap)
+    active_layout.setContentsMargins(0, 0, 0, 0)
+    active_layout.setSpacing(8)
+
     toolbar = _toolbar_strip()
     toolbar_layout = QHBoxLayout(toolbar)
     toolbar_layout.setContentsMargins(8, 6, 8, 6)
     toolbar_layout.setSpacing(6)
 
-    btn_add_files = QPushButton("Add files")
+    btn_add_files = QPushButton("+ Add Video")
+    btn_add_files.setObjectName("actionBtn")
     btn_add_files.setCursor(Qt.CursorShape.PointingHandCursor)
     btn_add_files.clicked.connect(win._add_video_files_dialog)
     toolbar_layout.addWidget(btn_add_files)
@@ -111,7 +130,7 @@ def build_queue_workspace(win: Any) -> QWidget:
     win.txt_filter_queue = QLineEdit()
     win.txt_filter_queue.setPlaceholderText("Filter…")
     win.txt_filter_queue.setClearButtonEnabled(True)
-    win.txt_filter_queue.setFixedWidth(160)
+    win.txt_filter_queue.setFixedWidth(140)
     win.txt_filter_queue.textChanged.connect(win._filter_queue_table)
     toolbar_layout.addWidget(win.txt_filter_queue)
 
@@ -131,14 +150,7 @@ def build_queue_workspace(win: Any) -> QWidget:
     toolbar_layout.addStretch()
     win.lbl_queue_count = QLabel("Queue: 0")
     toolbar_layout.addWidget(win.lbl_queue_count)
-    layout.addWidget(toolbar)
-
-    queue_splitter = QSplitter(Qt.Orientation.Vertical)
-    queue_splitter.setChildrenCollapsible(False)
-
-    table_container = QWidget()
-    table_layout = QVBoxLayout(table_container)
-    table_layout.setContentsMargins(0, 0, 0, 0)
+    active_layout.addWidget(toolbar)
 
     win.table = QTableWidget(0, 8)
     win.table.setAlternatingRowColors(True)
@@ -156,51 +168,58 @@ def build_queue_workspace(win: Any) -> QWidget:
     win.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     win.table.cellClicked.connect(win._on_table_row_clicked)
     win.table.cellDoubleClicked.connect(win._on_table_row_double_clicked)
-    table_layout.addWidget(win.table)
-    queue_splitter.addWidget(table_container)
+    active_layout.addWidget(win.table, 1)
 
-    log_box = QGroupBox("Console")
-    log_box_layout = QVBoxLayout(log_box)
-    log_toolbar = QHBoxLayout()
-    btn_clear_log = QPushButton("Clear log")
-    btn_clear_log.setObjectName("copyBtn")
-    btn_clear_log.clicked.connect(lambda: win.console_log.clear())
-    log_toolbar.addStretch()
-    log_toolbar.addWidget(btn_clear_log)
-    log_box_layout.addLayout(log_toolbar)
-    win.console_log = QTextEdit()
-    win.console_log.setObjectName("consoleLog")
-    win.console_log.setReadOnly(True)
-    win.console_log.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
-    log_box_layout.addWidget(win.console_log)
-    queue_splitter.addWidget(log_box)
-    queue_splitter.setSizes([360, 180])
-    layout.addWidget(queue_splitter, 1)
+    win.queue_view_stack.addWidget(active_wrap)
+    win.queue_view_stack.setCurrentIndex(0)
+    layout.addWidget(win.queue_view_stack, 1)
 
-    win.lbl_queue_cost_estimate = QLabel("0 TubeDesk credits (Local BYOK)")
+    # Cloud-only estimate (hidden when empty or free local mode)
+    win.lbl_queue_cost_estimate = QLabel("")
     win.lbl_queue_cost_estimate.setObjectName("statusLabel")
     win.lbl_queue_cost_estimate.setWordWrap(True)
+    win.lbl_queue_cost_estimate.setVisible(False)
     layout.addWidget(win.lbl_queue_cost_estimate)
 
-    action_layout = QHBoxLayout()
-    win.btn_start = QPushButton("Start processing")
+    # Action bar stays hidden until >= 1 video is queued
+    win.queue_action_bar = QWidget()
+    action_layout = QHBoxLayout(win.queue_action_bar)
+    action_layout.setContentsMargins(0, 0, 0, 0)
+    action_layout.setSpacing(8)
+    win.btn_start = QPushButton("✨ Process Queue")
     win.btn_start.setObjectName("primaryBtn")
     win.btn_start.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_start.setFixedHeight(40)
+    win.btn_start.setFixedHeight(38)
     win.btn_start.clicked.connect(win._start_processing)
     action_layout.addWidget(win.btn_start, 3)
+
+    win.btn_queue_optimize = QPushButton("✨ Optimize Video")
+    win.btn_queue_optimize.setObjectName("actionBtn")
+    win.btn_queue_optimize.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_queue_optimize.setFixedHeight(38)
+    win.btn_queue_optimize.setToolTip("Generate AI SEO for the selected video using your Channel DNA")
+    win.btn_queue_optimize.clicked.connect(win._optimize_current_video)
+    action_layout.addWidget(win.btn_queue_optimize, 1)
+
     win.btn_stop = QPushButton("Cancel")
     win.btn_stop.setObjectName("dangerBtn")
     win.btn_stop.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_stop.setEnabled(False)
-    win.btn_stop.setFixedHeight(40)
+    win.btn_stop.setFixedHeight(38)
     win.btn_stop.clicked.connect(win._cancel_processing)
     action_layout.addWidget(win.btn_stop, 1)
-    layout.addLayout(action_layout)
+    win.queue_action_bar.setVisible(False)
+    layout.addWidget(win.queue_action_bar)
 
     win.progress_bar = QProgressBar()
     win.progress_bar.setValue(0)
+    win.progress_bar.setVisible(False)
     layout.addWidget(win.progress_bar)
+
+    # Collapsed Activity Log drawer (replaces giant always-open black Console box)
+    win.activity_log = CollapsibleActivityLog()
+    win.console_log = win.activity_log.console_log
+    layout.addWidget(win.activity_log)
     return page
 
 
@@ -216,27 +235,16 @@ def build_seo_workspace(win: Any) -> QWidget:
     inspect_header_layout.setSpacing(8)
     inspect_header_layout.addWidget(QLabel("Video"))
     win.combo_inspect_video = QComboBox()
-    win.combo_inspect_video.setMinimumWidth(240)
+    win.combo_inspect_video.setMinimumWidth(220)
     win.combo_inspect_video.currentIndexChanged.connect(win._on_inspect_combo_changed)
     inspect_header_layout.addWidget(win.combo_inspect_video)
 
-    win.btn_open_folder = QPushButton("Open folder")
-    win.btn_open_folder.setObjectName("actionBtn")
-    win.btn_open_folder.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_open_folder.clicked.connect(win._open_current_video_folder)
-    inspect_header_layout.addWidget(win.btn_open_folder)
-
-    win.btn_save_edits = QPushButton("Save edits")
-    win.btn_save_edits.setObjectName("actionBtn")
-    win.btn_save_edits.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_save_edits.clicked.connect(win._save_inspector_edits)
-    inspect_header_layout.addWidget(win.btn_save_edits)
-
-    win.btn_send_to_uploader = QPushButton("Send to Publish")
-    win.btn_send_to_uploader.setObjectName("primaryBtn")
-    win.btn_send_to_uploader.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_send_to_uploader.clicked.connect(win._send_current_to_uploader)
-    inspect_header_layout.addWidget(win.btn_send_to_uploader)
+    win.btn_optimize_video = QPushButton("✨ Optimize Video")
+    win.btn_optimize_video.setObjectName("primaryBtn")
+    win.btn_optimize_video.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_optimize_video.setToolTip("1-click AI SEO pass using your saved Channel DNA")
+    win.btn_optimize_video.clicked.connect(win._optimize_current_video)
+    inspect_header_layout.addWidget(win.btn_optimize_video)
 
     win.btn_ctr_preview = QPushButton("CTR Preview")
     win.btn_ctr_preview.setObjectName("actionBtn")
@@ -244,6 +252,24 @@ def build_seo_workspace(win: Any) -> QWidget:
     win.btn_ctr_preview.setToolTip("Preview this title and thumbnail in a local YouTube feed mock")
     win.btn_ctr_preview.clicked.connect(win._open_ctr_preview)
     inspect_header_layout.addWidget(win.btn_ctr_preview)
+
+    win.btn_save_edits = QPushButton("Save edits")
+    win.btn_save_edits.setObjectName("actionBtn")
+    win.btn_save_edits.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_save_edits.clicked.connect(win._save_inspector_edits)
+    inspect_header_layout.addWidget(win.btn_save_edits)
+
+    win.btn_open_folder = QPushButton("Open folder")
+    win.btn_open_folder.setObjectName("ghostBtn")
+    win.btn_open_folder.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_open_folder.clicked.connect(win._open_current_video_folder)
+    inspect_header_layout.addWidget(win.btn_open_folder)
+
+    win.btn_send_to_uploader = QPushButton("Send to Publish")
+    win.btn_send_to_uploader.setObjectName("actionBtn")
+    win.btn_send_to_uploader.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_send_to_uploader.clicked.connect(win._send_current_to_uploader)
+    inspect_header_layout.addWidget(win.btn_send_to_uploader)
 
     inspect_header_layout.addStretch()
     win.lbl_inspect_status = QLabel("Select a processed video")
@@ -362,7 +388,7 @@ def build_publish_workspace(win: Any) -> QWidget:
     win.lbl_channel_avatar = QLabel("YT")
     win.lbl_channel_avatar.setStyleSheet("font-weight: 700; font-size: 14px;")
     yt_auth_layout.addWidget(win.lbl_channel_avatar)
-    win.lbl_channel_name = QLabel("Checking YouTube connection…")
+    win.lbl_channel_name = QLabel("Ready to export — connect YouTube only for direct upload")
     win.lbl_channel_name.setWordWrap(True)
     yt_auth_layout.addWidget(win.lbl_channel_name, 1)
     win.btn_auth_yt = QPushButton("Connect YouTube")
@@ -370,8 +396,10 @@ def build_publish_workspace(win: Any) -> QWidget:
     win.btn_auth_yt.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_auth_yt.clicked.connect(win._authenticate_youtube)
     yt_auth_layout.addWidget(win.btn_auth_yt)
-    win.btn_select_secrets = QPushButton("client_secrets.json")
+    win.btn_select_secrets = QPushButton("Google App (.json)")
+    win.btn_select_secrets.setObjectName("ghostBtn")
     win.btn_select_secrets.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_select_secrets.setVisible(False)
     win.btn_select_secrets.clicked.connect(win._select_secrets_file)
     yt_auth_layout.addWidget(win.btn_select_secrets)
     win.btn_disconnect_yt = QPushButton("Disconnect")
@@ -409,7 +437,7 @@ def build_publish_workspace(win: Any) -> QWidget:
     yt_toolbar.addWidget(win.chk_ai_disclosure)
     from core.user_settings import load_user_settings as _load_caption_settings
 
-    win.chk_auto_captions = QCheckBox("YouTube Auto-Upload Captions (400 quota / force-ssl)")
+    win.chk_auto_captions = QCheckBox("Upload Captions (400 quota)")
     win.chk_auto_captions.setChecked(bool(_load_caption_settings().get("auto_upload_captions")))
     win.chk_auto_captions.setToolTip(
         "Off by default. Uploading a captions.srt track uses about 400 YouTube quota units "
@@ -457,7 +485,7 @@ def build_publish_workspace(win: Any) -> QWidget:
     win.txt_filter_yt = QLineEdit()
     win.txt_filter_yt.setPlaceholderText("Filter…")
     win.txt_filter_yt.setClearButtonEnabled(True)
-    win.txt_filter_yt.setFixedWidth(160)
+    win.txt_filter_yt.setFixedWidth(150)
     win.txt_filter_yt.textChanged.connect(win._filter_yt_table)
     yt_toolbar.addWidget(win.txt_filter_yt)
 
@@ -533,15 +561,15 @@ def build_insights_workspace(win: Any) -> QWidget:
     title.setStyleSheet("font-size: 18px; font-weight: 700;")
     header_row.addWidget(title)
     header_row.addStretch(1)
-    win.btn_refresh_memory = QPushButton("Refresh channel memory")
+    win.btn_refresh_memory = QPushButton("Sync from YouTube")
     win.btn_refresh_memory.setObjectName("primaryBtn")
     win.btn_refresh_memory.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_refresh_memory.setToolTip(
-        "Scan your connected channel videos, topics, tags, and rebuild AI agent memory"
+        "Scan your connected channel videos, topics, and tags to enrich Channel DNA"
     )
     win.btn_refresh_memory.clicked.connect(win._refresh_channel_memory)
     header_row.addWidget(win.btn_refresh_memory)
-    win.btn_open_portal = QPushButton("Open Insights Portal")
+    win.btn_open_portal = QPushButton("Open Analytics Portal")
     win.btn_open_portal.setObjectName("actionBtn")
     win.btn_open_portal.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_open_portal.clicked.connect(win._open_ai_portal)
@@ -549,13 +577,12 @@ def build_insights_workspace(win: Any) -> QWidget:
     layout.addLayout(header_row)
 
     blurb = QLabel(
-        "Personalized intelligence for your connected channel. Refresh memory so SEO and AI agents "
-        "understand entity, flavour, topics, tags, and indexing — not generic defaults."
+        "Channel intelligence tailored to your real uploads and Channel DNA profile."
     )
     blurb.setWordWrap(True)
     layout.addWidget(blurb)
 
-    win.lbl_memory_status = QLabel("Memory: not built yet")
+    win.lbl_memory_status = QLabel("Profile not personalized yet")
     win.lbl_memory_status.setWordWrap(True)
     layout.addWidget(win.lbl_memory_status)
 
@@ -563,12 +590,12 @@ def build_insights_workspace(win: Any) -> QWidget:
     cols.setSpacing(12)
 
     left = QVBoxLayout()
-    entity_box = QGroupBox("Channel entity")
+    entity_box = QGroupBox("Channel identity")
     entity_layout = QVBoxLayout(entity_box)
     win.lbl_insight_brand = QLabel("Brand: —")
     win.lbl_insight_brand.setWordWrap(True)
     entity_layout.addWidget(win.lbl_insight_brand)
-    win.lbl_insight_persona = QLabel("Persona: —")
+    win.lbl_insight_persona = QLabel("Positioning: —")
     win.lbl_insight_persona.setWordWrap(True)
     entity_layout.addWidget(win.lbl_insight_persona)
     win.lbl_insight_audience = QLabel("Audience: —")
@@ -576,7 +603,7 @@ def build_insights_workspace(win: Any) -> QWidget:
     entity_layout.addWidget(win.lbl_insight_audience)
     win.lbl_insight_language = QLabel("Language: —")
     entity_layout.addWidget(win.lbl_insight_language)
-    win.lbl_insight_tone = QLabel("Flavour / tone: —")
+    win.lbl_insight_tone = QLabel("Voice / tone: —")
     win.lbl_insight_tone.setWordWrap(True)
     entity_layout.addWidget(win.lbl_insight_tone)
     left.addWidget(entity_box)
@@ -605,14 +632,13 @@ def build_insights_workspace(win: Any) -> QWidget:
     tags_layout.addWidget(win.lbl_insight_videos)
     right.addWidget(tags_box)
 
-    brief_box = QGroupBox("AI agent memory brief")
+    brief_box = QGroupBox("Channel brief")
     brief_layout = QVBoxLayout(brief_box)
     win.txt_agent_brief = QTextEdit()
     win.txt_agent_brief.setReadOnly(True)
     win.txt_agent_brief.setMinimumHeight(220)
     win.txt_agent_brief.setPlaceholderText(
-        "After you refresh channel memory, the living agent brief appears here and "
-        "is injected into SEO + Insights AI automatically."
+        "Set your Channel DNA in Settings or sync your YouTube channel to populate your brief."
     )
     brief_layout.addWidget(win.txt_agent_brief)
     right.addWidget(brief_box)
@@ -622,78 +648,146 @@ def build_insights_workspace(win: Any) -> QWidget:
     cols.addLayout(right, 1)
     layout.addLayout(cols)
 
-    tip = QLabel(
-        "Tip: Connect YouTube first, then Refresh. Memory is stored in the active channel workspace "
-        "and reused across Queue SEO and the Insights Portal."
-    )
-    tip.setWordWrap(True)
-    tip.setStyleSheet("color: #8e8e8e; font-size: 11px;")
-    layout.addWidget(tip)
-
     scroll.setWidget(container)
     outer.addWidget(scroll)
     return page
 
 
 def build_settings_workspace(win: Any) -> QWidget:
-    """Full Settings workspace — all app engine / API / automation controls."""
+    """3-Tab Settings workspace: Channel DNA · AI & Connections · Advanced."""
+    from core.ai_gate import get_active_byo_credentials, get_ai_status
+    from core.user_settings import load_user_settings, mask_api_key
+    from ui.channel_dna_widget import ChannelDNAWidget
+    from ui.model_manager_widget import build_model_manager_group
+
+    _settings = load_user_settings()
+    _byo = get_active_byo_credentials()
+    _ai = get_ai_status()
+
     page = QWidget()
     page.setObjectName("workspaceChrome")
     outer = QVBoxLayout(page)
-    outer.setContentsMargins(0, 0, 0, 0)
-    outer.setSpacing(0)
-
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setFrameShape(QFrame.Shape.NoFrame)
-
-    container = QWidget()
-    container.setObjectName("propertiesInner")
-    layout = QVBoxLayout(container)
-    layout.setContentsMargins(20, 16, 20, 24)
-    layout.setSpacing(14)
+    outer.setContentsMargins(16, 12, 16, 12)
+    outer.setSpacing(10)
 
     header = QLabel("Settings")
-    header.setObjectName("workspaceTitle")
     header.setStyleSheet("font-size: 18px; font-weight: 700;")
-    layout.addWidget(header)
+    outer.addWidget(header)
 
-    sub = QLabel("Full control of workflow, APIs, Whisper, automation, intro merger, and thumbnails.")
-    sub.setWordWrap(True)
-    layout.addWidget(sub)
+    win.settings_tabs = QTabWidget()
+    win.settings_tabs.setObjectName("settingsTabs")
 
-    win.lbl_engine_billing_banner = QLabel(
-        "Active: Local / BYOK — Uses your PC + your own Groq key (0 TubeDesk Cloud credits)"
-    )
+    # ── TAB 1: Channel DNA (Set-Once Personalization) ────────────
+    tab_dna_scroll = QScrollArea()
+    tab_dna_scroll.setWidgetResizable(True)
+    tab_dna_scroll.setFrameShape(QFrame.Shape.NoFrame)
+    tab_dna_inner = QWidget()
+    dna_lay = QVBoxLayout(tab_dna_inner)
+    dna_lay.setContentsMargins(14, 14, 14, 18)
+    dna_lay.setSpacing(12)
+
+    win.channel_dna_widget = ChannelDNAWidget(win)
+    win.channel_dna_widget.profile_saved.connect(win._on_channel_dna_saved)
+    dna_lay.addWidget(win.channel_dna_widget)
+
+    # Creator media branding right inside Channel DNA (Intro clip + Face/Avatar)
+    brand_media_row = QHBoxLayout()
+    brand_media_row.setSpacing(12)
+
+    intro_box = QGroupBox("Channel Intro Clip (Optional)")
+    intro_layout = QVBoxLayout(intro_box)
+    win.intro_card = QFrame()
+    win.intro_card.setObjectName("panelCard")
+    intro_card_layout = QVBoxLayout(win.intro_card)
+    intro_card_layout.setContentsMargins(10, 8, 10, 8)
+    intro_card_layout.setSpacing(6)
+    win.lbl_intro_status = QLabel()
+    win.lbl_intro_status.setWordWrap(True)
+    intro_card_layout.addWidget(win.lbl_intro_status)
+    intro_file_row = QHBoxLayout()
+    win.txt_intro_path = QLineEdit()
+    win.txt_intro_path.setPlaceholderText("Path to intro.mp4")
+    win.txt_intro_path.setText(win.intro_video_path)
+    win.txt_intro_path.textChanged.connect(win._on_intro_path_changed)
+    intro_file_row.addWidget(win.txt_intro_path, 1)
+    win.btn_browse_intro = QPushButton("Browse")
+    win.btn_browse_intro.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_browse_intro.clicked.connect(win._browse_intro_dialog)
+    intro_file_row.addWidget(win.btn_browse_intro)
+    win.btn_reset_intro = QPushButton("Clear")
+    win.btn_reset_intro.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_reset_intro.clicked.connect(win._reset_intro_dialog)
+    intro_file_row.addWidget(win.btn_reset_intro)
+    intro_card_layout.addLayout(intro_file_row)
+    win.lbl_triggers_info = QLabel("Auto-inserts before your video intro phrase when enabled.")
+    win.lbl_triggers_info.setWordWrap(True)
+    win.lbl_triggers_info.setObjectName("statusLabel")
+    intro_card_layout.addWidget(win.lbl_triggers_info)
+    intro_layout.addWidget(win.intro_card)
+    brand_media_row.addWidget(intro_box, 1)
+
+    avatar_box = QGroupBox("Face / Avatar Reference (Thumbnails)")
+    avatar_layout = QVBoxLayout(avatar_box)
+    char_card = QFrame()
+    char_card.setObjectName("panelCard")
+    char_card_layout = QVBoxLayout(char_card)
+    char_card_layout.setContentsMargins(10, 8, 10, 8)
+    char_row = QHBoxLayout()
+    win.lbl_char_preview = QLabel("—")
+    win.lbl_char_preview.setFixedSize(48, 48)
+    win.lbl_char_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    char_row.addWidget(win.lbl_char_preview)
+    win.lbl_char_name = QLabel()
+    win.lbl_char_name.setWordWrap(True)
+    char_row.addWidget(win.lbl_char_name, 1)
+    char_card_layout.addLayout(char_row)
+    btn_char_row = QHBoxLayout()
+    win.btn_select_character = QPushButton("Choose Image")
+    win.btn_select_character.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_select_character.clicked.connect(win._select_character_image_dialog)
+    btn_char_row.addWidget(win.btn_select_character)
+    win.btn_reset_character = QPushButton("Clear")
+    win.btn_reset_character.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_reset_character.clicked.connect(win._reset_character_image)
+    btn_char_row.addWidget(win.btn_reset_character)
+    btn_char_row.addStretch(1)
+    char_card_layout.addLayout(btn_char_row)
+    avatar_layout.addWidget(char_card)
+    brand_media_row.addWidget(avatar_box, 1)
+    dna_lay.addLayout(brand_media_row)
+    dna_lay.addStretch(1)
+    tab_dna_scroll.setWidget(tab_dna_inner)
+    win.settings_tabs.addTab(tab_dna_scroll, "Channel DNA")
+
+    # ── TAB 2: AI & Connections ──────────────────────────────────
+    tab_ai_scroll = QScrollArea()
+    tab_ai_scroll.setWidgetResizable(True)
+    tab_ai_scroll.setFrameShape(QFrame.Shape.NoFrame)
+    tab_ai_inner = QWidget()
+    ai_lay = QVBoxLayout(tab_ai_inner)
+    ai_lay.setContentsMargins(14, 14, 14, 18)
+    ai_lay.setSpacing(12)
+
+    ai_hero = QFrame()
+    ai_hero.setObjectName("panelCard")
+    ai_hero_lay = QHBoxLayout(ai_hero)
+    ai_hero_lay.setContentsMargins(14, 12, 14, 12)
+    win.lbl_engine_billing_banner = QLabel(_ai["pill_text"] + " — " + _ai["tooltip"])
     win.lbl_engine_billing_banner.setObjectName("engineBillingBanner")
     win.lbl_engine_billing_banner.setWordWrap(True)
-    win.lbl_engine_billing_banner.setStyleSheet(
-        "padding: 8px 10px; border: 1px solid #3e3e3e; border-radius: 4px; font-weight: 600;"
-    )
-    layout.addWidget(win.lbl_engine_billing_banner)
+    ai_hero_lay.addWidget(win.lbl_engine_billing_banner, 1)
+    win.btn_connect_ai_quick = QPushButton("Connect / Change AI Key")
+    win.btn_connect_ai_quick.setObjectName("primaryBtn")
+    win.btn_connect_ai_quick.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_connect_ai_quick.clicked.connect(win._open_ai_connect_dialog)
+    ai_hero_lay.addWidget(win.btn_connect_ai_quick)
+    ai_lay.addWidget(ai_hero)
 
-    columns = QHBoxLayout()
-    columns.setSpacing(14)
-
-    left = QVBoxLayout()
-    left.setSpacing(12)
-    right = QVBoxLayout()
-    right.setSpacing(12)
-
-    # --- Execution engine (Local BYOK vs TubeDesk Cloud) ---
-    from core.user_settings import load_user_settings, mask_api_key
-
-    _settings = load_user_settings()
-    engine_box = QGroupBox("Execution Engine Mode")
+    engine_box = QGroupBox("AI Provider")
     engine_layout = QVBoxLayout(engine_box)
     win.execution_mode_combo = QComboBox()
-    win.execution_mode_combo.addItem(
-        "Local / BYOK (Free Open-Source)", EXECUTION_MODE_LOCAL
-    )
-    win.execution_mode_combo.addItem(
-        "TubeDesk Cloud API (Recommended for Low-Spec PCs / Zero Setup)",
-        EXECUTION_MODE_CLOUD,
-    )
+    win.execution_mode_combo.addItem("Your Own Free AI Key (Local Whisper)", EXECUTION_MODE_LOCAL)
+    win.execution_mode_combo.addItem("TubeDesk Cloud (Zero Setup)", EXECUTION_MODE_CLOUD)
     idx = win.execution_mode_combo.findData(_settings.get("execution_mode") or EXECUTION_MODE_LOCAL)
     win.execution_mode_combo.setCurrentIndex(max(0, idx))
     engine_layout.addWidget(win.execution_mode_combo)
@@ -701,9 +795,9 @@ def build_settings_workspace(win: Any) -> QWidget:
     win.cloud_engine_panel = QFrame()
     win.cloud_engine_panel.setObjectName("panelCard")
     cloud_layout = QVBoxLayout(win.cloud_engine_panel)
-    cloud_layout.setContentsMargins(8, 8, 8, 8)
+    cloud_layout.setContentsMargins(10, 10, 10, 10)
     cloud_layout.setSpacing(6)
-    cloud_layout.addWidget(QLabel("TubeDesk API Key (td_live_…)"))
+    cloud_layout.addWidget(QLabel("TubeDesk Cloud Key"))
     key_row = QHBoxLayout()
     win.vidstudio_key_input = QLineEdit()
     win.vidstudio_key_input.setEchoMode(QLineEdit.EchoMode.Password)
@@ -715,27 +809,27 @@ def build_settings_workspace(win: Any) -> QWidget:
     win.btn_toggle_vidstudio_key.clicked.connect(win._toggle_vidstudio_key_visibility)
     key_row.addWidget(win.btn_toggle_vidstudio_key)
     cloud_layout.addLayout(key_row)
-    win.lbl_vidstudio_key_masked = QLabel()
-    win.lbl_vidstudio_key_masked.setText(
+    win.lbl_vidstudio_key_masked = QLabel(
         f"Saved: {mask_api_key(_settings.get('tubedesk_api_key') or '')}"
         if _settings.get("tubedesk_api_key")
-        else "No key saved yet."
+        else "No Cloud Key saved yet."
     )
     cloud_layout.addWidget(win.lbl_vidstudio_key_masked)
     btn_row = QHBoxLayout()
     win.btn_verify_vidstudio_key = QPushButton("Verify Key")
-    win.btn_verify_vidstudio_key.setObjectName("primaryButton")
+    win.btn_verify_vidstudio_key.setObjectName("primaryBtn")
     win.btn_verify_vidstudio_key.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_verify_vidstudio_key.clicked.connect(win._verify_vidstudio_key)
     btn_row.addWidget(win.btn_verify_vidstudio_key)
-    win.btn_view_cloud_usage = QPushButton("View Usage & Cost Breakdown")
+    win.btn_view_cloud_usage = QPushButton("Usage & Credits")
     win.btn_view_cloud_usage.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_view_cloud_usage.clicked.connect(win._open_cloud_usage_dialog)
     btn_row.addWidget(win.btn_view_cloud_usage)
-    win.btn_vidstudio_trial = QPushButton("Start 3-Day Free Trial / Get Key")
+    win.btn_vidstudio_trial = QPushButton("Get 100 Free Credits")
     win.btn_vidstudio_trial.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_vidstudio_trial.clicked.connect(win._open_vidstudio_trial)
     btn_row.addWidget(win.btn_vidstudio_trial)
+    btn_row.addStretch(1)
     cloud_layout.addLayout(btn_row)
     win.lbl_cloud_pricing = QLabel("Credit pricing: Transcribe: 1 cr/min · SEO: 2 cr · Thumbnail: 5 cr")
     win.lbl_cloud_pricing.setWordWrap(True)
@@ -745,74 +839,116 @@ def build_settings_workspace(win: Any) -> QWidget:
     cloud_layout.addWidget(win.lbl_vidstudio_status)
     engine_layout.addWidget(win.cloud_engine_panel)
     win.execution_mode_combo.currentIndexChanged.connect(win._on_execution_mode_changed)
-    left.addWidget(engine_box)
+    ai_lay.addWidget(engine_box)
 
-    # --- Workflow ---
-    mode_box = QGroupBox("Workflow")
-    mode_layout = QVBoxLayout(mode_box)
-    win.mode_combo = QComboBox()
-    win.mode_combo.addItems([
-        "Mode 1: Generate deliverables only (review first)",
-        "Mode 2: Full Auto-Pilot (generate + upload private)",
-    ])
-    mode_layout.addWidget(win.mode_combo)
-    left.addWidget(mode_box)
-
-    # --- Groq (Local / BYOK) ---
-    groq_box = QGroupBox("Groq API (Local / BYOK)")
+    # Local AI Key panel (clean, encrypted via DPAPI on Save)
+    groq_box = QGroupBox("Your Free AI Key (Stored Encrypted on This PC)")
     groq_layout = QVBoxLayout(groq_box)
     win.lbl_groq_hint = QLabel()
     win.lbl_groq_hint.setWordWrap(True)
     groq_layout.addWidget(win.lbl_groq_hint)
-    groq_layout.addWidget(QLabel("Primary key"))
+    groq_layout.addWidget(QLabel("Primary key (Groq default)"))
     win.key_input = QLineEdit()
     win.key_input.setEchoMode(QLineEdit.EchoMode.Password)
-    win.key_input.setPlaceholderText("Required for Local / BYOK SEO")
-    win.key_input.setText(os.getenv("GROQ_API_KEY", PRIMARY_GROQ_KEY or ""))
+    win.key_input.setPlaceholderText("Optional — paste a free Groq key (gsk_…)")
+    win.key_input.setText(_byo.get("api_key") or os.getenv("GROQ_API_KEY", PRIMARY_GROQ_KEY or ""))
     win.key_input.textChanged.connect(win._update_groq_hint)
     groq_layout.addWidget(win.key_input)
-    groq_layout.addWidget(QLabel("Fallback key"))
+    groq_layout.addWidget(QLabel("Fallback key (optional)"))
     win.fallback_key_input = QLineEdit()
     win.fallback_key_input.setEchoMode(QLineEdit.EchoMode.Password)
-    win.fallback_key_input.setText(os.getenv("GROQ_FALLBACK_KEY", FALLBACK_GROQ_KEY or ""))
+    win.fallback_key_input.setText(_byo.get("fallback_key") or os.getenv("GROQ_FALLBACK_KEY", FALLBACK_GROQ_KEY or ""))
     groq_layout.addWidget(win.fallback_key_input)
-    groq_layout.addWidget(QLabel("Model"))
-    win.groq_model_combo = QComboBox()
-    win.groq_model_combo.addItems([DEFAULT_GROQ_MODEL or "openai/gpt-oss-20b", "openai/gpt-oss-20b"])
-    seen = set()
-    for i in range(win.groq_model_combo.count() - 1, -1, -1):
-        t = win.groq_model_combo.itemText(i)
-        if t in seen:
-            win.groq_model_combo.removeItem(i)
-        else:
-            seen.add(t)
-    groq_layout.addWidget(win.groq_model_combo)
     win.local_byok_panel = groq_box
-    left.addWidget(groq_box)
+    ai_lay.addWidget(groq_box)
 
-    # --- Whisper (Local / BYOK) ---
-    whisper_box = QGroupBox("Whisper engine (Local / BYOK)")
+    # Simple Automation Preferences
+    auto_box = QGroupBox("Workflow Defaults")
+    auto_layout = QVBoxLayout(auto_box)
+    win.mode_combo = QComboBox()
+    win.mode_combo.addItems([
+        "Review first (generate SEO & captions before uploading)",
+        "Full Auto-Pilot (generate + upload private)",
+    ])
+    auto_layout.addWidget(win.mode_combo)
+    win.chk_auto_bundle = QCheckBox("Organize each video into its own ready folder")
+    win.chk_auto_bundle.setChecked(True)
+    auto_layout.addWidget(win.chk_auto_bundle)
+    win.chk_auto_rename = QCheckBox("Rename video files to match SEO title")
+    win.chk_auto_rename.setChecked(True)
+    auto_layout.addWidget(win.chk_auto_rename)
+    win.chk_auto_export = QCheckBox("Save SEO metadata (.txt & .json)")
+    win.chk_auto_export.setChecked(True)
+    auto_layout.addWidget(win.chk_auto_export)
+    win.chk_auto_thumbnail = QCheckBox("Generate AI thumbnail")
+    win.chk_auto_thumbnail.setChecked(True)
+    win.chk_auto_thumbnail.toggled.connect(lambda *_: getattr(win, "_refresh_queue_cost_estimate", lambda: None)())
+    auto_layout.addWidget(win.chk_auto_thumbnail)
+    win.chk_auto_intro = QCheckBox("Auto-attach intro clip")
+    win.chk_auto_intro.setChecked(DEFAULT_AUTO_ATTACH_INTRO)
+    win.chk_auto_intro.toggled.connect(win._toggle_intro_options)
+    auto_layout.addWidget(win.chk_auto_intro)
+    auto_layout.addWidget(QLabel("Extra SEO instructions (optional)"))
+    win.txt_custom_instructions = QLineEdit()
+    win.txt_custom_instructions.setPlaceholderText("e.g. Keep titles under 60 characters")
+    auto_layout.addWidget(win.txt_custom_instructions)
+    ai_lay.addWidget(auto_box)
+
+    # Simple YouTube connection shortcut
+    yt_card = QFrame()
+    yt_card.setObjectName("panelCard")
+    yt_card_lay = QHBoxLayout(yt_card)
+    yt_card_lay.setContentsMargins(14, 12, 14, 12)
+    yt_lbl = QLabel("YouTube Connection — Optional (required only for direct upload)")
+    yt_lbl.setWordWrap(True)
+    yt_card_lay.addWidget(yt_lbl, 1)
+    btn_open_yt = QPushButton("Connect / Manage YouTube")
+    btn_open_yt.setObjectName("actionBtn")
+    btn_open_yt.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn_open_yt.clicked.connect(win._add_youtube_channel)
+    yt_card_lay.addWidget(btn_open_yt)
+    ai_lay.addWidget(yt_card)
+    ai_lay.addStretch(1)
+
+    tab_ai_scroll.setWidget(tab_ai_inner)
+    win.settings_tabs.addTab(tab_ai_scroll, "AI & Connections")
+
+    # ── TAB 3: Advanced (Technical plumbing tucked away) ─────────
+    tab_adv_scroll = QScrollArea()
+    tab_adv_scroll.setWidgetResizable(True)
+    tab_adv_scroll.setFrameShape(QFrame.Shape.NoFrame)
+    tab_adv_inner = QWidget()
+    adv_lay = QVBoxLayout(tab_adv_inner)
+    adv_lay.setContentsMargins(14, 14, 14, 18)
+    adv_lay.setSpacing(12)
+
+    adv_note = QLabel("Technical engine settings. Most creators can leave these on default.")
+    adv_note.setObjectName("statusLabel")
+    adv_lay.addWidget(adv_note)
+
+    whisper_box = QGroupBox("Local Transcription (Whisper Engine)")
     win.whisper_panel = whisper_box
     whisper_layout = QVBoxLayout(whisper_box)
     win.lbl_hw_chip = QLabel("Hardware recommendation loads in the background.")
     win.lbl_hw_chip.setWordWrap(True)
     whisper_layout.addWidget(win.lbl_hw_chip)
-    whisper_layout.addWidget(QLabel("Device"))
+    wgrid = QGridLayout()
+    wgrid.addWidget(QLabel("Device"), 0, 0)
     win.device_combo = QComboBox()
     win.device_combo.addItems(["cuda", "cpu"])
     win.device_combo.setCurrentText(_settings.get("whisper_device") or DEFAULT_WHISPER_DEVICE)
-    whisper_layout.addWidget(win.device_combo)
-    whisper_layout.addWidget(QLabel("Model"))
+    wgrid.addWidget(win.device_combo, 0, 1)
+    wgrid.addWidget(QLabel("Model"), 0, 2)
     win.model_combo = QComboBox()
     win.model_combo.addItems(AVAILABLE_WHISPER_MODELS)
     win.model_combo.setCurrentText(_settings.get("whisper_model") or DEFAULT_WHISPER_MODEL)
-    whisper_layout.addWidget(win.model_combo)
-    whisper_layout.addWidget(QLabel("Compute"))
+    wgrid.addWidget(win.model_combo, 0, 3)
+    wgrid.addWidget(QLabel("Compute"), 1, 0)
     win.compute_combo = QComboBox()
     win.compute_combo.addItems(AVAILABLE_COMPUTE_TYPES)
     win.compute_combo.setCurrentText(_settings.get("whisper_compute_type") or DEFAULT_WHISPER_COMPUTE_TYPE)
-    whisper_layout.addWidget(win.compute_combo)
-    whisper_layout.addWidget(QLabel("Language"))
+    wgrid.addWidget(win.compute_combo, 1, 1)
+    wgrid.addWidget(QLabel("Language"), 1, 2)
     win.lang_combo = QComboBox()
     win.lang_combo.addItems([
         "Auto-Detect",
@@ -823,7 +959,16 @@ def build_settings_workspace(win: Any) -> QWidget:
     saved_lang = _settings.get("whisper_language") or "Auto-Detect"
     if win.lang_combo.findText(saved_lang) >= 0:
         win.lang_combo.setCurrentText(saved_lang)
-    whisper_layout.addWidget(win.lang_combo)
+    wgrid.addWidget(win.lang_combo, 1, 3)
+    whisper_layout.addLayout(wgrid)
+
+    model_row = QHBoxLayout()
+    model_row.addWidget(QLabel("Groq Model:"))
+    win.groq_model_combo = QComboBox()
+    win.groq_model_combo.addItems([DEFAULT_GROQ_MODEL or "openai/gpt-oss-20b"])
+    model_row.addWidget(win.groq_model_combo, 1)
+    whisper_layout.addLayout(model_row)
+
     whisper_btns = QHBoxLayout()
     win.btn_auto_whisper = QPushButton("Auto-configure for this PC")
     win.btn_auto_whisper.clicked.connect(win._auto_configure_whisper)
@@ -839,81 +984,19 @@ def build_settings_workspace(win: Any) -> QWidget:
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         whisper_btns.addWidget(btn)
     whisper_layout.addLayout(whisper_btns)
-    left.addWidget(whisper_box)
+    adv_lay.addWidget(whisper_box)
 
-    from ui.model_manager_widget import build_model_manager_group
-    left.addWidget(build_model_manager_group(win))
+    adv_lay.addWidget(build_model_manager_group(win))
 
-    # --- Automation toggles ---
-    auto_box = QGroupBox("Automation")
-    auto_layout = QVBoxLayout(auto_box)
-    win.chk_auto_bundle = QCheckBox("Organize each video into a folder")
-    win.chk_auto_bundle.setChecked(True)
-    auto_layout.addWidget(win.chk_auto_bundle)
-    win.chk_auto_rename = QCheckBox("Auto-rename video files")
-    win.chk_auto_rename.setChecked(True)
-    auto_layout.addWidget(win.chk_auto_rename)
-    win.chk_auto_export = QCheckBox("Export .txt & .json metadata")
-    win.chk_auto_export.setChecked(True)
-    auto_layout.addWidget(win.chk_auto_export)
-    win.chk_auto_thumbnail = QCheckBox("Generate AI thumbnail")
-    win.chk_auto_thumbnail.setChecked(True)
-    win.chk_auto_thumbnail.toggled.connect(lambda *_: getattr(win, "_refresh_queue_cost_estimate", lambda: None)())
-    auto_layout.addWidget(win.chk_auto_thumbnail)
-    win.chk_auto_intro = QCheckBox("Auto-attach intro (NVENC)")
-    win.chk_auto_intro.setChecked(DEFAULT_AUTO_ATTACH_INTRO)
-    win.chk_auto_intro.toggled.connect(win._toggle_intro_options)
-    auto_layout.addWidget(win.chk_auto_intro)
-    auto_layout.addWidget(QLabel("Custom SEO directives"))
-    win.txt_custom_instructions = QLineEdit()
-    win.txt_custom_instructions.setPlaceholderText("e.g. Target beginner developers")
-    auto_layout.addWidget(win.txt_custom_instructions)
-    left.addWidget(auto_box)
-    left.addStretch(1)
-
-    # --- Intro ---
-    intro_box = QGroupBox("Intro merger")
-    intro_layout = QVBoxLayout(intro_box)
-    win.intro_card = QFrame()
-    win.intro_card.setObjectName("panelCard")
-    intro_card_layout = QVBoxLayout(win.intro_card)
-    intro_card_layout.setContentsMargins(8, 8, 8, 8)
-    intro_card_layout.setSpacing(6)
-    intro_card_layout.addWidget(QLabel("Intro video (.mp4)"))
-    win.lbl_intro_status = QLabel()
-    win.lbl_intro_status.setWordWrap(True)
-    intro_card_layout.addWidget(win.lbl_intro_status)
-    intro_file_row = QHBoxLayout()
-    win.txt_intro_path = QLineEdit()
-    win.txt_intro_path.setPlaceholderText("Path to intro.mp4")
-    win.txt_intro_path.setText(win.intro_video_path)
-    win.txt_intro_path.textChanged.connect(win._on_intro_path_changed)
-    intro_file_row.addWidget(win.txt_intro_path, 1)
-    win.btn_browse_intro = QPushButton("Browse")
-    win.btn_browse_intro.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_browse_intro.clicked.connect(win._browse_intro_dialog)
-    intro_file_row.addWidget(win.btn_browse_intro)
-    win.btn_reset_intro = QPushButton("Default")
-    win.btn_reset_intro.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_reset_intro.clicked.connect(win._reset_intro_dialog)
-    intro_file_row.addWidget(win.btn_reset_intro)
-    intro_card_layout.addLayout(intro_file_row)
-    intro_card_layout.addWidget(QLabel("Trigger phrases (Bangla / Banglish / English)"))
-    win.lbl_triggers_info = QLabel(
-        "Detects start phrases in the first 300s and merges the intro before that point."
-    )
-    win.lbl_triggers_info.setWordWrap(True)
-    intro_card_layout.addWidget(win.lbl_triggers_info)
+    extra_triggers_box = QGroupBox("Custom Intro Trigger Phrases")
+    et_lay = QVBoxLayout(extra_triggers_box)
     win.txt_custom_triggers = QLineEdit()
     win.txt_custom_triggers.setPlaceholderText("Optional custom triggers, comma-separated")
-    intro_card_layout.addWidget(win.txt_custom_triggers)
-    intro_layout.addWidget(win.intro_card)
-    right.addWidget(intro_box)
+    et_lay.addWidget(win.txt_custom_triggers)
+    adv_lay.addWidget(extra_triggers_box)
 
-    # --- Thumbnails ---
-    thumb_box = QGroupBox("Thumbnails")
+    thumb_box = QGroupBox("Thumbnail Engines & Browser Logins")
     thumb_layout = QVBoxLayout(thumb_box)
-    thumb_layout.addWidget(QLabel("Engine"))
     win.thumb_engine_combo = QComboBox()
     win.thumb_engine_combo.addItems([
         "ChatGPT browser (@createimage + character)",
@@ -921,67 +1004,42 @@ def build_settings_workspace(win: Any) -> QWidget:
         "Pollinations AI (no login)",
     ])
     thumb_layout.addWidget(win.thumb_engine_combo)
-
-    char_card = QFrame()
-    char_card.setObjectName("panelCard")
-    char_card_layout = QVBoxLayout(char_card)
-    char_card_layout.setContentsMargins(8, 8, 8, 8)
-    char_card_layout.addWidget(QLabel("Character reference"))
-    char_row = QHBoxLayout()
-    win.lbl_char_preview = QLabel("—")
-    win.lbl_char_preview.setFixedSize(48, 48)
-    win.lbl_char_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    char_row.addWidget(win.lbl_char_preview)
-    win.lbl_char_name = QLabel()
-    win.lbl_char_name.setWordWrap(True)
-    char_row.addWidget(win.lbl_char_name, 1)
-    char_card_layout.addLayout(char_row)
-    btn_char_row = QHBoxLayout()
-    win.btn_select_character = QPushButton("Change")
-    win.btn_select_character.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_select_character.clicked.connect(win._select_character_image_dialog)
-    btn_char_row.addWidget(win.btn_select_character)
-    win.btn_reset_character = QPushButton("Default")
-    win.btn_reset_character.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_reset_character.clicked.connect(win._reset_character_image)
-    btn_char_row.addWidget(win.btn_reset_character)
-    char_card_layout.addLayout(btn_char_row)
-    thumb_layout.addWidget(char_card)
-
     win.chk_show_browser = QCheckBox("Show browser (debug)")
     win.chk_show_browser.setChecked(False)
     thumb_layout.addWidget(win.chk_show_browser)
-
+    tbtns = QHBoxLayout()
     win.btn_settings_ctr_preview = QPushButton("CTR Preview")
     win.btn_settings_ctr_preview.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_settings_ctr_preview.setToolTip("Preview the current SEO title and thumbnail in a local feed mock")
     win.btn_settings_ctr_preview.clicked.connect(win._open_ctr_preview)
-    thumb_layout.addWidget(win.btn_settings_ctr_preview)
-
-    login_grid = QGridLayout()
     win.btn_login_chatgpt = QPushButton("Login ChatGPT")
-    win.btn_login_chatgpt.setToolTip("Log into ChatGPT once; session is remembered.")
     win.btn_login_chatgpt.clicked.connect(win._launch_chatgpt_login)
     win.btn_login_gemini = QPushButton("Login Gemini")
-    win.btn_login_gemini.setToolTip("Log into Gemini once; session is remembered.")
     win.btn_login_gemini.clicked.connect(win._launch_gemini_login)
-    login_grid.addWidget(win.btn_login_chatgpt, 0, 0)
-    login_grid.addWidget(win.btn_login_gemini, 0, 1)
-    thumb_layout.addLayout(login_grid)
-    right.addWidget(thumb_box)
-    right.addStretch(1)
+    tbtns.addWidget(win.btn_settings_ctr_preview)
+    tbtns.addWidget(win.btn_login_chatgpt)
+    tbtns.addWidget(win.btn_login_gemini)
+    tbtns.addStretch(1)
+    thumb_layout.addLayout(tbtns)
+    adv_lay.addWidget(thumb_box)
 
-    columns.addLayout(left, 1)
-    columns.addLayout(right, 1)
-    layout.addLayout(columns)
-    layout.addStretch(1)
+    google_adv_box = QGroupBox("Advanced YouTube OAuth File")
+    ga_lay = QHBoxLayout(google_adv_box)
+    ga_lay.addWidget(QLabel("Use your own Google Cloud client_secrets.json:"))
+    btn_adv_secrets = QPushButton("Choose client_secrets.json")
+    btn_adv_secrets.clicked.connect(win._select_secrets_file)
+    ga_lay.addWidget(btn_adv_secrets)
+    ga_lay.addStretch(1)
+    adv_lay.addWidget(google_adv_box)
+
+    adv_lay.addStretch(1)
+    tab_adv_scroll.setWidget(tab_adv_inner)
+    win.settings_tabs.addTab(tab_adv_scroll, "Advanced")
+
+    outer.addWidget(win.settings_tabs, 1)
 
     win._update_intro_ui()
     win._toggle_intro_options(win.chk_auto_intro.isChecked())
     win._update_character_ui()
     win._update_groq_hint()
     win._on_execution_mode_changed()
-
-    scroll.setWidget(container)
-    outer.addWidget(scroll)
     return page

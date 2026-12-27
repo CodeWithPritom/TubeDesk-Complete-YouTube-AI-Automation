@@ -1,7 +1,7 @@
 # Present State — TubeDesk / YouTube SEO Automation Studio
 
 > Living snapshot of what exists *now*. Update this file whenever a milestone lands.
-> Last updated: 2026-12-26 (v0.5.0 release: live Cloud URL locked, 78/78 tests OK, Windows installer compiled)
+> Last updated: 2026-12-27 (v0.6.0 Creator UX release: Channel DNA, AI Gate, DPAPI BYO vault, 87/87 tests OK, installer compiled)
 
 ---
 
@@ -136,3 +136,4 @@
 | 2026-12-19 | **Launch blockers:** Cloud admin sessions + Email OTP; Google button off until Console OAuth is ready. Desktop n8n-style channel cards, background nvidia-smi/RAM, `--fresh-profile`, Leak Guard. 71 tests OK. Rebuild leak guard / self-check / fresh-profile OK. |
 | 2026-12-19 | **4-pillar hardening:** Cloud CSP/CSRF/SSRF/body caps/DTO leak fix, stateless YouTube `token_binding`, billing verify POST, context-guard wrapping. Desktop localhost bind/CORS, log redaction, path containment, channel-switch job guard. 78 tests OK. Cloud tsc/build OK. |
 | 2026-12-26 | **v0.5.0 release:** Locked live Cloud URL (`https://tubedesk-cloud.vercel.app`, trial `/auth`), updated Leak Guard + hygiene test paths, removed legacy `dist\VidStudio\`. 78/78 tests OK. `build_exe.ps1` passed all gates + Inno Setup 6.7.3 → `dist\installer\TubeDesk-Setup-x64.exe` (130.14 MB, SHA256 `61FE5A7114ED634D722A6250F70DC9225D05BF631CEC7342B130DE7DC5C860FD`). |
+| 2026-12-27 | **v0.6.0 Creator UX release:** DPAPI BYO key vault (Groq/Gemini/OpenAI), Channel DNA v2 + `✨ Optimize Profile with AI`, AI Key Gate, minimal top bar (`My Channel ▾`, `AI: Ready / Setup Needed`), empty-state Queue + collapsed `Activity Log ▴`, 3-tab Settings, graceful no-AI-key captions-only Queue, universal SEO defaults, and Gemini/OpenAI/DPAPI Leak Guard rules. 87/87 tests OK. `dist\installer\TubeDesk-Setup-x64.exe` (130.18 MB, SHA256 `E99B202AC1253178F040650323E92C8B1E61AF1428FC915DBF87F9D69353B8C6`). |

@@ -183,6 +183,45 @@ When `viral-seo-pack` is active, `POST /api/v1/seo/generate` uses that skill’s
 
 ---
 
+### `POST /api/v1/channel/optimize-profile`
+
+Optimizes a creator's rough Channel DNA notes into reusable positioning, audience, keyword pillars, hook style, and description footer template.
+
+`Content-Type: application/json`
+
+```json
+{
+  "channel_name": "My Channel",
+  "niche": "Tech & Tutorials",
+  "primary_language": "English",
+  "target_audience": "Beginners learning practical tools",
+  "voice_tone": "Educational",
+  "thumbnail_style": "Minimal high-contrast product shot",
+  "rough_notes": "Short weekly videos about productivity tools.",
+  "job_title": "Channel DNA"
+}
+```
+
+**200**
+```json
+{
+  "ok": true,
+  "profile": {
+    "positioning": "…",
+    "target_audience": "…",
+    "keyword_pillars": ["…"],
+    "hook_style": "…",
+    "description_template": "…"
+  },
+  "credits_charged": 2,
+  "credits_remaining": 98
+}
+```
+
+Desktop sends plain pre-capped fields; Cloud owns prompt wrapping and anti-injection guards. If a deployment returns HTTP `404`, Desktop shows a friendly non-crashing fallback notice.
+
+---
+
 ### `POST /api/v1/transcribe`
 
 Multipart form upload of **pre-compressed** audio (desktop extracts 16 kHz mono Opus/MP3 at ~16–20 kbps).

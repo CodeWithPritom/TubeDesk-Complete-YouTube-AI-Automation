@@ -479,11 +479,14 @@ class CloudSkillsPanel(QFrame):
             key = self.host.vidstudio_key_input.text().strip()
         key = key or (settings.get("tubedesk_api_key") or "")
         if not key:
-            show_cloud_api_error(
-                self,
-                CloudAPIError("TubeDesk API key is missing.", status_code=401, code="unauthorized"),
-            )
-            return
+            from ui.ai_connect_dialog import ensure_ai_ready
+
+            if not ensure_ai_ready(self.host, feature_name="Cloud Creator Skills"):
+                return
+            settings = load_user_settings()
+            key = settings.get("tubedesk_api_key") or ""
+            if not key:
+                return
         self.lbl_hint.setText(f"Running {skill.get('name') or skill.get('slug')}…")
         self._set_run_enabled(False)
         worker = SkillRunWorker(

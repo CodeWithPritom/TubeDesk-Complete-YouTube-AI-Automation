@@ -500,6 +500,89 @@ QFrame#toolbarStrip {{
     border-radius: 3px;
 }}
 
+QPushButton#aiStatusPill {{
+    background-color: {t['bg_elevated']};
+    color: {t['text_secondary']};
+    border: 1px solid {t['border']};
+    border-radius: 12px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    min-height: 22px;
+}}
+QPushButton#aiStatusPill[ready="true"] {{
+    border-color: {a.success};
+    color: {a.success};
+}}
+QPushButton#aiStatusPill[ready="false"] {{
+    border-color: {a.warning};
+    color: {a.warning};
+}}
+
+QPushButton#channelSwitcherBtn {{
+    background-color: {t['bg_elevated']};
+    color: {t['text']};
+    border: 1px solid {t['border']};
+    border-radius: 14px;
+    padding: 4px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    min-height: 24px;
+}}
+QPushButton#channelSwitcherBtn:hover {{
+    border-color: {a.accent};
+}}
+QPushButton#channelSwitcherBtn[connected="true"] {{
+    border-color: {a.success};
+}}
+
+QFrame#dropZoneCard {{
+    background-color: {t['bg_panel']};
+    border: 2px dashed {t['border_strong']};
+    border-radius: 12px;
+}}
+
+QFrame#checklistCard {{
+    background-color: {t['bg_elevated']};
+    border: 1px solid {t['border']};
+    border-radius: 8px;
+}}
+
+QPushButton#activityLogToggle {{
+    background: transparent;
+    color: {t['text_secondary']};
+    border: none;
+    padding: 2px 6px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+QPushButton#activityLogToggle:hover {{
+    color: {t['text']};
+}}
+
+QTabWidget#settingsTabs::pane {{
+    border: 1px solid {t['border']};
+    border-radius: 6px;
+    background-color: {t['bg_panel']};
+    padding: 4px;
+}}
+QTabWidget#settingsTabs QTabBar::tab {{
+    background-color: transparent;
+    color: {t['text_secondary']};
+    padding: 8px 16px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    font-weight: 600;
+    margin-right: 4px;
+}}
+QTabWidget#settingsTabs QTabBar::tab:selected {{
+    color: {t['text']};
+    border-bottom: 2px solid {a.accent};
+}}
+QTabWidget#settingsTabs QTabBar::tab:hover {{
+    color: {t['text']};
+}}
+
 QDialog {{
     background-color: {t['bg_app']};
     color: {t['text']};

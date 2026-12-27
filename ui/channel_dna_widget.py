@@ -1,0 +1,343 @@
+"""
+Set-Once Channel DNA profile editor + 1-Click AI Optimize workers.
+
+Keeps creator personalization isolated per channel workspace and keeps
+ui/desktop_app.py thin.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, Optional
+
+from PyQt6.QtCore import QThread, Qt, pyqtSignal
+from PyQt6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.ai_gate import get_active_byo_credentials
+from core.channel_dna import (
+    DEFAULT_LANGUAGES,
+    DEFAULT_VOICE_TONES,
+    load_channel_dna,
+    optimize_channel_dna_with_ai,
+    save_channel_dna,
+)
+from core.channel_memory import get_channel_memory_store
+from core.provider_router import generate_seo_for_mode
+from core.user_settings import load_user_settings
+from ui.ai_connect_dialog import ensure_ai_ready
+
+
+class _ProfileOptimizeWorker(QThread):
+    finished_ok = pyqtSignal(dict)
+    failed = pyqtSignal(str)
+
+    def __init__(self, dna_input: Dict[str, Any], parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.dna_input = dict(dna_input)
+
+    def run(self) -> None:
+        try:
+            optimized = optimize_channel_dna_with_ai(self.dna_input)
+            self.finished_ok.emit(optimized)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class VideoOptimizeWorker(QThread):
+    """Run 1-Click AI SEO optimization on an already-transcribed video."""
+
+    finished_ok = pyqtSignal(int, dict)
+    failed = pyqtSignal(str)
+
+    def __init__(
+        self,
+        *,
+        video_index: int,
+        filename: str,
+        transcript: str,
+        duration_seconds: float = 0.0,
+        custom_instructions: str = "",
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__(parent)
+        self.video_index = video_index
+        self.filename = filename
+        self.transcript = transcript
+        self.duration_seconds = duration_seconds
+        self.custom_instructions = custom_instructions
+
+    def run(self) -> None:
+        try:
+            settings = load_user_settings()
+            mode = settings.get("execution_mode") or "local_byok"
+            creds = get_active_byo_credentials()
+            keys = [k for k in (creds.get("api_key"), creds.get("fallback_key")) if k]
+            seo_result, _ = generate_seo_for_mode(
+                mode=mode,
+                filename=self.filename,
+                timestamped_transcript=self.transcript,
+                video_duration_seconds=self.duration_seconds,
+                extra_instructions=self.custom_instructions,
+                groq_keys=keys,
+                groq_model=creds.get("model") or "",
+                byo_provider=creds.get("provider") or "groq",
+                tubedesk_api_key=settings.get("tubedesk_api_key") or "",
+                cloud_url=settings.get("tubedesk_cloud_url"),
+            )
+            self.finished_ok.emit(self.video_index, seo_result)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class ChannelDNAWidget(QWidget):
+    """Set-once creator Channel DNA card inside Settings → Channel DNA."""
+
+    profile_saved = pyqtSignal()
+
+    def __init__(self, host: Any):
+        super().__init__(host)
+        self.host = host
+        self._opt_worker: Optional[_ProfileOptimizeWorker] = None
+        self._active_channel_id = ""
+        self._build_ui()
+        self.reload_from_workspace()
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(12)
+
+        intro_card = QFrame()
+        intro_card.setObjectName("panelCard")
+        intro_layout = QHBoxLayout(intro_card)
+        intro_layout.setContentsMargins(14, 12, 14, 12)
+        text_col = QVBoxLayout()
+        title = QLabel("Channel DNA — Set Once, Use Forever")
+        title.setStyleSheet("font-size: 15px; font-weight: 700;")
+        desc = QLabel(
+            "Tell TubeDesk who you create for once. Every title, description, tag set, "
+            "and Creator Skill automatically matches this channel's voice."
+        )
+        desc.setWordWrap(True)
+        desc.setObjectName("statusLabel")
+        text_col.addWidget(title)
+        text_col.addWidget(desc)
+        intro_layout.addLayout(text_col, 1)
+
+        self.btn_optimize_profile = QPushButton("✨ Optimize Profile with AI")
+        self.btn_optimize_profile.setObjectName("primaryBtn")
+        self.btn_optimize_profile.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_optimize_profile.setFixedHeight(36)
+        self.btn_optimize_profile.clicked.connect(self._on_optimize_clicked)
+        intro_layout.addWidget(self.btn_optimize_profile)
+        root.addWidget(intro_card)
+
+        form_card = QFrame()
+        form_card.setObjectName("panelCard")
+        grid = QGridLayout(form_card)
+        grid.setContentsMargins(14, 12, 14, 12)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(10)
+
+        grid.addWidget(QLabel("Channel Name"), 0, 0)
+        self.txt_channel_name = QLineEdit()
+        self.txt_channel_name.setPlaceholderText("e.g. PixelCraft Studio")
+        grid.addWidget(self.txt_channel_name, 0, 1)
+
+        grid.addWidget(QLabel("Niche / Topic"), 0, 2)
+        self.txt_niche = QLineEdit()
+        self.txt_niche.setPlaceholderText("e.g. Tech Reviews, Gaming, Cooking, Tutorials")
+        grid.addWidget(self.txt_niche, 0, 3)
+
+        grid.addWidget(QLabel("Primary Language"), 1, 0)
+        self.combo_language = QComboBox()
+        self.combo_language.addItems(DEFAULT_LANGUAGES)
+        grid.addWidget(self.combo_language, 1, 1)
+
+        grid.addWidget(QLabel("Voice / Tone"), 1, 2)
+        self.combo_tone = QComboBox()
+        self.combo_tone.addItems(DEFAULT_VOICE_TONES)
+        grid.addWidget(self.combo_tone, 1, 3)
+
+        grid.addWidget(QLabel("Target Audience"), 2, 0)
+        self.txt_audience = QLineEdit()
+        self.txt_audience.setPlaceholderText("e.g. Beginners buying their first camera")
+        grid.addWidget(self.txt_audience, 2, 1)
+
+        grid.addWidget(QLabel("Thumbnail Style"), 2, 2)
+        self.txt_thumbnail_style = QLineEdit()
+        self.txt_thumbnail_style.setPlaceholderText("e.g. Clean minimal shot, expressive face, bold 2-word text")
+        grid.addWidget(self.txt_thumbnail_style, 2, 3)
+
+        grid.addWidget(QLabel("Rough Notes / Sample Idea"), 3, 0, Qt.AlignmentFlag.AlignTop)
+        self.txt_rough_notes = QTextEdit()
+        self.txt_rough_notes.setMaximumHeight(74)
+        self.txt_rough_notes.setPlaceholderText(
+            "Jot rough notes about your channel, style, or a sample video — then click ✨ Optimize Profile with AI."
+        )
+        grid.addWidget(self.txt_rough_notes, 3, 1, 1, 3)
+
+        root.addWidget(form_card)
+
+        result_card = QFrame()
+        result_card.setObjectName("panelCard")
+        rgrid = QGridLayout(result_card)
+        rgrid.setContentsMargins(14, 12, 14, 12)
+        rgrid.setHorizontalSpacing(14)
+        rgrid.setVerticalSpacing(8)
+
+        header = QLabel("AI-Refined Channel Blueprint (Editable)")
+        header.setStyleSheet("font-weight: 700;")
+        rgrid.addWidget(header, 0, 0, 1, 2)
+
+        rgrid.addWidget(QLabel("Positioning"), 1, 0)
+        self.txt_positioning = QLineEdit()
+        self.txt_positioning.setPlaceholderText("Your sharp 1-sentence channel promise")
+        rgrid.addWidget(self.txt_positioning, 1, 1)
+
+        rgrid.addWidget(QLabel("Hook Style"), 2, 0)
+        self.txt_hook_style = QLineEdit()
+        self.txt_hook_style.setPlaceholderText("How your intros grab attention in the first 10 seconds")
+        rgrid.addWidget(self.txt_hook_style, 2, 1)
+
+        rgrid.addWidget(QLabel("SEO Keyword Pillars"), 3, 0)
+        self.txt_pillars = QLineEdit()
+        self.txt_pillars.setPlaceholderText("Comma-separated topics, e.g. tech reviews, budget laptops, camera tips")
+        rgrid.addWidget(self.txt_pillars, 3, 1)
+
+        rgrid.addWidget(QLabel("Default Description Footer"), 4, 0, Qt.AlignmentFlag.AlignTop)
+        self.txt_footer = QTextEdit()
+        self.txt_footer.setMaximumHeight(82)
+        self.txt_footer.setPlaceholderText("Optional social links, sponsor blurb, or subscribe CTA appended to descriptions.")
+        rgrid.addWidget(self.txt_footer, 4, 1)
+
+        root.addWidget(result_card)
+
+        action_row = QHBoxLayout()
+        self.lbl_status = QLabel("")
+        self.lbl_status.setWordWrap(True)
+        self.lbl_status.setObjectName("statusLabel")
+        action_row.addWidget(self.lbl_status, 1)
+
+        self.btn_save_dna = QPushButton("Save Channel Profile")
+        self.btn_save_dna.setObjectName("actionBtn")
+        self.btn_save_dna.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_save_dna.clicked.connect(self._on_save_clicked)
+        action_row.addWidget(self.btn_save_dna)
+        root.addLayout(action_row)
+
+    def is_optimizing(self) -> bool:
+        return self._opt_worker is not None and self._opt_worker.isRunning()
+
+    def _collect_dna(self) -> Dict[str, Any]:
+        return {
+            "channel_name": self.txt_channel_name.text().strip(),
+            "niche": self.txt_niche.text().strip(),
+            "primary_language": self.combo_language.currentText(),
+            "voice_tone": self.combo_tone.currentText(),
+            "target_audience": self.txt_audience.text().strip(),
+            "thumbnail_style": self.txt_thumbnail_style.text().strip(),
+            "rough_notes": self.txt_rough_notes.toPlainText().strip(),
+            "positioning": self.txt_positioning.text().strip(),
+            "hook_style": self.txt_hook_style.text().strip(),
+            "keyword_pillars": self.txt_pillars.text().strip(),
+        }
+
+    def reload_from_workspace(self) -> None:
+        info = load_channel_dna()
+        self._active_channel_id = info.get("channel_id") or ""
+        dna = info.get("dna") or {}
+
+        self.txt_channel_name.setText(str(dna.get("channel_name") or ""))
+        self.txt_niche.setText(str(dna.get("niche") or ""))
+        lang = str(dna.get("primary_language") or "Auto-Detect")
+        if self.combo_language.findText(lang) >= 0:
+            self.combo_language.setCurrentText(lang)
+        tone = str(dna.get("voice_tone") or "Educational")
+        if self.combo_tone.findText(tone) >= 0:
+            self.combo_tone.setCurrentText(tone)
+        self.txt_audience.setText(str(dna.get("target_audience") or ""))
+        self.txt_thumbnail_style.setText(str(dna.get("thumbnail_style") or ""))
+        self.txt_rough_notes.setPlainText(str(dna.get("rough_notes") or ""))
+        self.txt_positioning.setText(str(dna.get("positioning") or ""))
+        self.txt_hook_style.setText(str(dna.get("hook_style") or ""))
+        pillars = dna.get("keyword_pillars") or []
+        self.txt_pillars.setText(", ".join(str(p) for p in pillars))
+        self.txt_footer.setPlainText(str(info.get("description_footer") or ""))
+
+        if dna.get("ai_optimized_at"):
+            self.lbl_status.setText(f"AI-optimized profile saved ({str(dna['ai_optimized_at'])[:10]}).")
+        elif dna.get("channel_name") or dna.get("niche"):
+            self.lbl_status.setText("Channel profile loaded for this workspace.")
+        else:
+            self.lbl_status.setText("Blank slate — fill a few details above and click ✨ Optimize Profile with AI.")
+
+    def _on_save_clicked(self) -> None:
+        dna = self._collect_dna()
+        footer = self.txt_footer.toPlainText()
+        save_channel_dna(dna, description_footer=footer)
+        self.lbl_status.setText("Saved! Every future video on this channel inherits this profile.")
+        self.lbl_status.setStyleSheet("color: #2d9d78;")
+        self.profile_saved.emit()
+
+    def _on_optimize_clicked(self) -> None:
+        if self.is_optimizing():
+            return
+        if not ensure_ai_ready(self.host, feature_name="Optimize Profile with AI"):
+            return
+        dna_input = self._collect_dna()
+        if not (dna_input["niche"] or dna_input["rough_notes"] or dna_input["channel_name"]):
+            QMessageBox.information(
+                self,
+                "Add a quick note",
+                "Enter your Channel Name, Niche, or a line in Rough Notes first so AI can tailor your profile.",
+            )
+            return
+        self.btn_optimize_profile.setEnabled(False)
+        self.btn_optimize_profile.setText("Optimizing…")
+        self.lbl_status.setText("Crafting your Channel DNA profile…")
+        self.lbl_status.setStyleSheet("")
+        self._opt_worker = _ProfileOptimizeWorker(dna_input, parent=self)
+        self._opt_worker.finished_ok.connect(self._on_optimize_ok)
+        self._opt_worker.failed.connect(self._on_optimize_failed)
+        self._opt_worker.start()
+
+    def _on_optimize_ok(self, result: Dict[str, Any]) -> None:
+        self.btn_optimize_profile.setEnabled(True)
+        self.btn_optimize_profile.setText("✨ Optimize Profile with AI")
+        if result.get("positioning"):
+            self.txt_positioning.setText(result["positioning"])
+        if result.get("target_audience"):
+            self.txt_audience.setText(result["target_audience"])
+        if result.get("hook_style"):
+            self.txt_hook_style.setText(result["hook_style"])
+        if result.get("keyword_pillars"):
+            self.txt_pillars.setText(", ".join(result["keyword_pillars"]))
+        if result.get("description_template") and not self.txt_footer.toPlainText().strip():
+            self.txt_footer.setPlainText(result["description_template"])
+
+        dna = self._collect_dna()
+        dna["ai_optimized_at"] = result.get("ai_optimized_at")
+        dna["description_template"] = result.get("description_template") or ""
+        save_channel_dna(dna, description_footer=self.txt_footer.toPlainText())
+        self.lbl_status.setText("✨ Profile optimized & saved! Future videos will use this Channel DNA automatically.")
+        self.lbl_status.setStyleSheet("color: #2d9d78;")
+        self.profile_saved.emit()
+
+    def _on_optimize_failed(self, err: str) -> None:
+        self.btn_optimize_profile.setEnabled(True)
+        self.btn_optimize_profile.setText("✨ Optimize Profile with AI")
+        self.lbl_status.setText(f"Could not optimize right now: {err}")
+        self.lbl_status.setStyleSheet("color: #e68619;")
+        QMessageBox.information(self, "Profile Optimization", err)

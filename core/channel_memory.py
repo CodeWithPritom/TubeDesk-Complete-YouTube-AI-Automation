@@ -42,11 +42,29 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def empty_dna() -> Dict[str, Any]:
+    return {
+        "channel_name": "",
+        "niche": "",
+        "primary_language": "Auto-Detect",
+        "target_audience": "",
+        "voice_tone": "Educational",
+        "thumbnail_style": "",
+        "rough_notes": "",
+        "positioning": "",
+        "hook_style": "",
+        "keyword_pillars": [],
+        "description_template": "",
+        "ai_optimized_at": None,
+    }
+
+
 def empty_memory() -> Dict[str, Any]:
     return {
-        "version": 1,
+        "version": 2,
         "updated_at": None,
         "source": "none",
+        "dna": empty_dna(),
         "channel": {
             "id": "",
             "title": "",
@@ -116,7 +134,11 @@ class ChannelMemoryStore:
                     data = json.load(f)
                 if isinstance(data, dict):
                     base = empty_memory()
+                    raw_dna = data.get("dna") if isinstance(data.get("dna"), dict) else {}
                     base.update(data)
+                    merged_dna = empty_dna()
+                    merged_dna.update(raw_dna)
+                    base["dna"] = merged_dna
                     self._cache = base
                     return self._cache
             except Exception:
@@ -137,7 +159,12 @@ class ChannelMemoryStore:
 
     def is_ready(self) -> bool:
         mem = self.load()
-        return bool(mem.get("channel", {}).get("title") and mem.get("agent_brief"))
+        dna = mem.get("dna") if isinstance(mem.get("dna"), dict) else {}
+        return bool(
+            (mem.get("channel", {}).get("title") and mem.get("agent_brief"))
+            or dna.get("channel_name")
+            or dna.get("niche")
+        )
 
     def rebuild_from_catalogue(
         self,
@@ -268,6 +295,14 @@ class ChannelMemoryStore:
             ],
         }
 
+        mem["dna"] = dict(prev.get("dna") or empty_dna())
+        if not mem["dna"].get("channel_name") and title:
+            mem["dna"]["channel_name"] = title
+        if not mem["dna"].get("target_audience") and audience:
+            mem["dna"]["target_audience"] = audience
+        if not mem["dna"].get("keyword_pillars") and pillars:
+            mem["dna"]["keyword_pillars"] = list(pillars)
+
         mem["agent_brief"] = self._build_agent_brief(mem)
         mem["seo_directives"] = self._build_seo_directives(mem)
 
@@ -287,12 +322,14 @@ class ChannelMemoryStore:
     def _infer_pillars(self, topics: List[str], description: str, keywords: str) -> List[str]:
         blob = f"{description} {keywords} {' '.join(topics)}".lower()
         candidates = [
-            ("Programming & Coding", ["python", "java", "javascript", "coding", "programming", "oop", "c++", "react"]),
-            ("CSE / Academic", ["cse", "data", "structure", "algorithm", "exam", "semester", "microprocessor"]),
-            ("Web Development", ["web", "html", "css", "frontend", "backend", "django", "node"]),
-            ("PC / Software Tips", ["pc", "laptop", "windows", "software", "tricks", "tools"]),
-            ("Career & Soft Skills", ["career", "interview", "resume", "job", "marketing", "seo"]),
-            ("Science & Math", ["physics", "math", "chemistry", "economics", "statistics"]),
+            ("Gaming & Esports", ["game", "gaming", "gameplay", "minecraft", "valorant", "steam", "esports", "walkthrough"]),
+            ("Tech & Reviews", ["tech", "phone", "laptop", "review", "unboxing", "ai", "app", "gadget", "software", "windows"]),
+            ("Programming & Coding", ["python", "java", "javascript", "coding", "programming", "oop", "c++", "react", "web", "django", "node"]),
+            ("Finance & Business", ["finance", "money", "invest", "stock", "crypto", "business", "startup", "marketing", "seo", "career"]),
+            ("Vlogs & Lifestyle", ["vlog", "travel", "daily", "lifestyle", "routine", "day", "trip", "life", "behind"]),
+            ("Food & Cooking", ["recipe", "cook", "cooking", "food", "kitchen", "baking", "meal", "chef"]),
+            ("Fitness & Health", ["fitness", "workout", "gym", "health", "diet", "training", "yoga"]),
+            ("Education & Tutorials", ["tutorial", "learn", "explained", "guide", "course", "lesson", "science", "math", "physics"]),
         ]
         scored = []
         for name, keys in candidates:
@@ -304,31 +341,35 @@ class ChannelMemoryStore:
         if not pillars and topics:
             pillars = [t.title() for t in topics[:4]]
         if not pillars:
-            pillars = ["Educational Tutorials"]
+            pillars = ["General Creator Content"]
         return pillars
 
     def _infer_tone(self, description: str, titles: List[str]) -> str:
         blob = (description + " " + " ".join(titles[:20])).lower()
-        if any(w in blob for w in ["chill", "fam", "vibe", "friendly"]):
-            return "Friendly, conversational, approachable educator"
-        if any(w in blob for w in ["exam", "semester", "crash"]):
-            return "Exam-focused, practical, high-energy tutor"
-        return "Clear, professional educational creator"
+        if any(w in blob for w in ["chill", "fam", "vibe", "hangout", "casual"]):
+            return "Casual & conversational"
+        if any(w in blob for w in ["story", "documentary", "journey", "experiment"]):
+            return "Storytelling & engaging"
+        if any(w in blob for w in ["review", "test", "vs", "honest", "challenge"]):
+            return "Energetic & practical"
+        return "Clear, friendly creator"
 
     def _infer_persona(self, title: str, description: str) -> str:
         if title:
-            return f"Creator behind {title} — educates through practical tutorials"
+            return f"Creator behind {title}"
         if description:
             return description.split(".")[0][:120]
-        return "Independent educational YouTube creator"
+        return "Independent YouTube creator"
 
     def _infer_audience(self, description: str, topics: List[str]) -> str:
         blob = (description + " " + " ".join(topics)).lower()
-        if any(w in blob for w in ["student", "cse", "exam", "semester", "junior"]):
-            return "CSE / university students and beginner-to-intermediate learners"
-        if any(w in blob for w in ["developer", "engineer", "full-stack"]):
-            return "Aspiring and junior software developers"
-        return "Learners seeking clear, practical tutorials"
+        if any(w in blob for w in ["beginner", "starter", "how to", "learn", "guide"]):
+            return "Beginners and curious viewers looking for clear answers"
+        if any(w in blob for w in ["developer", "engineer", "coding", "python"]):
+            return "Builders and developers seeking practical walkthroughs"
+        if any(w in blob for w in ["gamer", "gaming", "gameplay", "minecraft", "valorant"]):
+            return "Gamers looking for entertaining, high-retention videos"
+        return "Viewers interested in this channel's core niche"
 
     def _infer_title_patterns(self, titles: List[str]) -> List[str]:
         patterns = []
@@ -371,26 +412,35 @@ class ChannelMemoryStore:
         top = mem["topics"]
         tags = mem["tags"]
         cat = mem["catalogue"]
-        return (
-            f"CHANNEL ENTITY: {ent.get('brand_name') or ch.get('title')} ({ch.get('handle')})\n"
-            f"PERSONA: {ent.get('creator_persona')}\n"
-            f"AUDIENCE: {ent.get('audience')}\n"
-            f"LANGUAGE: {ent.get('primary_language')}"
-            f"{(' / ' + ent['secondary_language']) if ent.get('secondary_language') else ''}\n"
-            f"CATEGORY: {ent.get('category')}\n"
-            f"FLAVOUR / TONE: {fl.get('tone')}\n"
-            f"STYLE: {'; '.join(fl.get('style_notes') or [])}\n"
-            f"CONTENT PILLARS: {', '.join(top.get('pillars') or [])}\n"
-            f"FREQUENT TOPICS: {', '.join(top.get('frequent_topics') or [])}\n"
-            f"INDEX / SEO TERMS: {', '.join((tags.get('index_terms') or [])[:18])}\n"
-            f"TOP TAGS: {', '.join((tags.get('top_tags') or [])[:15])}\n"
-            f"CATALOGUE SAMPLE: {'; '.join((cat.get('sample_titles') or [])[:6])}\n"
-            f"TOP PERFORMERS: {'; '.join((cat.get('top_performing_titles') or [])[:5])}\n"
-            f"TITLE PATTERNS: {'; '.join(mem.get('behavior', {}).get('typical_title_patterns') or [])}\n"
+        dna = mem.get("dna") if isinstance(mem.get("dna"), dict) else {}
+        lines = [
+            f"CHANNEL ENTITY: {dna.get('channel_name') or ent.get('brand_name') or ch.get('title')} ({ch.get('handle')})",
+            f"NICHE / CATEGORY: {dna.get('niche') or ent.get('category')}",
+            f"POSITIONING: {dna.get('positioning') or ent.get('creator_persona')}",
+            f"AUDIENCE: {dna.get('target_audience') or ent.get('audience')}",
+            f"LANGUAGE: {dna.get('primary_language') or ent.get('primary_language')}"
+            f"{(' / ' + ent['secondary_language']) if ent.get('secondary_language') else ''}",
+            f"VOICE / TONE: {dna.get('voice_tone') or fl.get('tone')}",
+        ]
+        if dna.get("hook_style"):
+            lines.append(f"HOOK STYLE: {dna.get('hook_style')}")
+        if dna.get("thumbnail_style"):
+            lines.append(f"THUMBNAIL STYLE: {dna.get('thumbnail_style')}")
+        pillars = dna.get("keyword_pillars") or top.get("pillars") or []
+        lines += [
+            f"STYLE: {'; '.join(fl.get('style_notes') or [])}",
+            f"CONTENT / KEYWORD PILLARS: {', '.join(pillars)}",
+            f"FREQUENT TOPICS: {', '.join(top.get('frequent_topics') or [])}",
+            f"INDEX / SEO TERMS: {', '.join((tags.get('index_terms') or [])[:18])}",
+            f"TOP TAGS: {', '.join((tags.get('top_tags') or [])[:15])}",
+            f"CATALOGUE SAMPLE: {'; '.join((cat.get('sample_titles') or [])[:6])}",
+            f"TOP PERFORMERS: {'; '.join((cat.get('top_performing_titles') or [])[:5])}",
+            f"TITLE PATTERNS: {'; '.join(mem.get('behavior', {}).get('typical_title_patterns') or [])}",
             "INSTRUCTION: Every title, description, tag set, script, and thumbnail concept MUST "
-            "match this channel's entity, flavour, language, and topic index. Do not invent a "
-            "different niche or brand voice."
-        )
+            "match this channel's DNA, voice, language, and thumbnail style. Do not invent a "
+            "different niche or brand voice.",
+        ]
+        return "\n".join(lines)
 
     def _build_seo_directives(self, mem: Dict[str, Any]) -> str:
         ent = mem["entity"]

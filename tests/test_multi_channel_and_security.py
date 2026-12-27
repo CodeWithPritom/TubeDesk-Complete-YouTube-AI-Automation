@@ -338,8 +338,11 @@ class MultiChannelAndSecurityTests(unittest.TestCase):
             self.assertEqual(settings.get("whisper_language") or "Auto-Detect", "Auto-Detect")
 
     def test_shipped_defaults_have_no_personal_founder_leaks(self):
+        public_repo_url = "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-"
         for path in SHIPPED_DEFAULT_FILES:
             text = path.read_text(encoding="utf-8")
+            if path.name == "README.md":
+                text = text.replace(public_repo_url, "")
             self.assertNotIn("CodeWithPritom", text, msg=str(path))
             self.assertNotIn("catalyst-smart-classroom", text, msg=str(path))
         config_src = (ROOT / "config.py").read_text(encoding="utf-8")

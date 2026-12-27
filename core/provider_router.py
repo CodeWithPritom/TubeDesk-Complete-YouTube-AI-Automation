@@ -85,6 +85,7 @@ def generate_seo_for_mode(
     extra_instructions: Optional[str] = None,
     groq_keys: Optional[List[str]] = None,
     groq_model: str = "",
+    byo_provider: Optional[str] = None,
     language: Optional[str] = None,
     tubedesk_api_key: str = "",
     cloud_url: Optional[str] = None,
@@ -126,7 +127,8 @@ def generate_seo_for_mode(
             pass
         return result, None
 
-    gen = seo_gen or SEOGenerator(api_keys=groq_keys or [], default_model=groq_model)
+    prov = byo_provider or "groq"
+    gen = seo_gen or SEOGenerator(api_keys=groq_keys or [], default_model=groq_model, provider=prov)
     result = gen.generate_seo(
         filename=filename,
         timestamped_transcript=timestamped_transcript,

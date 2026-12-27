@@ -49,18 +49,18 @@ transcription
 creator-tools
 ```
 
-## GitHub Release `v0.5.0`
+## GitHub Release `v0.6.0`
 
 **Release title**
 
 ```
-TubeDesk v0.5.0 — Open-Source YouTube Automation Studio for Windows
+TubeDesk v0.6.0 — Creator-First YouTube Automation Studio for Windows
 ```
 
 **Tag**
 
 ```
-v0.5.0
+v0.6.0
 ```
 
 **Assets**
@@ -119,4 +119,5 @@ GitHub → Settings → General → Social preview:
 
 - Pin this repo on the founder GitHub profile
 - Link the Cloud landing page from the README (live at `https://tubedesk-cloud.vercel.app`)
+- Public repository: `https://github.com/CodeWithPritom/tubedesk-Complete-Automation-`
 - Keep `docs/CLOUD_API_CONTRACT.md` public; keep Appwrite keys private

@@ -9,6 +9,8 @@ _PATTERNS = (
     re.compile(r"(?i)(authorization\s*[:=]\s*bearer\s+)[^\s,;]+"),
     re.compile(r"(?i)\b(td_live_|vs_live_)[A-Za-z0-9_\-]+"),
     re.compile(r"(?i)\b(gsk_)[A-Za-z0-9]+"),
+    re.compile(r"\bAIza[0-9A-Za-z_\-]{20,}"),
+    re.compile(r"\bsk-[0-9A-Za-z_\-]{20,}"),
     re.compile(r"(?i)(api[_-]?key\s*[:=]\s*)[^\s,;]+"),
     re.compile(r"(?i)(refresh_token\s*[:=]\s*)[^\s,;\"']+"),
     re.compile(r"(?i)(access_token\s*[:=]\s*)[^\s,;\"']+"),

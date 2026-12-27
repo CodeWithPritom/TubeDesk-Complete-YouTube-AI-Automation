@@ -91,16 +91,19 @@ class SEOGenerator:
         model: str = DEFAULT_GROQ_MODEL,
         api_keys: Optional[List[str]] = None,
         default_model: Optional[str] = None,
+        provider: Optional[str] = None,
     ):
+        self.provider = (provider or "groq").strip().lower()
         self.model = default_model or model
         self.api_keys = []
         if api_keys:
             self.api_keys.extend([k for k in api_keys if k])
         if api_key and api_key not in self.api_keys:
             self.api_keys.append(api_key)
-        for k in GROQ_API_KEYS:
-            if k not in self.api_keys:
-                self.api_keys.append(k)
+        if self.provider == "groq":
+            for k in GROQ_API_KEYS:
+                if k not in self.api_keys:
+                    self.api_keys.append(k)
 
     def _get_client(self, key: str) -> Optional[Groq]:
         if Groq is None:
@@ -121,7 +124,7 @@ class SEOGenerator:
         Includes smart truncation and multi-key / multi-model redundancy.
         """
         if not self.api_keys:
-            raise ValueError("Groq API Key is missing. Please provide at least one Groq API Key.")
+            raise ValueError("AI API Key is missing. Please connect a free AI key or TubeDesk Cloud.")
 
         mins = int(video_duration_seconds // 60)
         secs = int(video_duration_seconds % 60)
@@ -145,14 +148,14 @@ class SEOGenerator:
                 creator_bits.append(extra_instructions)
             if not creator_bits:
                 creator_bits.append(
-                    "Generate a clean professional Title '[Topic] Explained: [Hook]', structured description "
-                    "with chapters (WITHOUT markdown ** asterisks), and a clean educational Midjourney "
-                    "thumbnail prompt with '--ar 16:9 --v 6.0' and bold topic text overlay."
+                    "Generate a clean high-CTR title, structured description "
+                    "with chapters (WITHOUT markdown ** asterisks), relevant tags, and a thumbnail "
+                    "prompt matching the video's subject and Channel DNA style with '--ar 16:9 --v 6.0'."
                 )
-            return f"""Please analyze this educational video and generate top-ranking YouTube metadata personalized to THIS channel:
+            return f"""Please analyze this video and generate top-ranking YouTube metadata personalized to THIS channel:
 
 PERSONALIZED CHANNEL MEMORY:
-{channel_memory_block or 'Memory not built yet — stay generic-educational until Insights refreshes memory.'}
+{channel_memory_block or 'Memory not built yet — match the video topic and language naturally without inventing a niche.'}
 
 VIDEO FILENAME (PRIMARY TOPIC ANCHOR): {filename}
 VIDEO DURATION: {duration_str}
@@ -191,6 +194,36 @@ GENERATE THE JSON RESPONSE STRICTLY FOLLOWING THE SPECIFIED PROFESSIONAL FORMULA
         target_model = self.model or DEFAULT_GROQ_MODEL or "openai/gpt-oss-20b"
         last_exception = None
         raw_response = None
+
+        if self.provider in ("gemini", "openai"):
+            from core.ai_gate import chat_json_byo
+
+            parsed_data = chat_json_byo(
+                self.provider,
+                self.api_keys[0],
+                system_prompt,
+                user_content,
+                model=self.model or "",
+                temperature=0.7,
+                max_tokens=3500,
+            )
+            parsed_data.setdefault("title", "Untitled Video")
+            parsed_data.setdefault("summary", "")
+            parsed_data.setdefault("description", "")
+            parsed_data.setdefault("tags", "")
+            parsed_data.setdefault("thumbnail_prompt", "")
+            parsed_data.setdefault("category_suggestion", "People & Blogs")
+            if isinstance(parsed_data.get("tags"), list):
+                parsed_data["tags"] = ", ".join(str(t) for t in parsed_data["tags"])
+            parsed_data["title"] = clean_youtube_text(parsed_data.get("title", ""))
+            parsed_data["summary"] = clean_youtube_text(parsed_data.get("summary", ""))
+            generated_desc = clean_youtube_text(parsed_data.get("description", ""))
+            footer = (get_custom_description_footer() or "").strip()
+            if footer and footer not in generated_desc:
+                parsed_data["description"] = f"{generated_desc}\n\n{footer}"
+            else:
+                parsed_data["description"] = generated_desc
+            return parsed_data
 
         # Try all provided Groq API keys on openai/gpt-oss-20b (Key #1 Primary -> Key #2 Fallback)
         for attempt in range(2):
@@ -284,7 +317,7 @@ GENERATE THE JSON RESPONSE STRICTLY FOLLOWING THE SPECIFIED PROFESSIONAL FORMULA
             "description": data.get("description", ""),
             "tags": data.get("tags", ""),
             "thumbnail_prompt": data.get("thumbnail_prompt", ""),
-            "category_suggestion": data.get("category_suggestion", "Education"),
+            "category_suggestion": data.get("category_suggestion", "People & Blogs"),
         }
 
         # Normalize tags to comma separated string if returned as a list

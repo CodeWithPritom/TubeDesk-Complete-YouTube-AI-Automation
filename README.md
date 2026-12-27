@@ -44,7 +44,7 @@ This repository is the **open-source creator studio** desktop app (`tubedesk-des
 
 ### Release installer
 
-1. Download **`TubeDesk-Setup-x64.exe`** from GitHub Releases.
+1. Download **`TubeDesk-Setup-x64.exe`** from [GitHub Releases](https://github.com/CodeWithPritom/tubedesk-Complete-Automation-/releases/latest).
 2. Install per-user. The app launches as **TubeDesk**.
 3. Frozen copies store user data in `%LOCALAPPDATA%\TubeDesk`.
 

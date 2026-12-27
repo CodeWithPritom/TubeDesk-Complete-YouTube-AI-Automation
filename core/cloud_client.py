@@ -912,6 +912,48 @@ class TubeDeskCloudClient:
         self._raise_for_response(resp)
         return resp.json()
 
+    def optimize_channel_profile(
+        self,
+        payload: Dict[str, Any],
+        *,
+        job_title: str = "Channel DNA",
+    ) -> Dict[str, Any]:
+        """POST /api/v1/channel/optimize-profile — plain pre-capped JSON; Cloud wraps XML."""
+        if not self.api_key:
+            raise CloudAPIError(
+                "TubeDesk API key is missing.",
+                status_code=401,
+                code="unauthorized",
+            )
+        clean_body = {
+            "channel_name": _plain_cap(payload.get("channel_name"), 120),
+            "niche": _plain_cap(payload.get("niche"), 200),
+            "primary_language": _plain_cap(payload.get("primary_language") or "Auto-Detect", 64),
+            "target_audience": _plain_cap(payload.get("target_audience"), 300),
+            "voice_tone": _plain_cap(payload.get("voice_tone") or "Educational", 64),
+            "thumbnail_style": _plain_cap(payload.get("thumbnail_style"), 300),
+            "rough_notes": _plain_cap(payload.get("rough_notes"), 1500),
+            "job_title": sanitize_job_title(job_title) or "Channel DNA",
+        }
+        resp = self._request(
+            "POST",
+            "/channel/optimize-profile",
+            timeout=min(60.0, self.timeout),
+            headers={**self._headers(clean_body["job_title"]), "Content-Type": "application/json"},
+            json=clean_body,
+        )
+        if resp.status_code == 404:
+            raise CloudAPIError(
+                "Cloud Channel DNA Optimizer isn't enabled on this server yet. "
+                "You can save your profile manually right now, or connect a free Groq/Gemini key.",
+                status_code=404,
+                code="endpoint_not_deployed",
+            )
+        self._raise_for_response(resp)
+        data = resp.json()
+        self._last_credits_charged = data.get("credits_charged")
+        return data
+
     @property
     def last_status(self) -> Optional[Dict[str, Any]]:
         return self._last_status

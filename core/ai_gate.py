@@ -1,0 +1,347 @@
+"""
+AI Key Gate & DPAPI-encrypted BYO API key vault.
+
+Zero default keys ever ship with TubeDesk. Non-AI local tools (Whisper captions,
+FFmpeg Shorts Cutter, Intro Merger, CTR Preview, Publish Pack) always work free.
+AI features check ``get_ai_status()`` and open the 30-second Connect AI dialog
+when no key is configured.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+import httpx
+
+from core.app_paths import is_fresh_profile, user_data_root
+from core.secret_store import read_secret_json, write_secret_file
+
+VAULT_REL = Path("data") / "ai_keys.dpapi"
+
+PROVIDERS: Dict[str, Dict[str, str]] = {
+    "groq": {
+        "label": "Groq (Free & Fast)",
+        "base_url": "https://api.groq.com/openai/v1",
+        "default_model": "openai/gpt-oss-20b",
+        "env_key": "GROQ_API_KEY",
+        "fallback_env_key": "GROQ_FALLBACK_KEY",
+        "signup_url": "https://console.groq.com/keys",
+        "placeholder": "gsk_…",
+    },
+    "gemini": {
+        "label": "Google Gemini",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "default_model": "gemini-2.0-flash",
+        "env_key": "GEMINI_API_KEY",
+        "fallback_env_key": "",
+        "signup_url": "https://aistudio.google.com/apikey",
+        "placeholder": "AIza…",
+    },
+    "openai": {
+        "label": "OpenAI",
+        "base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4o-mini",
+        "env_key": "OPENAI_API_KEY",
+        "fallback_env_key": "",
+        "signup_url": "https://platform.openai.com/api-keys",
+        "placeholder": "sk-…",
+    },
+}
+
+DEFAULT_PROVIDER = "groq"
+
+
+def normalize_provider(provider: Optional[str]) -> str:
+    raw = str(provider or DEFAULT_PROVIDER).strip().lower()
+    if raw in ("google", "google_gemini", "gemini"):
+        return "gemini"
+    if raw in ("openai", "gpt"):
+        return "openai"
+    return "groq"
+
+
+def ai_keys_vault_path(root: Optional[Path] = None) -> Path:
+    base = Path(root) if root is not None else user_data_root()
+    return base / VAULT_REL
+
+
+def load_byo_vault(root: Optional[Path] = None) -> Dict[str, Any]:
+    """Load DPAPI-encrypted BYO key vault. Never raises on missing/corrupt files."""
+    path = ai_keys_vault_path(root)
+    if not path.is_file():
+        return {"active_provider": DEFAULT_PROVIDER, "keys": {}}
+    try:
+        data = read_secret_json(path) or {}
+    except Exception:
+        return {"active_provider": DEFAULT_PROVIDER, "keys": {}}
+    keys = data.get("keys") if isinstance(data.get("keys"), dict) else {}
+    return {
+        "active_provider": normalize_provider(data.get("active_provider")),
+        "keys": keys,
+    }
+
+
+def save_byo_key(
+    provider: str,
+    api_key: str,
+    *,
+    fallback_key: str = "",
+    model: str = "",
+    root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Persist a BYO AI key encrypted via Windows DPAPI (or non-Windows fallback)."""
+    prov = normalize_provider(provider)
+    clean_key = str(api_key or "").strip()
+    clean_fallback = str(fallback_key or "").strip()
+    clean_model = str(model or "").strip() or PROVIDERS[prov]["default_model"]
+
+    vault = load_byo_vault(root)
+    keys = dict(vault.get("keys") or {})
+    if clean_key:
+        keys[prov] = {
+            "api_key": clean_key,
+            "fallback_key": clean_fallback,
+            "model": clean_model,
+        }
+    else:
+        keys.pop(prov, None)
+
+    payload = {
+        "active_provider": prov,
+        "keys": keys,
+    }
+    write_secret_file(ai_keys_vault_path(root), payload)
+
+    # Mirror non-secret selection in user_settings.json (never write raw keys there)
+    if root is None:
+        from core.user_settings import save_user_settings
+
+        save_user_settings(
+            execution_mode="local_byok",
+            ai_provider=prov,
+            ai_model=clean_model,
+        )
+    return payload
+
+
+def clear_byo_keys(root: Optional[Path] = None) -> None:
+    path = ai_keys_vault_path(root)
+    if path.is_file():
+        path.unlink(missing_ok=True)
+
+
+def get_active_byo_credentials(root: Optional[Path] = None) -> Dict[str, str]:
+    """Resolve active BYO provider/key/model from DPAPI vault, then env fallback."""
+    vault = load_byo_vault(root)
+    settings_prov = ""
+    settings_model = ""
+    if root is None:
+        try:
+            from core.user_settings import load_user_settings
+
+            settings = load_user_settings()
+            settings_prov = str(settings.get("ai_provider") or "").strip()
+            settings_model = str(settings.get("ai_model") or "").strip()
+        except Exception:
+            pass
+
+    preferred = normalize_provider(settings_prov or vault.get("active_provider"))
+    keys = vault.get("keys") or {}
+
+    def _from_entry(prov: str) -> Optional[Dict[str, str]]:
+        entry = keys.get(prov)
+        if isinstance(entry, dict) and str(entry.get("api_key") or "").strip():
+            return {
+                "provider": prov,
+                "api_key": str(entry.get("api_key") or "").strip(),
+                "fallback_key": str(entry.get("fallback_key") or "").strip(),
+                "model": str(entry.get("model") or "").strip()
+                or (settings_model if prov == preferred and settings_model else "")
+                or PROVIDERS[prov]["default_model"],
+            }
+        # Env fallback only when not isolated or when caller explicitly injected env
+        if root is not None and is_fresh_profile():
+            return None
+        meta = PROVIDERS[prov]
+        env_key = (os.getenv(meta["env_key"]) or "").strip()
+        if env_key:
+            fb_key = (os.getenv(meta["fallback_env_key"]) or "").strip() if meta["fallback_env_key"] else ""
+            return {
+                "provider": prov,
+                "api_key": env_key,
+                "fallback_key": fb_key,
+                "model": (settings_model if prov == preferred and settings_model else "") or meta["default_model"],
+            }
+        return None
+
+    # Check preferred provider first, then any other configured provider
+    found = _from_entry(preferred)
+    if found:
+        return found
+    for prov in ("groq", "gemini", "openai"):
+        if prov == preferred:
+            continue
+        found = _from_entry(prov)
+        if found:
+            return found
+
+    return {
+        "provider": preferred,
+        "api_key": "",
+        "fallback_key": "",
+        "model": settings_model or PROVIDERS[preferred]["default_model"],
+    }
+
+
+def get_ai_status(
+    *,
+    root: Optional[Path] = None,
+    cloud_status: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Return creator-friendly AI readiness state without developer jargon."""
+    from config import EXECUTION_MODE_CLOUD
+    from core.user_settings import load_user_settings
+
+    settings = load_user_settings() if root is None else {}
+    mode = str(settings.get("execution_mode") or "local_byok").strip().lower()
+    cloud_key = str(settings.get("tubedesk_api_key") or "").strip()
+
+    if mode == EXECUTION_MODE_CLOUD and cloud_key:
+        credits = None
+        if isinstance(cloud_status, dict):
+            credits = cloud_status.get("credits_remaining")
+        pill = f"AI: Ready ({credits} cr)" if credits is not None else "AI: Ready"
+        return {
+            "ready": True,
+            "mode": "cloud",
+            "provider": "tubedesk_cloud",
+            "label": "TubeDesk Cloud",
+            "pill_text": pill,
+            "tooltip": (
+                f"TubeDesk Cloud connected · {credits} credits remaining. Click to manage AI settings."
+                if credits is not None
+                else "TubeDesk Cloud key saved. Click to verify or view usage."
+            ),
+        }
+
+    creds = get_active_byo_credentials(root=root)
+    if creds.get("api_key"):
+        prov = creds["provider"]
+        label = PROVIDERS.get(prov, {}).get("label", prov.title())
+        return {
+            "ready": True,
+            "mode": "byo",
+            "provider": prov,
+            "label": label,
+            "pill_text": "AI: Ready",
+            "tooltip": f"Connected via {label} (stored encrypted on this PC). Click to change.",
+        }
+
+    return {
+        "ready": False,
+        "mode": "none",
+        "provider": "",
+        "label": "Not connected",
+        "pill_text": "AI: Setup Needed",
+        "tooltip": (
+            "Optional for Captions & Shorts. Click to connect a free AI key "
+            "or TubeDesk Cloud in 30 seconds."
+        ),
+    }
+
+
+def _extract_json_object(raw_text: str) -> Dict[str, Any]:
+    cleaned = str(raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    try:
+        parsed = json.loads(cleaned)
+        return parsed if isinstance(parsed, dict) else {"result": parsed}
+    except json.JSONDecodeError:
+        match = re.search(r"\{[\s\S]*\}", cleaned)
+        if match:
+            parsed = json.loads(match.group(0))
+            return parsed if isinstance(parsed, dict) else {"result": parsed}
+        raise ValueError("AI response did not contain valid JSON.")
+
+
+def test_byo_key(provider: str, api_key: str, *, timeout: float = 15.0) -> Tuple[bool, str]:
+    """Validate a BYO API key against the provider's /models endpoint."""
+    prov = normalize_provider(provider)
+    clean_key = str(api_key or "").strip()
+    if not clean_key:
+        return False, "Please paste an API key first."
+    meta = PROVIDERS[prov]
+    url = f"{meta['base_url'].rstrip('/')}/models"
+    try:
+        resp = httpx.get(
+            url,
+            headers={"Authorization": f"Bearer {clean_key}"},
+            timeout=timeout,
+        )
+    except Exception as exc:
+        return False, f"Could not reach {meta['label']}: {exc}"
+    if resp.status_code == 200:
+        return True, f"{meta['label']} key verified and ready!"
+    if resp.status_code in (401, 403):
+        return False, f"{meta['label']} rejected this key (HTTP {resp.status_code}). Check the key and try again."
+    return False, f"{meta['label']} returned HTTP {resp.status_code}. Please try again."
+
+
+def chat_json_byo(
+    provider: str,
+    api_key: str,
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    model: str = "",
+    temperature: float = 0.6,
+    max_tokens: int = 3000,
+    timeout: float = 60.0,
+) -> Dict[str, Any]:
+    """Call any supported OpenAI-compatible BYO provider and return parsed JSON."""
+    prov = normalize_provider(provider)
+    clean_key = str(api_key or "").strip()
+    if not clean_key:
+        raise ValueError("No AI API key configured.")
+    meta = PROVIDERS[prov]
+    target_model = str(model or "").strip() or meta["default_model"]
+    url = f"{meta['base_url'].rstrip('/')}/chat/completions"
+
+    body: Dict[str, Any] = {
+        "model": target_model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    if prov in ("groq", "openai"):
+        body["response_format"] = {"type": "json_object"}
+
+    resp = httpx.post(
+        url,
+        headers={
+            "Authorization": f"Bearer {clean_key}",
+            "Content-Type": "application/json",
+        },
+        json=body,
+        timeout=timeout,
+    )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"{meta['label']} error (HTTP {resp.status_code}): {resp.text[:240]}")
+    data = resp.json()
+    choices = data.get("choices") or []
+    content = ""
+    if choices and isinstance(choices[0], dict):
+        msg = choices[0].get("message") or {}
+        content = str(msg.get("content") or "")
+    if not content:
+        raise RuntimeError(f"{meta['label']} returned an empty response.")
+    return _extract_json_object(content)

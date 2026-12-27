@@ -7,9 +7,11 @@ from typing import Any, Optional
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -48,6 +50,7 @@ class SetupWizard(QDialog):
         root.addWidget(self.stack, 1)
 
         self.stack.addWidget(self._page_welcome())
+        self.stack.addWidget(self._page_channel_dna())
         self.stack.addWidget(self._page_hardware())
         self.stack.addWidget(self._page_mode())
         self.stack.addWidget(self._page_model())
@@ -84,6 +87,46 @@ class SetupWizard(QDialog):
         layout.addStretch(1)
         return page
 
+    def _page_channel_dna(self) -> QWidget:
+        from core.channel_dna import DEFAULT_LANGUAGES, DEFAULT_VOICE_TONES
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        title = QLabel("Personalize your channel (optional)")
+        title.setStyleSheet("font-size: 16px; font-weight: 700;")
+        layout.addWidget(title)
+        sub = QLabel("Set this once so every AI title, description, and tag matches your voice. You can edit anytime in Settings → Channel DNA.")
+        sub.setWordWrap(True)
+        layout.addWidget(sub)
+
+        layout.addWidget(QLabel("Channel name"))
+        self.txt_dna_name = QLineEdit()
+        self.txt_dna_name.setPlaceholderText("e.g. PixelCraft Studio")
+        layout.addWidget(self.txt_dna_name)
+
+        layout.addWidget(QLabel("Niche / topic"))
+        self.txt_dna_niche = QLineEdit()
+        self.txt_dna_niche.setPlaceholderText("e.g. Tech Reviews, Gaming, Cooking, Tutorials")
+        layout.addWidget(self.txt_dna_niche)
+
+        row = QHBoxLayout()
+        col_l = QVBoxLayout()
+        col_l.addWidget(QLabel("Primary language"))
+        self.combo_dna_lang = QComboBox()
+        self.combo_dna_lang.addItems(DEFAULT_LANGUAGES)
+        col_l.addWidget(self.combo_dna_lang)
+        row.addLayout(col_l)
+
+        col_t = QVBoxLayout()
+        col_t.addWidget(QLabel("Voice / tone"))
+        self.combo_dna_tone = QComboBox()
+        self.combo_dna_tone.addItems(DEFAULT_VOICE_TONES)
+        col_t.addWidget(self.combo_dna_tone)
+        row.addLayout(col_t)
+        layout.addLayout(row)
+        layout.addStretch(1)
+        return page
+
     def _page_hardware(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -101,8 +144,8 @@ class SetupWizard(QDialog):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.addWidget(QLabel("How should TubeDesk run?"))
-        self.radio_local = QRadioButton("Local / BYOK — your PC + your Groq key")
-        self.radio_cloud = QRadioButton("TubeDesk Cloud API — better for low-spec PCs")
+        self.radio_local = QRadioButton("Your Own Free AI Key (Local Whisper)")
+        self.radio_cloud = QRadioButton("TubeDesk Cloud (Zero Setup — 100 Free Trial Credits)")
         self.radio_local.setChecked(True)
         group = QButtonGroup(page)
         group.addButton(self.radio_local)
@@ -210,8 +253,8 @@ class SetupWizard(QDialog):
         idx = self.stack.currentIndex()
         if idx <= 0:
             return
-        if idx == 4 and self.radio_cloud.isChecked():
-            self.stack.setCurrentIndex(2)
+        if idx == 5 and self.radio_cloud.isChecked():
+            self.stack.setCurrentIndex(3)
         else:
             self.stack.setCurrentIndex(idx - 1)
         self._sync_nav()
@@ -220,16 +263,18 @@ class SetupWizard(QDialog):
         idx = self.stack.currentIndex()
         if idx == 0:
             self.stack.setCurrentIndex(1)
-            self._start_scan()
         elif idx == 1:
             self.stack.setCurrentIndex(2)
+            self._start_scan()
         elif idx == 2:
-            if self.radio_cloud.isChecked():
-                self.stack.setCurrentIndex(4)
-            else:
-                self.stack.setCurrentIndex(3)
+            self.stack.setCurrentIndex(3)
         elif idx == 3:
-            self.stack.setCurrentIndex(4)
+            if self.radio_cloud.isChecked():
+                self.stack.setCurrentIndex(5)
+            else:
+                self.stack.setCurrentIndex(4)
+        elif idx == 4:
+            self.stack.setCurrentIndex(5)
         else:
             self._finish()
             return
@@ -241,6 +286,19 @@ class SetupWizard(QDialog):
         self.accept()
 
     def _finish(self) -> None:
+        from core.channel_dna import save_channel_dna
+
+        name = self.txt_dna_name.text().strip() if hasattr(self, "txt_dna_name") else ""
+        niche = self.txt_dna_niche.text().strip() if hasattr(self, "txt_dna_niche") else ""
+        if name or niche:
+            save_channel_dna(
+                {
+                    "channel_name": name,
+                    "niche": niche,
+                    "primary_language": self.combo_dna_lang.currentText(),
+                    "voice_tone": self.combo_dna_tone.currentText(),
+                }
+            )
         rec = (self._specs or {}).get("recommendation") or {}
         if self.radio_cloud.isChecked():
             save_user_settings(
@@ -260,6 +318,8 @@ class SetupWizard(QDialog):
             parent._apply_saved_whisper_settings()
         if parent is not None and hasattr(parent, "_reload_execution_mode_ui"):
             parent._reload_execution_mode_ui()
+        if parent is not None and hasattr(parent, "channel_dna_widget"):
+            parent.channel_dna_widget.reload_from_workspace()
         self.accept()
 
     def _start_download(self) -> None:
