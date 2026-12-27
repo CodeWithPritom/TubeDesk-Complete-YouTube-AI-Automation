@@ -80,9 +80,10 @@
 - `docs/CLOUD_API_CONTRACT.md` — Public HTTP contract for Cloud mode
 - `docs/GITHUB_SEO_GUIDE.md` — Repo name, About text, 18 topics, Release `v0.5.0` template, social preview checklist
 
-### `tests/` (132 unit tests across 15 files + `mock_cloud_server.py`)
+### `tests/` (135 unit tests across 16 files + `mock_cloud_server.py`)
 | Test File | Tests | Coverage |
 |-----------|-------|----------|
+| `tests/test_context_guard.py` | 3 | Model-aware context budgeting (Ollama 7B/8B vs Groq vs Gemini), v2 Channel DNA protection on 100k-char transcripts, 5-tag prompt-injection breakout neutralization |
 | `tests/test_cloud_mode.py` | 12 | Hybrid mode routing, Cloud client, Creator Skills, usage attribution |
 | `tests/test_creator_features.py` | 19 | SRT/VTT captions, CTR Preview, 9:16 Shorts Cutter, Publish Pack |
 | `tests/test_creator_ux_and_dna.py` | 9 | Multi-provider key redaction/Leak Guard, DPAPI BYO vault, Channel DNA isolation & v1 upgrade, universal defaults, mock `/v1/channel/optimize-profile` + 404 fallback, empty state/collapsed log/no-jargon launch |

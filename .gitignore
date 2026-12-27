@@ -2,15 +2,25 @@
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 client_secrets.json
+client_secrets*.json
 client_secret*.json
 !client_secrets.example.json
 youtube_token.json
+token*.json
 **/token.json
 **/token.dpapi
 *.dpapi
 **/credentials.json
 channels/
+data/
+!data/.gitkeep
+!data/*.example.*
+!data/models/.gitkeep
 data/active_channel.json
 
 # ── Personal / runtime user data ─────────────────────────────────
@@ -20,11 +30,12 @@ data/user_settings.json
 data/models/
 !data/models/.gitkeep
 character/*
+!character/README.md
+!character/.gitkeep
+assets/brand/
 
 # ── Private SaaS / cloud backend (NEVER publish with desktop OSS) ─
 _vidstudio_cloud/
-!character/README.md
-!character/.gitkeep
 
 # ── Python ───────────────────────────────────────────────────────
 __pycache__/
@@ -40,7 +51,10 @@ build_temp/
 .mypy_cache/
 .ruff_cache/
 .coverage
+coverage/
 htmlcov/
+*.sqlite*
+temp/
 
 # ── Virtual environments ─────────────────────────────────────────
 venv/
@@ -72,7 +86,6 @@ intro/*
 intro/*.mp4
 intro/*.mov
 intro/*.mkv
-!intro/README.md
 *.mp4
 *.mkv
 *.mov

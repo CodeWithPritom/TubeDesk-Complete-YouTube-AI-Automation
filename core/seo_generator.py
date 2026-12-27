@@ -140,7 +140,7 @@ class SEOGenerator:
             except Exception:
                 pass
 
-        def _build_user_prompt(transcript_slice: str) -> str:
+        def _build_extra_context() -> str:
             creator_bits = []
             if channel_seo_extra:
                 creator_bits.append(channel_seo_extra)
@@ -154,33 +154,31 @@ class SEOGenerator:
                 )
             return f"""Please analyze this video and generate top-ranking YouTube metadata personalized to THIS channel:
 
-PERSONALIZED CHANNEL MEMORY:
-{channel_memory_block or 'Memory not built yet — match the video topic and language naturally without inventing a niche.'}
-
 VIDEO FILENAME (PRIMARY TOPIC ANCHOR): {filename}
 VIDEO DURATION: {duration_str}
-
-TRANSCRIPTION EXCERPT WITH TIMESTAMPS:
-{transcript_slice}
 
 ADDITIONAL CREATOR INSTRUCTIONS:
 {' '.join(creator_bits)}
 
-Titles, tags, and description language MUST match the channel entity, flavour, and index terms above.
+Titles, tags, and description language MUST match the channel entity, flavour, and index terms in <channel_profile>.
 GENERATE THE JSON RESPONSE STRICTLY FOLLOWING THE SPECIFIED PROFESSIONAL FORMULAS.
 """
 
-        # Start with standard safe transcript
+        target_model = self.model or DEFAULT_GROQ_MODEL or "openai/gpt-oss-20b"
+
+        # Start with model-aware priority context budgeting (no duplicate memory/transcript embedding).
         current_max_chars = MAX_TRANSCRIPT_CHARS
         safe_transcript = smart_truncate_transcript(timestamped_transcript, max_chars=current_max_chars)
-        user_content = _build_user_prompt(safe_transcript)
+        extra_context = _build_extra_context()
 
         from core.context_guard import build_guarded_user_prompt
 
         suffix, guarded_user = build_guarded_user_prompt(
             channel_profile=channel_memory_block,
             transcript=safe_transcript,
-            extra_context=user_content,
+            extra_context=extra_context,
+            model_name=target_model,
+            provider=self.provider,
         )
         user_content = guarded_user
         system_prompt = SEO_SYSTEM_PROMPT + "\n\n" + suffix
@@ -191,7 +189,6 @@ GENERATE THE JSON RESPONSE STRICTLY FOLLOWING THE SPECIFIED PROFESSIONAL FORMULA
                 "language, topics, and indexing terms over generic niche assumptions."
             )
 
-        target_model = self.model or DEFAULT_GROQ_MODEL or "openai/gpt-oss-20b"
         last_exception = None
         raw_response = None
 
@@ -264,11 +261,12 @@ GENERATE THE JSON RESPONSE STRICTLY FOLLOWING THE SPECIFIED PROFESSIONAL FORMULA
                     if "413" in err_str or "request_too_large" in err_str or "too large" in err_str.lower():
                         current_max_chars = max(1200, current_max_chars // 2)
                         safe_transcript = smart_truncate_transcript(timestamped_transcript, max_chars=current_max_chars)
-                        user_content = _build_user_prompt(safe_transcript)
                         suffix, guarded_user = build_guarded_user_prompt(
                             channel_profile=channel_memory_block,
                             transcript=safe_transcript,
-                            extra_context=user_content,
+                            extra_context=extra_context,
+                            model_name=target_model,
+                            provider=self.provider,
                         )
                         user_content = guarded_user
                         system_prompt = SEO_SYSTEM_PROMPT + "\n\n" + suffix
