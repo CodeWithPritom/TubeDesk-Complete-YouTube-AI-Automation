@@ -51,17 +51,21 @@ This repository is the **open-source creator studio** desktop app (`tubedesk-des
 ### Developer source
 
 1. Install **Python 3.11 or 3.12** from [python.org](https://www.python.org/downloads/) (tick **Add to PATH**).
-2. Double-click **`SETUP.bat`** (creates `venv`, installs deps, Desktop shortcut `TubeDesk.lnk`).
-3. Copy `.env.example` → `.env` and set `GROQ_API_KEY=...` ([console.groq.com](https://console.groq.com/keys)).
-4. Double-click the Desktop **TubeDesk** shortcut or **`START.bat`**. Use **`START_DEBUG.bat`** if you need a console. Logs: `logs/tubedesk.log`.
+2. Create a virtual environment and install dependencies:
+
+```powershell
+python -m venv venv
+.\venv\Scripts\pip install -r requirements.txt
+```
+
+3. Copy `.env.example` → `.env` (optional — you can also configure keys in the Desktop UI).
+4. Launch the app:
 
 ```powershell
 .\venv\Scripts\python.exe main.py
 ```
 
-Release builds: `build/BUILD_WINDOWS.md` (`.\build\build_exe.ps1` → `dist\TubeDesk\TubeDesk.exe`).
-
-If launch fails after a Python upgrade, run **`SETUP.bat`** again. More detail: `START_HERE.txt`.
+Logs: `logs/tubedesk.log`. Release builds: [`build/BUILD_WINDOWS.md`](build/BUILD_WINDOWS.md) (`.\build\build_exe.ps1` → `dist\installer\TubeDesk-Setup-x64.exe`).
 
 ### YouTube connect
 
@@ -92,7 +96,7 @@ If launch fails after a Python upgrade, run **`SETUP.bat`** again. More detail: 
 
 Design system: Spectrum-inspired dark charcoal + accent `#1473e6`. Engine/API controls live in **Settings** (no right Properties rail).
 
-Deep docs: `AI_CONTEXT_PACK.md`, `current_state.md`, `architecture.md`, `agent.md`, `docs/GITHUB_SEO_GUIDE.md`.
+Cloud API contract: [`docs/CLOUD_API_CONTRACT.md`](docs/CLOUD_API_CONTRACT.md) · Windows release build guide: [`build/BUILD_WINDOWS.md`](build/BUILD_WINDOWS.md).
 
 ---
 

@@ -4,8 +4,8 @@ Thanks for helping improve TubeDesk. This repo is the **open-source desktop app*
 
 ## Before you start
 
-1. Read `AI_CONTEXT_PACK.md`, `current_state.md`, `architecture.md`, and `agent.md`.
-2. Never commit secrets: `.env`, `client_secrets.json`, `youtube_token.json`, `data/channel_memory.json`, API keys.
+1. Read [`README.md`](README.md) and [`docs/CLOUD_API_CONTRACT.md`](docs/CLOUD_API_CONTRACT.md).
+2. Never commit secrets: `.env`, `client_secrets.json`, `youtube_token.json`, `data/`, API keys.
 3. Do not break core pipelines (Whisper → SEO → thumbnails → intro → OAuth → upload).
 4. Keep the dark Spectrum charcoal + `#1473e6` UI system. Engine controls belong in **Settings** only (no right Properties rail).
 
@@ -13,9 +13,8 @@ Thanks for helping improve TubeDesk. This repo is the **open-source desktop app*
 
 ```powershell
 # Python 3.11 or 3.12 recommended
-.\SETUP.bat
-.\START.bat
-# or
+python -m venv venv
+.\venv\Scripts\pip install -r requirements.txt
 .\venv\Scripts\python.exe main.py
 ```
 
@@ -30,7 +29,7 @@ For YouTube upload: create a Google Cloud OAuth **Desktop** client, save as `cli
 | UI | Prefer `ui/theme.py` / `ui/shell.py` / `ui/views.py` over growing `desktop_app.py` further |
 | Core engines | Change `core/*` only with a clear reason + smoke test |
 | Portal | Keep FastAPI contracts stable; OAuth-first identity (no fake channel brands) |
-| Docs | Update `present_state.md` and `current_state.md` when behavior changes |
+| Docs | Keep `README.md` and `docs/CLOUD_API_CONTRACT.md` up to date when behavior changes |
 
 ## Pull requests
 

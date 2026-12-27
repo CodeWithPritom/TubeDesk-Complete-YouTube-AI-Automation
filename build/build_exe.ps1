@@ -5,7 +5,7 @@ Set-Location $Root
 
 $Python = Join-Path $Root "venv\Scripts\python.exe"
 if (-not (Test-Path $Python)) {
-    throw "venv python not found at $Python. Run SETUP.bat first."
+    throw "venv python not found at $Python. Run 'python -m venv venv' and 'pip install -r requirements.txt' first."
 }
 
 Write-Host "==> Reading APP_VERSION from config.py"

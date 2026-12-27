@@ -5,7 +5,7 @@ This document builds the lean onedir app (`dist\TubeDesk\TubeDesk.exe`) and the 
 ## Prerequisites
 
 1. Windows 10/11 x64
-2. Project venv from `SETUP.bat` (Python 3.11 or 3.12)
+2. Project venv (`python -m venv venv` + `.\venv\Scripts\pip install -r requirements.txt`, Python 3.11 or 3.12)
 3. [Inno Setup 6](https://jrsoftware.org/isinfo.php) if you want the Setup `.exe` (optional for the onedir build)
 4. Disk space: default CPU/Cloud build should stay far below a multi-GB torch bundle
 

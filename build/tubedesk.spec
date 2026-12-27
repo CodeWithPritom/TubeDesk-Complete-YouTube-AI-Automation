@@ -17,11 +17,13 @@ datas = [
     (str(ROOT / "assets"), "assets"),
     (str(ROOT / "portal" / "templates"), "portal/templates"),
     (str(ROOT / "portal" / "static"), "portal/static"),
-    (str(ROOT / "data" / "channel_memory.example.json"), "data"),
-    (str(ROOT / "data" / "description_footer.example.txt"), "data"),
     (str(ROOT / "client_secrets.example.json"), "."),
     (str(ROOT / ".env.example"), "."),
 ]
+for _opt_rel in ("data/channel_memory.example.json", "data/description_footer.example.txt"):
+    _opt_path = ROOT / _opt_rel
+    if _opt_path.is_file():
+        datas.append((str(_opt_path), "data"))
 datas += collect_data_files("faster_whisper")
 datas += collect_data_files("imageio_ffmpeg")
 datas += collect_data_files("ctranslate2")
