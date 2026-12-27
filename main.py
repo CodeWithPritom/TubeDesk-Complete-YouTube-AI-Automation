@@ -156,6 +156,7 @@ def run_self_check() -> int:
         "core.app_paths",
         "core.browser_session",
         "core.bundle_loader",
+        "core.channel_analyzer",
         "core.channel_dna",
         "core.channel_memory",
         "core.channel_workspace",

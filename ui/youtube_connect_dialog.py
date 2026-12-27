@@ -1,4 +1,4 @@
-"""Creator-first 3-Choice YouTube Connect Dialog with 4-Step Google App Wizard.
+"""Creator-first 3-Choice YouTube Connect Dialog with 5-Step 2026 Google Auth Platform Wizard.
 
 Zero internal auth_mode enums appear in UI text.
 """
@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from config import TUBEDESK_CLOUD_URL
 from core.channel_workspace import (
     list_workspaces,
     load_meta,
@@ -33,19 +34,29 @@ from core.channel_workspace import (
     set_active_channel,
     workspace_display_name,
 )
+from core.user_settings import load_user_settings
 from core.youtube_oauth import (
     CloudKeyMissing,
     CloudOAuthNotConfigured,
     cloud_key_configured,
     start_byo_oauth,
     start_cloud_oauth,
+    validate_client_secrets,
 )
 from ui.icons import svg_icon, svg_pixmap, theme_palette
 from ui.theme import Tokens, apply_windows_titlebar, style_dialog
 
 GOOGLE_CONSOLE_PROJECT_URL = "https://console.cloud.google.com/projectcreate"
 GOOGLE_YOUTUBE_API_URL = "https://console.cloud.google.com/apis/library/youtube.googleapis.com"
-GOOGLE_CREDENTIALS_URL = "https://console.cloud.google.com/apis/credentials"
+GOOGLE_AUTH_AUDIENCE_URL = "https://console.cloud.google.com/auth/audience"
+GOOGLE_AUTH_CREATE_CLIENT_URL = "https://console.cloud.google.com/auth/clients/create"
+
+
+def _web_help_guide_url() -> str:
+    base = str(load_user_settings().get("tubedesk_cloud_url") or TUBEDESK_CLOUD_URL).strip().rstrip("/")
+    if not base.startswith("https://") and not base.startswith("http://"):
+        base = TUBEDESK_CLOUD_URL.rstrip("/")
+    return f"{base}/help/youtube-setup"
 
 
 class _ConnectWorker(QThread):
@@ -132,13 +143,13 @@ class _JsonDropZone(QFrame):
 
 
 class YouTubeConnectDialog(QDialog):
-    """3-choice YouTube connect modal with 4-step visual Google App setup wizard."""
+    """3-choice YouTube connect modal with 5-step 2026 Google Auth Platform wizard."""
 
     def __init__(self, parent: Optional[QWidget] = None, *, add_mode: bool = False):
         super().__init__(parent)
         self.setWindowTitle("Connect YouTube" if add_mode else "Manage Channels")
         self.setModal(True)
-        self.resize(620, 620 if add_mode else 680)
+        self.resize(650, 640 if add_mode else 700)
         self.result_payload: Dict[str, Any] = {}
         self._worker: Optional[_ConnectWorker] = None
         self._cloud_login_worker = None
@@ -312,7 +323,6 @@ class YouTubeConnectDialog(QDialog):
     def _start_inline_cloud_login(self) -> None:
         if self._cloud_login_worker and self._cloud_login_worker.isRunning():
             return
-        from core.user_settings import load_user_settings
         from ui.account_plan_card import CloudBrowserAuthWorker
 
         base_url = load_user_settings().get("tubedesk_cloud_url")
@@ -354,11 +364,16 @@ class YouTubeConnectDialog(QDialog):
         button_text: str,
         url: str,
         pal: Dict[str, str],
+        warning_text: str = "",
     ) -> QFrame:
         step = QFrame()
         step.setObjectName("wizardStepCard")
-        lay = QHBoxLayout(step)
-        lay.setContentsMargins(12, 10, 12, 10)
+        outer = QVBoxLayout(step)
+        outer.setContentsMargins(12, 10, 12, 10)
+        outer.setSpacing(8)
+
+        lay = QHBoxLayout()
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
 
         badge = QLabel(num)
@@ -385,6 +400,23 @@ class YouTubeConnectDialog(QDialog):
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.clicked.connect(lambda _=False, target=url: webbrowser.open(target))
         lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        outer.addLayout(lay)
+
+        if warning_text:
+            warn_box = QFrame()
+            warn_box.setObjectName("infoCallout")
+            wlay = QHBoxLayout(warn_box)
+            wlay.setContentsMargins(10, 8, 10, 8)
+            wlay.setSpacing(8)
+            w_icon = QLabel()
+            w_icon.setPixmap(svg_pixmap("shield", Tokens.accent, 16))
+            wlay.addWidget(w_icon, 0, Qt.AlignmentFlag.AlignTop)
+            w_lbl = QLabel(warning_text)
+            w_lbl.setWordWrap(True)
+            w_lbl.setStyleSheet(f"color: {pal['text']}; font-size: 11.5px; font-weight: 600;")
+            wlay.addWidget(w_lbl, 1)
+            outer.addWidget(warn_box)
+
         return step
 
     def _card_google(self, pal: Dict[str, str]) -> QFrame:
@@ -403,7 +435,7 @@ class YouTubeConnectDialog(QDialog):
         box.addWidget(body)
 
         btn_row = QHBoxLayout()
-        self.btn_guide = QPushButton("Open 4-Step Setup Guide ▸")
+        self.btn_guide = QPushButton("Open 5-Step Setup Guide ▸")
         self.btn_guide.setObjectName("actionBtn")
         self.btn_guide.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_guide.clicked.connect(self._toggle_guide)
@@ -414,10 +446,19 @@ class YouTubeConnectDialog(QDialog):
         btn_quick_json.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_quick_json.clicked.connect(self._import_google)
         btn_row.addWidget(btn_quick_json)
+
+        btn_web_help = QPushButton("Need visual help?")
+        btn_web_help.setObjectName("ghostBtn")
+        btn_web_help.setIcon(svg_icon("external_link", pal["text_secondary"], 13))
+        btn_web_help.setIconSize(QSize(13, 13))
+        btn_web_help.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_web_help.clicked.connect(lambda _=False: webbrowser.open(_web_help_guide_url()))
+        btn_row.addWidget(btn_web_help)
+
         btn_row.addStretch(1)
         box.addLayout(btn_row)
 
-        # Collapsible 4-Step Visual Guided Wizard
+        # Collapsible 5-Step Visual Guided Wizard (2026 Google Auth Platform UI)
         self.wizard_container = QWidget()
         wlay = QVBoxLayout(self.wizard_container)
         wlay.setContentsMargins(0, 6, 0, 0)
@@ -426,8 +467,8 @@ class YouTubeConnectDialog(QDialog):
         wlay.addWidget(
             self._step_row(
                 "1",
-                "Open Google Cloud Console",
-                "Create a free Google Cloud project (takes ~20 seconds, no billing needed).",
+                "Create or Select a Google Cloud Project",
+                "Create a free Google Cloud project (takes ~20 seconds, no billing card needed).",
                 "Open Console",
                 GOOGLE_CONSOLE_PROJECT_URL,
                 pal,
@@ -437,7 +478,7 @@ class YouTubeConnectDialog(QDialog):
             self._step_row(
                 "2",
                 "Enable YouTube Data API v3",
-                "Click Enable so your personal app can upload videos to your channel.",
+                "Click Enable so your personal app can read your channel and upload videos.",
                 "Enable API",
                 GOOGLE_YOUTUBE_API_URL,
                 pal,
@@ -446,46 +487,62 @@ class YouTubeConnectDialog(QDialog):
         wlay.addWidget(
             self._step_row(
                 "3",
-                "Create Desktop OAuth Client & Download JSON",
-                "Create an OAuth Client ID (Desktop app), add your Google email as a Test User, and download the JSON file.",
-                "Open Credentials",
-                GOOGLE_CREDENTIALS_URL,
+                "Configure Branding and Add Yourself as a Test User (Google Auth Platform)",
+                "Go to Google Auth Platform → Overview / Branding (fill App name TubeDesk, your email, "
+                "Audience = External) → then open Audience → Test users → + Add users and add your exact YouTube Gmail.",
+                "Open Audience / Test Users",
+                GOOGLE_AUTH_AUDIENCE_URL,
                 pal,
             )
         )
+        wlay.addWidget(
+            self._step_row(
+                "4",
+                "Create a Desktop app Client (NOT Web application!)",
+                "In Google Auth Platform → Clients → Create client, select Application type: Desktop app. "
+                "Click Create, then click Download JSON in the popup.",
+                "Open Create Client",
+                GOOGLE_AUTH_CREATE_CLIENT_URL,
+                pal,
+                warning_text=(
+                    "IMPORTANT: In Application type, select Desktop app — do NOT choose Web application! "
+                    "(No Redirect URI or JavaScript origin is needed; leave 'AI-powered agent' unchecked.)"
+                ),
+            )
+        )
 
-        # Step 4: Drag-and-drop JSON Zone + Browse button
-        step4 = QFrame()
-        step4.setObjectName("wizardStepCard")
-        s4_lay = QVBoxLayout(step4)
-        s4_lay.setContentsMargins(12, 10, 12, 10)
-        s4_lay.setSpacing(8)
+        # Step 5: Drag-and-drop JSON Zone + Browse button
+        step5 = QFrame()
+        step5.setObjectName("wizardStepCard")
+        s5_lay = QVBoxLayout(step5)
+        s5_lay.setContentsMargins(12, 10, 12, 10)
+        s5_lay.setSpacing(8)
 
-        s4_head = QHBoxLayout()
-        s4_badge = QLabel("4")
-        s4_badge.setObjectName("stepBadge")
-        s4_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        s4_head.addWidget(s4_badge)
-        s4_title = QLabel("Drop or Browse Your Downloaded JSON File")
-        s4_title.setStyleSheet(f"font-weight: 700; color: {pal['text']}; font-size: 12.5px;")
-        s4_head.addWidget(s4_title, 1)
-        s4_lay.addLayout(s4_head)
+        s5_head = QHBoxLayout()
+        s5_badge = QLabel("5")
+        s5_badge.setObjectName("stepBadge")
+        s5_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        s5_head.addWidget(s5_badge)
+        s5_title = QLabel("Drop or Browse Your Downloaded JSON File")
+        s5_title.setStyleSheet(f"font-weight: 700; color: {pal['text']}; font-size: 12.5px;")
+        s5_head.addWidget(s5_title, 1)
+        s5_lay.addLayout(s5_head)
 
         self.json_drop_zone = _JsonDropZone(theme_name=self._theme)
         self.json_drop_zone.file_dropped.connect(self._on_json_dropped)
-        s4_lay.addWidget(self.json_drop_zone)
+        s5_lay.addWidget(self.json_drop_zone)
 
-        s4_btn_row = QHBoxLayout()
+        s5_btn_row = QHBoxLayout()
         self.btn_browse_json = QPushButton("Browse JSON File")
         self.btn_browse_json.setObjectName("primaryBtn")
         self.btn_browse_json.setIcon(svg_icon("folder", "#ffffff", 15))
         self.btn_browse_json.setIconSize(QSize(15, 15))
         self.btn_browse_json.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_browse_json.clicked.connect(self._import_google)
-        s4_btn_row.addWidget(self.btn_browse_json)
-        s4_btn_row.addStretch(1)
-        s4_lay.addLayout(s4_btn_row)
-        wlay.addWidget(step4)
+        s5_btn_row.addWidget(self.btn_browse_json)
+        s5_btn_row.addStretch(1)
+        s5_lay.addLayout(s5_btn_row)
+        wlay.addWidget(step5)
 
         # Clear Private-only rule callout
         callout = QFrame()
@@ -524,10 +581,10 @@ class YouTubeConnectDialog(QDialog):
         self._guide_open = not self._guide_open
         self.wizard_container.setVisible(self._guide_open)
         self.btn_guide.setText(
-            "Hide 4-Step Setup Guide ▾" if self._guide_open else "Open 4-Step Setup Guide ▸"
+            "Hide 5-Step Setup Guide ▾" if self._guide_open else "Open 5-Step Setup Guide ▸"
         )
         if self._guide_open:
-            self.resize(max(self.width(), 640), max(self.height(), 740))
+            self.resize(max(self.width(), 680), max(self.height(), 780))
 
     def _parent_job_guard(self) -> bool:
         parent = self.parent()
@@ -584,9 +641,17 @@ class YouTubeConnectDialog(QDialog):
         self._reload_workspaces()
         self.result_payload = {"ok": True, "switched": True, "removed": True}
 
-    def _on_json_dropped(self, path: str) -> None:
+    def _validate_and_start_byo(self, path: str) -> None:
+        try:
+            validate_client_secrets(path)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Invalid Google OAuth JSON", str(exc))
+            return
         self._secrets_path = path
         self._start_worker("byo")
+
+    def _on_json_dropped(self, path: str) -> None:
+        self._validate_and_start_byo(path)
 
     def _import_google(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -594,8 +659,7 @@ class YouTubeConnectDialog(QDialog):
         )
         if not path:
             return
-        self._secrets_path = path
-        self._start_worker("byo")
+        self._validate_and_start_byo(path)
 
     def _start_cloud(self) -> None:
         if not cloud_key_configured():

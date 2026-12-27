@@ -1056,6 +1056,11 @@ class DesktopMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("TubeDesk — YouTube Automation")
+        from PyQt6.QtGui import QIcon
+        from config import APP_ICON_FILE
+
+        if APP_ICON_FILE.exists():
+            self.setWindowIcon(QIcon(str(APP_ICON_FILE)))
         self.resize(1440, 900)
         self.setMinimumSize(1100, 700)
         self.setAcceptDrops(True)
@@ -1762,6 +1767,13 @@ class DesktopMainWindow(QMainWindow):
             return
         self._reload_active_workspace_ui()
         if payload.get("ok") and not payload.get("removed"):
+            if (
+                not payload.get("switched")
+                and payload.get("auth_mode") in ("byo_oauth", "cloud_oauth")
+                and hasattr(self, "channel_dna_widget")
+            ):
+                ch_title = str((payload.get("channel") or {}).get("title") or "your channel")
+                self.channel_dna_widget.handle_youtube_connected(ch_title)
             QMessageBox.information(self, "Channel ready", "This channel workspace is ready.")
 
     def _disconnect_youtube(self):

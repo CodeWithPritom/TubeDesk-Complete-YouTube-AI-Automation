@@ -114,12 +114,43 @@ def human_oauth_error(code: str) -> str:
 
 
 def validate_client_secrets(path: str) -> Dict[str, Any]:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    block = data.get("installed") or data.get("web") or {}
-    client_id = str(block.get("client_id") or "").strip()
-    client_secret = str(block.get("client_secret") or "").strip()
-    if not client_id or not client_secret:
-        raise ValueError("client_secrets.json must contain installed/web client_id and client_secret.")
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            "This file is not a valid Google OAuth JSON file. "
+            "Download the JSON directly from Google Auth Platform → Clients."
+        ) from exc
+    if not isinstance(data, dict):
+        raise ValueError(
+            "Invalid Google OAuth JSON format. "
+            "Download a Desktop app client JSON from Google Auth Platform → Clients."
+        )
+    installed = data.get("installed")
+    if not isinstance(installed, dict) or not installed:
+        if isinstance(data.get("web"), dict):
+            raise ValueError(
+                "This is a 'Web application' OAuth file. TubeDesk requires a 'Desktop app' client. "
+                "Go to Google Auth Platform → Clients → Create client → pick Application type: "
+                "Desktop app → Download JSON."
+            )
+        raise ValueError(
+            "Missing 'installed' Desktop app credentials in this JSON file. "
+            "Create a Desktop app OAuth client in Google Auth Platform and download its JSON."
+        )
+    client_id = str(installed.get("client_id") or "").strip()
+    client_secret = str(installed.get("client_secret") or "").strip()
+    if not client_id:
+        raise ValueError(
+            "This OAuth JSON is missing 'client_id' inside 'installed'. "
+            "Re-download the Desktop app JSON from Google Auth Platform → Clients."
+        )
+    if not client_secret:
+        raise ValueError(
+            "This OAuth JSON is missing 'client_secret' inside 'installed'. "
+            "Re-download the Desktop app JSON from Google Auth Platform → Clients."
+        )
     return data
 
 

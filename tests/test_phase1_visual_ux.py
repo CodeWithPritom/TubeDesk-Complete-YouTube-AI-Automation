@@ -158,9 +158,11 @@ class Phase1VisualUXTests(unittest.TestCase):
 
             texts = [w.text() for w in dlg.findChildren(QLabel) + dlg.findChildren(QPushButton)]
             blob = "\n".join(texts)
-            self.assertIn("Open Google Cloud Console", blob)
+            self.assertIn("Create or Select a Google Cloud Project", blob)
             self.assertIn("Enable YouTube Data API v3", blob)
-            self.assertIn("Create Desktop OAuth Client", blob)
+            self.assertIn("Google Auth Platform", blob)
+            self.assertIn("Desktop app", blob)
+            self.assertIn("NOT Web application", blob)
             self.assertIn("Private-only uploads", blob)
         finally:
             dlg.close()

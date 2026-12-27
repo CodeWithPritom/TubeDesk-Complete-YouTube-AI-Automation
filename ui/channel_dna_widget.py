@@ -1,5 +1,5 @@
 """
-Set-Once Channel DNA profile editor + 1-Click AI Optimize workers.
+Set-Once Channel DNA profile editor + 1-Click AI Optimize + YouTube Auto-Analyze.
 
 Keeps creator personalization isolated per channel workspace and keeps
 ui/desktop_app.py thin.
@@ -25,6 +25,11 @@ from PyQt6.QtWidgets import (
 )
 
 from core.ai_gate import get_active_byo_credentials
+from core.channel_analyzer import (
+    analyze_channel_dna_from_snapshot,
+    fetch_youtube_channel_snapshot,
+    is_channel_dna_blank,
+)
 from core.channel_dna import (
     DEFAULT_LANGUAGES,
     DEFAULT_VOICE_TONES,
@@ -32,7 +37,6 @@ from core.channel_dna import (
     optimize_channel_dna_with_ai,
     save_channel_dna,
 )
-from core.channel_memory import get_channel_memory_store
 from core.provider_router import generate_seo_for_mode
 from core.user_settings import load_user_settings
 from ui.ai_connect_dialog import ensure_ai_ready
@@ -50,6 +54,24 @@ class _ProfileOptimizeWorker(QThread):
         try:
             optimized = optimize_channel_dna_with_ai(self.dna_input)
             self.finished_ok.emit(optimized)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class _YouTubeAnalyzeWorker(QThread):
+    """Fetch channel + last 15 videos from YouTube Data API v3 and run No-AI/AI extraction."""
+
+    finished_ok = pyqtSignal(dict)
+    failed = pyqtSignal(str)
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+
+    def run(self) -> None:
+        try:
+            snapshot = fetch_youtube_channel_snapshot(max_videos=15)
+            result = analyze_channel_dna_from_snapshot(snapshot, download_avatar=True)
+            self.finished_ok.emit(result)
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -109,6 +131,8 @@ class ChannelDNAWidget(QWidget):
         super().__init__(host)
         self.host = host
         self._opt_worker: Optional[_ProfileOptimizeWorker] = None
+        self._yt_worker: Optional[_YouTubeAnalyzeWorker] = None
+        self._revert_snapshot: Optional[Dict[str, Any]] = None
         self._active_channel_id = ""
         self._last_mtime_ns = (0, 0)
         self._build_ui()
@@ -123,6 +147,7 @@ class ChannelDNAWidget(QWidget):
         intro_card.setObjectName("panelCard")
         intro_layout = QHBoxLayout(intro_card)
         intro_layout.setContentsMargins(14, 12, 14, 12)
+        intro_layout.setSpacing(10)
         text_col = QVBoxLayout()
         title = QLabel("Channel DNA — Set Once, Use Forever")
         title.setStyleSheet("font-size: 15px; font-weight: 700;")
@@ -136,13 +161,50 @@ class ChannelDNAWidget(QWidget):
         text_col.addWidget(desc)
         intro_layout.addLayout(text_col, 1)
 
+        btn_col = QHBoxLayout()
+        btn_col.setSpacing(8)
+        self.btn_sync_youtube = QPushButton("Sync && Analyze from YouTube")
+        self.btn_sync_youtube.setObjectName("actionBtn")
+        self.btn_sync_youtube.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_sync_youtube.setFixedHeight(36)
+        self.btn_sync_youtube.clicked.connect(self._on_sync_youtube_clicked)
+        btn_col.addWidget(self.btn_sync_youtube)
+
         self.btn_optimize_profile = QPushButton("✨ Optimize Profile with AI")
         self.btn_optimize_profile.setObjectName("primaryBtn")
         self.btn_optimize_profile.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_optimize_profile.setFixedHeight(36)
         self.btn_optimize_profile.clicked.connect(self._on_optimize_clicked)
-        intro_layout.addWidget(self.btn_optimize_profile)
+        btn_col.addWidget(self.btn_optimize_profile)
+        intro_layout.addLayout(btn_col)
         root.addWidget(intro_card)
+
+        # Inline non-destructive sync / auto-fill banner
+        self.sync_banner = QFrame()
+        self.sync_banner.setObjectName("infoCallout")
+        s_lay = QHBoxLayout(self.sync_banner)
+        s_lay.setContentsMargins(12, 9, 12, 9)
+        s_lay.setSpacing(10)
+        self.lbl_sync_banner = QLabel("")
+        self.lbl_sync_banner.setWordWrap(True)
+        s_lay.addWidget(self.lbl_sync_banner, 1)
+
+        self.btn_banner_sync = QPushButton("Sync && Analyze from YouTube")
+        self.btn_banner_sync.setObjectName("actionBtn")
+        self.btn_banner_sync.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_banner_sync.setVisible(False)
+        self.btn_banner_sync.clicked.connect(self._on_sync_youtube_clicked)
+        s_lay.addWidget(self.btn_banner_sync)
+
+        self.btn_banner_revert = QPushButton("Revert")
+        self.btn_banner_revert.setObjectName("ghostBtn")
+        self.btn_banner_revert.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_banner_revert.setVisible(False)
+        self.btn_banner_revert.clicked.connect(self._on_revert_clicked)
+        s_lay.addWidget(self.btn_banner_revert)
+
+        self.sync_banner.setVisible(False)
+        root.addWidget(self.sync_banner)
 
         form_card = QFrame()
         form_card.setObjectName("panelCard")
@@ -247,7 +309,9 @@ class ChannelDNAWidget(QWidget):
         root.addLayout(action_row)
 
     def is_optimizing(self) -> bool:
-        return self._opt_worker is not None and self._opt_worker.isRunning()
+        opt_running = self._opt_worker is not None and self._opt_worker.isRunning()
+        yt_running = self._yt_worker is not None and self._yt_worker.isRunning()
+        return opt_running or yt_running
 
     def _collect_dna(self) -> Dict[str, Any]:
         return {
@@ -262,6 +326,33 @@ class ChannelDNAWidget(QWidget):
             "hook_style": self.txt_hook_style.text().strip(),
             "keyword_pillars": self.txt_pillars.text().strip(),
         }
+
+    def _apply_form_snapshot(self, dna: Dict[str, Any], footer: str = "") -> None:
+        self.txt_channel_name.setText(str(dna.get("channel_name") or ""))
+        self.txt_niche.setText(str(dna.get("niche") or ""))
+        lang = str(dna.get("primary_language") or "Auto-Detect")
+        self.combo_language.setCurrentText(lang)
+        self._update_language_hint()
+        tone = str(dna.get("voice_tone") or "Educational")
+        if self.combo_tone.findText(tone) >= 0:
+            self.combo_tone.setCurrentText(tone)
+        self.txt_audience.setText(str(dna.get("target_audience") or ""))
+        self.txt_thumbnail_style.setText(str(dna.get("thumbnail_style") or ""))
+        self.txt_rough_notes.setPlainText(str(dna.get("rough_notes") or ""))
+        self.txt_positioning.setText(str(dna.get("positioning") or ""))
+        self.txt_hook_style.setText(str(dna.get("hook_style") or ""))
+        pillars = dna.get("keyword_pillars") or []
+        if isinstance(pillars, str):
+            self.txt_pillars.setText(pillars)
+        else:
+            self.txt_pillars.setText(", ".join(str(p) for p in pillars))
+        self.txt_footer.setPlainText(str(footer or ""))
+
+    def _show_banner(self, text: str, *, show_sync: bool = False, show_revert: bool = False) -> None:
+        self.lbl_sync_banner.setText(text)
+        self.btn_banner_sync.setVisible(show_sync)
+        self.btn_banner_revert.setVisible(show_revert)
+        self.sync_banner.setVisible(True)
 
     def _update_language_hint(self, *_args) -> None:
         if not hasattr(self, "lbl_lang_compat"):
@@ -309,39 +400,107 @@ class ChannelDNAWidget(QWidget):
         self._active_channel_id = info.get("channel_id") or ""
         self._last_mtime_ns = self._workspace_mtime_ns(self._active_channel_id)
         dna = info.get("dna") or {}
-
-        self.txt_channel_name.setText(str(dna.get("channel_name") or ""))
-        self.txt_niche.setText(str(dna.get("niche") or ""))
-        lang = str(dna.get("primary_language") or "Auto-Detect")
-        if self.combo_language.findText(lang) >= 0:
-            self.combo_language.setCurrentText(lang)
-        else:
-            self.combo_language.setCurrentText(lang)
-        self._update_language_hint()
-        tone = str(dna.get("voice_tone") or "Educational")
-        if self.combo_tone.findText(tone) >= 0:
-            self.combo_tone.setCurrentText(tone)
-        self.txt_audience.setText(str(dna.get("target_audience") or ""))
-        self.txt_thumbnail_style.setText(str(dna.get("thumbnail_style") or ""))
-        self.txt_rough_notes.setPlainText(str(dna.get("rough_notes") or ""))
-        self.txt_positioning.setText(str(dna.get("positioning") or ""))
-        self.txt_hook_style.setText(str(dna.get("hook_style") or ""))
-        pillars = dna.get("keyword_pillars") or []
-        self.txt_pillars.setText(", ".join(str(p) for p in pillars))
-        self.txt_footer.setPlainText(str(info.get("description_footer") or ""))
+        self._apply_form_snapshot(dna, str(info.get("description_footer") or ""))
+        self.sync_banner.setVisible(False)
+        self._revert_snapshot = None
 
         if dna.get("ai_optimized_at"):
             self.lbl_status.setText(f"AI-optimized profile saved ({str(dna['ai_optimized_at'])[:10]}).")
         elif dna.get("channel_name") or dna.get("niche"):
             self.lbl_status.setText("Channel profile loaded for this workspace.")
         else:
-            self.lbl_status.setText("Blank slate — fill a few details above and click ✨ Optimize Profile with AI.")
+            self.lbl_status.setText(
+                "Blank slate — connect YouTube to auto-fill, or enter details and click ✨ Optimize Profile with AI."
+            )
+
+    def handle_youtube_connected(self, channel_title: str = "", *, start_worker: bool = True) -> str:
+        """Non-destructive post-OAuth handler: auto-fill if blank, prompt refresh if populated."""
+        label = str(channel_title or "").strip() or "your YouTube channel"
+        if is_channel_dna_blank():
+            self._show_banner(f"Analyzing {label} from YouTube…", show_sync=False, show_revert=False)
+            if start_worker:
+                self._start_youtube_analyze()
+            return "auto_analyze"
+        self._show_banner(
+            f"Connected to {label}. Want to refresh Channel DNA from your latest videos?",
+            show_sync=True,
+            show_revert=False,
+        )
+        return "prompt_refresh"
+
+    def _on_sync_youtube_clicked(self) -> None:
+        if self.is_optimizing():
+            return
+        self._start_youtube_analyze()
+
+    def _start_youtube_analyze(self) -> None:
+        self._revert_snapshot = {
+            "dna": self._collect_dna(),
+            "footer": self.txt_footer.toPlainText(),
+        }
+        self.btn_sync_youtube.setEnabled(False)
+        self.btn_banner_sync.setEnabled(False)
+        self.btn_optimize_profile.setEnabled(False)
+        self.btn_sync_youtube.setText("Analyzing…")
+        ch_label = self.txt_channel_name.text().strip() or "your channel"
+        self._show_banner(f"Analyzing {ch_label} from YouTube…", show_sync=False, show_revert=False)
+        self._yt_worker = _YouTubeAnalyzeWorker(parent=self)
+        self._yt_worker.finished_ok.connect(self._on_youtube_analyze_ok)
+        self._yt_worker.failed.connect(self._on_youtube_analyze_failed)
+        self._yt_worker.start()
+
+    def _on_youtube_analyze_ok(self, result: Dict[str, Any]) -> None:
+        self.btn_sync_youtube.setEnabled(True)
+        self.btn_banner_sync.setEnabled(True)
+        self.btn_optimize_profile.setEnabled(True)
+        self.btn_sync_youtube.setText("Sync && Analyze from YouTube")
+
+        dna = result.get("dna") or {}
+        footer = result.get("description_footer")
+        if footer is None:
+            footer = self.txt_footer.toPlainText()
+        # Populate as an editable draft (user clicks Save Channel Profile or Revert)
+        merged = dict(self._collect_dna())
+        for k, v in dna.items():
+            if v:
+                merged[k] = v
+        self._apply_form_snapshot(merged, str(footer or self.txt_footer.toPlainText()))
+        notice = str(result.get("notice") or "Auto-filled from YouTube — review and click Save Channel Profile.")
+        self._show_banner(notice, show_sync=False, show_revert=self._revert_snapshot is not None)
+        self.lbl_status.setText("Draft ready — review your auto-filled profile and click Save Channel Profile.")
+        self.lbl_status.setStyleSheet("color: #2d9d78;")
+
+    def _on_youtube_analyze_failed(self, err: str) -> None:
+        self.btn_sync_youtube.setEnabled(True)
+        self.btn_banner_sync.setEnabled(True)
+        self.btn_optimize_profile.setEnabled(True)
+        self.btn_sync_youtube.setText("Sync && Analyze from YouTube")
+        self._show_banner(
+            f"Could not sync Channel DNA from YouTube right now: {err}",
+            show_sync=True,
+            show_revert=False,
+        )
+
+    def _on_revert_clicked(self) -> None:
+        if not self._revert_snapshot:
+            self.sync_banner.setVisible(False)
+            return
+        self._apply_form_snapshot(
+            self._revert_snapshot.get("dna") or {},
+            str(self._revert_snapshot.get("footer") or ""),
+        )
+        self._revert_snapshot = None
+        self.sync_banner.setVisible(False)
+        self.lbl_status.setText("Reverted to your previous Channel DNA.")
+        self.lbl_status.setStyleSheet("")
 
     def _on_save_clicked(self) -> None:
         dna = self._collect_dna()
         footer = self.txt_footer.toPlainText()
         save_channel_dna(dna, description_footer=footer)
         self._last_mtime_ns = self._workspace_mtime_ns(self._active_channel_id)
+        self._revert_snapshot = None
+        self.sync_banner.setVisible(False)
         self.lbl_status.setText("Saved! Every future video on this channel inherits this profile.")
         self.lbl_status.setStyleSheet("color: #2d9d78;")
         self.profile_saved.emit()
@@ -371,6 +530,12 @@ class ChannelDNAWidget(QWidget):
     def _on_optimize_ok(self, result: Dict[str, Any]) -> None:
         self.btn_optimize_profile.setEnabled(True)
         self.btn_optimize_profile.setText("✨ Optimize Profile with AI")
+        if result.get("niche") and not self.txt_niche.text().strip():
+            self.txt_niche.setText(result["niche"])
+        if result.get("voice_tone") and self.combo_tone.findText(result["voice_tone"]) >= 0:
+            self.combo_tone.setCurrentText(result["voice_tone"])
+        if result.get("thumbnail_style") and not self.txt_thumbnail_style.text().strip():
+            self.txt_thumbnail_style.setText(result["thumbnail_style"])
         if result.get("positioning"):
             self.txt_positioning.setText(result["positioning"])
         if result.get("target_audience"):

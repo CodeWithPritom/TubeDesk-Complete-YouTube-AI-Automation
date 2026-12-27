@@ -45,9 +45,13 @@ DEFAULT_VOICE_TONES: List[str] = [
 DEFAULT_LANGUAGES: List[str] = list(GLOBAL_LANGUAGES)
 
 OPTIMIZE_PROFILE_SYSTEM_PROMPT = """You are a senior YouTube channel strategist.
-Turn the creator's rough channel notes into a crisp, reusable Channel DNA profile.
+Turn the creator's rough channel notes (and optional real YouTube channel snapshot) into a crisp, reusable Channel DNA profile.
 Return ONLY a valid JSON object with these exact keys:
 {
+  "niche": "Concise primary niche (e.g. Tech Reviews, Cooking, Tutorials)",
+  "primary_language": "Primary language matching the channel data (e.g. English (en), Bengali (bn), Bangla + English (Banglish), Hindi (hi), Spanish (es))",
+  "voice_tone": "One of: Educational, Energetic, Storytelling, Casual, Authoritative, Conversational",
+  "thumbnail_style": "Short practical description of the channel's visual thumbnail direction",
   "positioning": "1-2 sentence sharp channel promise (what viewers get and why subscribe)",
   "target_audience": "Specific ideal viewer description (1 sentence)",
   "keyword_pillars": ["3 to 6 searchable content/SEO keyword pillars"],
@@ -223,6 +227,7 @@ def channel_dna_is_configured(channel_id: Optional[str] = None, root: Optional[P
 def optimize_channel_dna_with_ai(
     dna_input: Dict[str, Any],
     *,
+    youtube_snapshot: Optional[Dict[str, Any]] = None,
     cloud_client: Any = None,
     root: Optional[Path] = None,
 ) -> Dict[str, Any]:
@@ -234,7 +239,7 @@ def optimize_channel_dna_with_ai(
     settings = load_user_settings() if root is None else {}
     mode = str(settings.get("execution_mode") or "local_byok").strip().lower()
 
-    payload = {
+    payload: Dict[str, Any] = {
         "channel_name": str(dna_input.get("channel_name") or "").strip()[:120],
         "niche": str(dna_input.get("niche") or "").strip()[:200],
         "primary_language": str(dna_input.get("primary_language") or "Auto-Detect").strip()[:64],
@@ -243,6 +248,8 @@ def optimize_channel_dna_with_ai(
         "thumbnail_style": str(dna_input.get("thumbnail_style") or "").strip()[:300],
         "rough_notes": str(dna_input.get("rough_notes") or "").strip()[:1500],
     }
+    if isinstance(youtube_snapshot, dict) and youtube_snapshot:
+        payload["youtube_snapshot"] = youtube_snapshot
 
     if mode == EXECUTION_MODE_CLOUD or cloud_client is not None:
         from core.cloud_client import TubeDeskCloudClient
@@ -252,12 +259,18 @@ def optimize_channel_dna_with_ai(
         profile = res.get("profile") if isinstance(res.get("profile"), dict) else res
     else:
         creds = get_active_byo_credentials(root=root)
+        snapshot_text = ""
+        if isinstance(youtube_snapshot, dict) and youtube_snapshot:
+            snapshot_text = json.dumps(youtube_snapshot, ensure_ascii=False)[:3500]
         if creds.get("provider") == "ollama":
             from core.ollama_client import chat_json_ollama
 
             suffix, guarded_user = build_guarded_user_prompt(
-                channel_profile=json.dumps(payload, ensure_ascii=False),
-                transcript="",
+                channel_profile=json.dumps(
+                    {k: v for k, v in payload.items() if k != "youtube_snapshot"},
+                    ensure_ascii=False,
+                ),
+                transcript=snapshot_text,
                 extra_context="Create the optimized Channel DNA JSON profile.",
             )
             profile = chat_json_ollama(
@@ -269,8 +282,11 @@ def optimize_channel_dna_with_ai(
             if not creds.get("api_key"):
                 raise ValueError("No AI key configured. Connect a free AI key, local Ollama, or TubeDesk Cloud first.")
             suffix, guarded_user = build_guarded_user_prompt(
-                channel_profile=json.dumps(payload, ensure_ascii=False),
-                transcript="",
+                channel_profile=json.dumps(
+                    {k: v for k, v in payload.items() if k != "youtube_snapshot"},
+                    ensure_ascii=False,
+                ),
+                transcript=snapshot_text,
                 extra_context="Create the optimized Channel DNA JSON profile.",
             )
             profile = chat_json_byo(
@@ -281,7 +297,7 @@ def optimize_channel_dna_with_ai(
                 model=creds.get("model") or "",
             )
 
-    return {
+    out: Dict[str, Any] = {
         "positioning": str(profile.get("positioning") or "").strip(),
         "target_audience": str(profile.get("target_audience") or payload["target_audience"]).strip(),
         "keyword_pillars": _normalize_pillars(profile.get("keyword_pillars")),
@@ -289,3 +305,8 @@ def optimize_channel_dna_with_ai(
         "description_template": str(profile.get("description_template") or "").strip(),
         "ai_optimized_at": _now_iso(),
     }
+    for opt_key in ("niche", "voice_tone", "thumbnail_style", "primary_language"):
+        val = str(profile.get(opt_key) or "").strip()
+        if val:
+            out[opt_key] = val
+    return out
