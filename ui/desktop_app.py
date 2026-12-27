@@ -1120,6 +1120,9 @@ class DesktopMainWindow(QMainWindow):
         empty = getattr(self, "queue_empty_state", None)
         if empty is not None and hasattr(empty, "apply_theme"):
             empty.apply_theme(theme_name)
+        ub = getattr(self, "update_banner", None)
+        if ub is not None:
+            ub.apply_theme(theme_name)
 
     def _toggle_theme(self):
         self._apply_theme("light" if self.current_theme == "dark" else "dark")
@@ -1195,6 +1198,15 @@ class DesktopMainWindow(QMainWindow):
         self.btn_auth_yt_top = self.btn_connect_top
         main_layout.addWidget(top_bar)
 
+        from ui.update_dialog import UpdateBanner
+
+        self.update_banner = UpdateBanner(self)
+        self.update_banner.install_requested.connect(self._open_update_dialog)
+        self.update_banner.skip_requested.connect(self._skip_update_version)
+        main_layout.addWidget(self.update_banner)
+        self._update_check_worker = None
+        self._manual_update_check = False
+
         body = QWidget()
         body_layout = QHBoxLayout(body)
         body_layout.setContentsMargins(0, 0, 0, 0)
@@ -1245,6 +1257,82 @@ class DesktopMainWindow(QMainWindow):
         QTimer.singleShot(400, self._refresh_insights_ui)
         QTimer.singleShot(500, self._refresh_ai_status_ui)
         QTimer.singleShot(800, self._refresh_cloud_status_bar)
+        QTimer.singleShot(4000, self._schedule_startup_update_check)
+
+    def _schedule_startup_update_check(self):
+        """Quietly check for updates 4s after launch (skipped in offscreen/CI/self-check)."""
+        if os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen":
+            return
+        if os.environ.get("TUBEDESK_SKIP_WIZARD", "").strip() == "1":
+            return
+        self._start_update_check(ignore_skipped=False, manual=False)
+
+    def _check_for_updates_manual(self):
+        btn = getattr(self, "btn_check_updates", None)
+        lbl = getattr(self, "lbl_update_status", None)
+        if btn is not None:
+            btn.setEnabled(False)
+        if lbl is not None:
+            lbl.setText("Checking for updates…")
+        self._start_update_check(ignore_skipped=True, manual=True)
+
+    def _start_update_check(self, *, ignore_skipped: bool, manual: bool):
+        existing = getattr(self, "_update_check_worker", None)
+        if existing is not None and existing.isRunning():
+            return
+        from ui.update_dialog import UpdateCheckWorker
+
+        self._manual_update_check = manual
+        worker = UpdateCheckWorker(ignore_skipped=ignore_skipped, parent=self)
+        worker.result_ready.connect(self._on_update_check_result)
+        self._update_check_worker = worker
+        worker.start()
+
+    def _on_update_check_result(self, info):
+        manual = bool(getattr(self, "_manual_update_check", False))
+        self._manual_update_check = False
+        btn = getattr(self, "btn_check_updates", None)
+        lbl = getattr(self, "lbl_update_status", None)
+        if btn is not None:
+            btn.setEnabled(True)
+        if info is not None:
+            banner = getattr(self, "update_banner", None)
+            if banner is not None:
+                banner.show_update(info)
+            if lbl is not None:
+                lbl.setText(f"Update available: v{info.version}")
+            if manual:
+                self._open_update_dialog(info)
+        else:
+            if lbl is not None:
+                from config import APP_VERSION as _CURR_VER
+
+                lbl.setText(f"You're on the latest version (v{_CURR_VER}).")
+            if manual:
+                from config import APP_VERSION as _CURR_VER
+
+                QMessageBox.information(
+                    self,
+                    "Up to Date",
+                    f"You are already running the latest version of TubeDesk (v{_CURR_VER}).",
+                )
+
+    def _open_update_dialog(self, info):
+        from ui.update_dialog import UpdateDialog
+
+        dlg = UpdateDialog(info, parent=self)
+        dlg.exec()
+
+    def _skip_update_version(self, version: str):
+        try:
+            from core.user_settings import save_user_settings
+
+            save_user_settings(skipped_update_version=version)
+        except Exception:
+            pass
+        lbl = getattr(self, "lbl_update_status", None)
+        if lbl is not None:
+            lbl.setText(f"Skipped v{version}. Click Check for Updates to install anytime.")
 
     def _show_instructions(self):
         from ui.help_guide import show_instructions_dialog
@@ -3600,6 +3688,9 @@ class DesktopMainWindow(QMainWindow):
             self.thumbnail_engine_card.shutdown_workers()
         if hasattr(self, "models_hub"):
             self.models_hub.shutdown_workers()
+        upd_worker = getattr(self, "_update_check_worker", None)
+        if upd_worker is not None and upd_worker.isRunning():
+            upd_worker.wait(1500)
         mm = getattr(self, "model_manager", None)
         if mm is not None and getattr(mm, "_worker", None) is not None and mm._worker.isRunning():
             mm._worker.cancel()

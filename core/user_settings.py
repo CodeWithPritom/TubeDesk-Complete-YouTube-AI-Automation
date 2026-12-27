@@ -45,6 +45,7 @@ def _defaults() -> Dict[str, Any]:
         "thumbnail_api_provider": "cloud",
         "thumbnail_local_backend": "auto",
         "quick_start_hidden": False,
+        "skipped_update_version": "",
     }
 
 
@@ -111,6 +112,7 @@ def load_user_settings() -> Dict[str, Any]:
         "true",
         "yes",
     )
+    data["skipped_update_version"] = str(data.get("skipped_update_version") or "").strip()
 
     # Prefer live env overrides when set for this process
     env_mode = (
@@ -151,6 +153,7 @@ def save_user_settings(
     thumbnail_api_provider: str | None = None,
     thumbnail_local_backend: str | None = None,
     quick_start_hidden: bool | None = None,
+    skipped_update_version: str | None = None,
 ) -> Dict[str, Any]:
     data = load_user_settings()
     if execution_mode is not None:
@@ -196,6 +199,8 @@ def save_user_settings(
         data["thumbnail_local_backend"] = tl if tl in ("auto", "comfyui", "sd_forge") else "auto"
     if quick_start_hidden is not None:
         data["quick_start_hidden"] = bool(quick_start_hidden)
+    if skipped_update_version is not None:
+        data["skipped_update_version"] = str(skipped_update_version).strip().lstrip("vV")
 
     path = Path(USER_SETTINGS_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)

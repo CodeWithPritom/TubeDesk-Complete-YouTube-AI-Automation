@@ -968,7 +968,7 @@ def build_settings_workspace(win: Any) -> QWidget:
 
     google_adv_box = QGroupBox("Connect Your Own Google App")
     ga_lay = QHBoxLayout(google_adv_box)
-    ga_lay.addWidget(QLabel("Connect with your own Google Cloud app (4-Step Guided Setup)"), 1)
+    ga_lay.addWidget(QLabel("Connect with your own Google Cloud app (5-Step Guided Setup)"), 1)
     btn_guided_google = QPushButton("Open Guided Setup")
     btn_guided_google.setObjectName("actionBtn")
     btn_guided_google.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -980,6 +980,23 @@ def build_settings_workspace(win: Any) -> QWidget:
     btn_adv_secrets.clicked.connect(win._select_secrets_file)
     ga_lay.addWidget(btn_adv_secrets)
     adv_lay.addWidget(google_adv_box)
+
+    from config import APP_VERSION
+
+    updates_box = QGroupBox("Updates")
+    up_lay = QHBoxLayout(updates_box)
+    win.lbl_update_version = QLabel(f"TubeDesk v{APP_VERSION}")
+    win.lbl_update_version.setStyleSheet("font-weight: 600;")
+    up_lay.addWidget(win.lbl_update_version)
+    win.lbl_update_status = QLabel("Checks automatically on startup.")
+    win.lbl_update_status.setObjectName("statusLabel")
+    up_lay.addWidget(win.lbl_update_status, 1)
+    win.btn_check_updates = QPushButton("Check for Updates")
+    win.btn_check_updates.setObjectName("actionBtn")
+    win.btn_check_updates.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_check_updates.clicked.connect(win._check_for_updates_manual)
+    up_lay.addWidget(win.btn_check_updates)
+    adv_lay.addWidget(updates_box)
 
     adv_lay.addStretch(1)
     tab_adv_scroll.setWidget(tab_adv_inner)
