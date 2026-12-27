@@ -156,21 +156,21 @@ QPushButton#statusCloudPill:hover {{
     border-color: {a.accent};
 }}
 
-QPushButton#navBtn {{
+QPushButton#navBtn, QToolButton#navBtn {{
     background-color: transparent;
     color: {t['text_secondary']};
     border: none;
-    border-radius: 4px;
-    padding: 10px 4px;
-    font-size: 10px;
+    border-radius: 6px;
+    padding: 8px 4px;
+    font-size: 10.5px;
     font-weight: 600;
     text-align: center;
 }}
-QPushButton#navBtn:hover {{
+QPushButton#navBtn:hover, QToolButton#navBtn:hover {{
     background-color: {t['bg_hover']};
     color: {t['text']};
 }}
-QPushButton#navBtn[active="true"] {{
+QPushButton#navBtn[active="true"], QToolButton#navBtn[active="true"] {{
     background-color: {t['bg_selected']};
     color: {a.accent};
     border-left: 2px solid {a.accent};
@@ -604,6 +604,41 @@ QListWidget::item:selected {{
     color: {t['text']};
 }}
 
+QFrame#wizardStepCard {{
+    background-color: {t['bg_panel']};
+    border: 1px solid {t['border']};
+    border-radius: 6px;
+}}
+
+QFrame#jsonDropZone {{
+    background-color: {t['bg_input']};
+    border: 1.5px dashed {t['border_strong']};
+    border-radius: 6px;
+}}
+QFrame#jsonDropZone[dragActive="true"] {{
+    border-color: {a.accent};
+    background-color: {t['bg_selected']};
+}}
+
+QLabel#stepBadge {{
+    background-color: {t['bg_selected']};
+    color: {a.accent};
+    border: 1px solid {a.accent};
+    border-radius: 11px;
+    font-size: 11px;
+    font-weight: 700;
+    min-width: 22px;
+    max-width: 22px;
+    min-height: 22px;
+    max-height: 22px;
+}}
+
+QFrame#infoCallout {{
+    background-color: {t['bg_selected']};
+    border: 1px solid {a.accent};
+    border-radius: 6px;
+}}
+
 QMessageBox {{
     background-color: {t['bg_panel']};
     color: {t['text']};
@@ -611,8 +646,19 @@ QMessageBox {{
 """
 
 
+def _hex_to_colorref(hex_str: str) -> int:
+    """Convert '#RRGGBB' to Win32 COLORREF (0x00BBGGRR BGR byte order)."""
+    cleaned = str(hex_str or "").strip().lstrip("#")
+    if len(cleaned) != 6:
+        raise ValueError(f"Expected #RRGGBB hex color, got {hex_str!r}")
+    r = int(cleaned[0:2], 16)
+    g = int(cleaned[2:4], 16)
+    b = int(cleaned[4:6], 16)
+    return (b << 16) | (g << 8) | r
+
+
 def apply_windows_titlebar(widget, dark: bool) -> None:
-    """Match the native Windows title bar to the Spectrum theme."""
+    """Match the native Windows 10/11 title bar to the Spectrum theme."""
     import sys
 
     if sys.platform != "win32":
@@ -626,8 +672,34 @@ def apply_windows_titlebar(widget, dark: bool) -> None:
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
                 hwnd, attr, ctypes.byref(value), ctypes.sizeof(value)
             )
+        # Windows 11 (build 22000+): pin caption, text & border colors to avoid
+        # OS accent tinting (e.g. pale-yellow dialog titlebars). Safely ignored
+        # on pre-22000 Windows 10 builds.
+        palette = DARK if dark else LIGHT
+        for attr, hex_color in (
+            (35, palette["topbar"]),  # DWMWA_CAPTION_COLOR
+            (36, palette["text"]),    # DWMWA_TEXT_COLOR
+            (34, palette["border"]),  # DWMWA_BORDER_COLOR
+        ):
+            try:
+                colorref = ctypes.c_uint32(_hex_to_colorref(hex_color))
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, attr, ctypes.byref(colorref), ctypes.sizeof(colorref)
+                )
+            except Exception:
+                pass
     except Exception:
         pass
+
+
+def style_dialog(dialog, parent=None, theme_name=None) -> str:
+    """Apply Spectrum QSS and native Windows titlebar theming to any QDialog."""
+    if theme_name is None:
+        theme_name = getattr(parent, "current_theme", "dark") if parent is not None else "dark"
+    resolved = "light" if theme_name == "light" else "dark"
+    dialog.setStyleSheet(stylesheet_for(resolved))
+    apply_windows_titlebar(dialog, resolved != "light")
+    return resolved
 
 
 DARK_QSS = _build_qss(DARK)

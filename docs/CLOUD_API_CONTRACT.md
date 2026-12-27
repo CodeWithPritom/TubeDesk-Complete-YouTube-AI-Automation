@@ -430,6 +430,40 @@ Cloud recomputes the HMAC for the authenticated API-key user and the incoming re
 
 ---
 
+## 1-Click Desktop Browser Login (`/desktop-auth`)
+
+Zero raw `td_live_…` keys are ever placed in browser URLs or history:
+
+### `GET /desktop-auth?port=<1024..65535>&state=<16..128_chars>`
+
+Server page (`Cache-Control: no-store, private`). Redirects signed-out users to `/auth?next=<safe_relative_path>`. Displays account email, plan, and remaining credits with an **Approve & Connect TubeDesk Desktop** button.
+
+### `POST /api/auth/desktop-connect`
+
+CSRF-protected (`Origin` must match host) + active session required. Mints a fresh hashed desktop key (`label: "TubeDesk Desktop"`), seals `{ uid, email, api_key, state, exp: +120s }` into an AES-256-GCM single-use `code`, and returns:
+
+```json
+{ "redirectUrl": "http://127.0.0.1:<port>/callback?code=<one_time_code>&state=<state>" }
+```
+
+### `POST /api/auth/desktop-redeem`
+
+Body (max 8 KB): `{ "code": "<one_time_code>", "state": "<state>" }`. Verifies AES-256-GCM integrity, expiry (`120s` → HTTP `410`), timing-safe `state` match (`400`), and **atomically consumes** the code (`410` on replay). Returns:
+
+```json
+{
+  "api_key": "td_live_…",
+  "email": "creator@example.com",
+  "plan": "trial",
+  "credits_remaining": 100,
+  "credits_limit": 100,
+  "trial_active": true,
+  "trial_ends_at": "…"
+}
+```
+
+---
+
 ## Local mock (desktop repo)
 
 For offline tests without the private backend:

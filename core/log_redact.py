@@ -11,6 +11,8 @@ _PATTERNS = (
     re.compile(r"(?i)\b(gsk_)[A-Za-z0-9]+"),
     re.compile(r"\bAIza[0-9A-Za-z_\-]{20,}"),
     re.compile(r"\bsk-[0-9A-Za-z_\-]{20,}"),
+    re.compile(r"(?i)\bfal_[A-Za-z0-9_\-]{16,}"),
+    re.compile(r"(?i)(key\s+)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{16,}"),
     re.compile(r"(?i)(api[_-]?key\s*[:=]\s*)[^\s,;]+"),
     re.compile(r"(?i)(refresh_token\s*[:=]\s*)[^\s,;\"']+"),
     re.compile(r"(?i)(access_token\s*[:=]\s*)[^\s,;\"']+"),

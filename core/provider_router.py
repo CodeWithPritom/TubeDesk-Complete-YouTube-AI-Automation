@@ -11,10 +11,14 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from config import EXECUTION_MODE_CLOUD, EXECUTION_MODE_CLOUD_LEGACY, EXECUTION_MODE_LOCAL
 from core.cloud_client import CloudAPIError, TubeDeskCloudClient
-from core.image_generator import generate_ai_thumbnail
+from core.image_generator import (
+    generate_ai_thumbnail,
+    generate_fast_api_thumbnail,
+    generate_local_image_thumbnail,
+)
 from core.seo_generator import SEOGenerator
 from core.transcriber import VideoTranscriber
-from core.user_settings import get_execution_mode
+from core.user_settings import get_execution_mode, load_user_settings
 
 ProgressCb = Optional[Callable[[float, str], None]]
 CancelCb = Optional[Callable[[], bool]]
@@ -144,29 +148,59 @@ def generate_thumbnail_for_mode(
     seo_title: str,
     thumbnail_prompt: str,
     output_path: str,
-    engine_choice: str = "ChatGPT",
-    headless: bool = True,
+    engine_choice: str = "Gemini",
+    headless: bool = False,
     character_image_path: Optional[str] = None,
     tubedesk_api_key: str = "",
     cloud_url: Optional[str] = None,
+    thumbnail_mode: Optional[str] = None,
+    thumbnail_api_provider: Optional[str] = None,
+    thumbnail_local_backend: Optional[str] = None,
     progress_callback: ProgressCb = None,
 ) -> Tuple[bool, str]:
     resolved = resolve_mode(mode)
-    if resolved == EXECUTION_MODE_CLOUD:
-        client = TubeDeskCloudClient(api_key=tubedesk_api_key, base_url=cloud_url)
-        ok, path = client.generate_thumbnail(
+    settings = load_user_settings() if (thumbnail_mode is None or thumbnail_api_provider is None) else {}
+    t_mode = str(thumbnail_mode or "").strip().lower()
+    if not t_mode:
+        t_mode = "api" if resolved == EXECUTION_MODE_CLOUD else str(settings.get("thumbnail_mode") or "browser").lower()
+
+    if t_mode == "local":
+        backend = str(thumbnail_local_backend or settings.get("thumbnail_local_backend") or "auto").lower()
+        return generate_local_image_thumbnail(
             prompt=thumbnail_prompt or seo_title,
             output_path=output_path,
+            backend=backend,
+            seo_title=seo_title,
             character_image_path=character_image_path,
-            job_title=seo_title or Path(output_path).stem,
             progress_callback=progress_callback,
         )
-        generate_thumbnail_for_mode.last_receipt = {
-            "credits_charged": client.last_credits_charged,
-            "credits_remaining": None,
-        }
-        return ok, path
 
+    if t_mode == "api":
+        api_prov = str(thumbnail_api_provider or settings.get("thumbnail_api_provider") or "cloud").lower()
+        if resolved == EXECUTION_MODE_CLOUD or api_prov == "cloud":
+            client = TubeDeskCloudClient(api_key=tubedesk_api_key, base_url=cloud_url)
+            ok, path = client.generate_thumbnail(
+                prompt=thumbnail_prompt or seo_title,
+                output_path=output_path,
+                character_image_path=character_image_path,
+                job_title=seo_title or Path(output_path).stem,
+                progress_callback=progress_callback,
+            )
+            generate_thumbnail_for_mode.last_receipt = {
+                "credits_charged": client.last_credits_charged,
+                "credits_remaining": None,
+            }
+            return ok, path
+        return generate_fast_api_thumbnail(
+            provider=api_prov,
+            prompt=thumbnail_prompt or seo_title,
+            output_path=output_path,
+            seo_title=seo_title,
+            character_image_path=character_image_path,
+            progress_callback=progress_callback,
+        )
+
+    # Default: Visible Browser Automation (free — Chrome/Edge + Gemini/ChatGPT)
     return generate_ai_thumbnail(
         seo_title=seo_title,
         thumbnail_prompt=thumbnail_prompt,

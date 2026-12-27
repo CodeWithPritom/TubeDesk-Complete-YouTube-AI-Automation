@@ -32,14 +32,10 @@ def _check_playwright():
 
 
 def _playwright_unavailable_message() -> str:
-    from core.app_paths import is_frozen
-
-    if is_frozen():
-        return (
-            "Browser thumbnail automation is not included in this installed build. "
-            "TubeDesk will use Cloud, Pollinations, or a local branded thumbnail instead."
-        )
-    return "Playwright is not installed. Run: pip install playwright && playwright install chromium"
+    return (
+        "Visible browser automation needs Google Chrome (or Microsoft Edge) and the Playwright driver. "
+        "Open the Models tab to check Browser Automation status, or switch to Fast Image API."
+    )
 
 
 from core.app_paths import user_data_root
@@ -140,31 +136,38 @@ class GeminiThumbnailGenerator:
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
         
+        launch_kwargs = dict(
+            user_data_dir=self.profile_dir,
+            headless=self.headless,
+            viewport={"width": 1366, "height": 900},
+            args=[
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+            ],
+            ignore_default_args=["--enable-automation"],
+        )
+
+        def _launch_with_channel_fallback():
+            last_err = None
+            for channel in ("chrome", "msedge", None):
+                try:
+                    if channel:
+                        return self._pw.chromium.launch_persistent_context(
+                            channel=channel, **launch_kwargs
+                        )
+                    return self._pw.chromium.launch_persistent_context(**launch_kwargs)
+                except Exception as exc:
+                    last_err = exc
+                    continue
+            raise last_err if last_err is not None else RuntimeError("Could not launch browser.")
+
         try:
-            self._context = self._pw.chromium.launch_persistent_context(
-                user_data_dir=self.profile_dir,
-                headless=self.headless,
-                viewport={"width": 1366, "height": 900},
-                args=[
-                    "--disable-blink-features=AutomationControlled",
-                    "--no-sandbox",
-                ],
-                ignore_default_args=["--enable-automation"],
-            )
+            self._context = _launch_with_channel_fallback()
         except Exception as e:
             if "Opening in existing browser session" in str(e) or "already in use" in str(e):
                 _cleanup_profile_locks(self.profile_dir)
                 time.sleep(1)
-                self._context = self._pw.chromium.launch_persistent_context(
-                    user_data_dir=self.profile_dir,
-                    headless=self.headless,
-                    viewport={"width": 1366, "height": 900},
-                    args=[
-                        "--disable-blink-features=AutomationControlled",
-                        "--no-sandbox",
-                    ],
-                    ignore_default_args=["--enable-automation"],
-                )
+                self._context = _launch_with_channel_fallback()
             else:
                 raise e
         
@@ -635,7 +638,7 @@ class GeminiThumbnailGenerator:
 
         try:
             if progress_callback:
-                progress_callback(0.05, "🌐 Launching Gemini browser session...")
+                progress_callback(0.05, "[STEP:1/4] Opening Browser — launching Gemini session...")
 
             self._ensure_browser()
             self._navigate_to_gemini()
@@ -701,13 +704,13 @@ class GeminiThumbnailGenerator:
             )
 
             if progress_callback:
-                progress_callback(0.30, "💬 Submitting prompt with character reference to Gemini Imagen 3...")
+                progress_callback(0.30, "[STEP:2/4] Sending Prompt — submitting character reference & prompt to Gemini...")
 
             self._type_message(gemini_prompt)
             self._send_message()
 
             if progress_callback:
-                progress_callback(0.38, "🎨 Gemini Imagen 3 is rendering the 16:9 thumbnail...")
+                progress_callback(0.38, "[STEP:3/4] Generating Image — waiting for Gemini Imagen...")
 
             # Wait and download image directly from model-response
             success = self._wait_and_download_image(
@@ -718,7 +721,7 @@ class GeminiThumbnailGenerator:
 
             if success:
                 if progress_callback:
-                    progress_callback(1.0, f"✅ Saved AI Thumbnail: {Path(output_path).name}")
+                    progress_callback(1.0, f"[STEP:4/4] Saving Thumbnail — saved {Path(output_path).name}")
                 return True, str(Path(output_path).resolve())
             else:
                 return False, "Gemini thumbnail generation timed out or could not be downloaded."
@@ -761,7 +764,7 @@ def generate_gemini_thumbnail(
     seo_title: str,
     thumbnail_prompt: str,
     output_path: str,
-    headless: bool = True,
+    headless: bool = False,
     character_image_path: Optional[str] = None,
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> Tuple[bool, str]:

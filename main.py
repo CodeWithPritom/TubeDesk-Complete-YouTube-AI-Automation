@@ -159,6 +159,7 @@ def run_self_check() -> int:
         "core.channel_memory",
         "core.channel_workspace",
         "core.chapter_validator",
+        "core.cloud_browser_auth",
         "core.cloud_client",
         "core.context_guard",
         "core.file_manager",
@@ -166,13 +167,16 @@ def run_self_check() -> int:
         "core.image_generator",
         "core.log_redact",
         "core.model_manager",
+        "core.ollama_client",
         "core.path_guard",
         "core.provider_router",
         "core.publish_pack",
+        "core.runtime_models",
         "core.secret_store",
         "core.seo_generator",
         "core.shorts_cutter",
         "core.subtitle_exporter",
+        "core.system_detector",
         "core.system_monitor",
         "core.transcriber",
         "core.user_settings",
@@ -180,6 +184,7 @@ def run_self_check() -> int:
         "core.win_process",
         "core.youtube_oauth",
         "core.youtube_uploader",
+        "ui.account_plan_card",
         "ui.ai_connect_dialog",
         "ui.channel_dna_widget",
         "ui.cloud_dialogs",
@@ -188,13 +193,16 @@ def run_self_check() -> int:
         "ui.desktop_app",
         "ui.help_guide",
         "ui.hw_scan",
+        "ui.icons",
         "ui.model_manager_widget",
+        "ui.models_hub_view",
         "ui.queue_empty_state",
         "ui.setup_wizard",
         "ui.shell",
         "ui.shorts_cutter_widget",
         "ui.splash",
         "ui.theme",
+        "ui.thumbnail_engine_card",
         "ui.views",
         "ui.youtube_connect_dialog",
         "portal.server",
@@ -223,6 +231,25 @@ def run_self_check() -> int:
             getattr(core, export_name)
     except Exception as e:
         errors.append(f"core lazy export resolution failed: {e}")
+
+    # Verify QtSvg vector icon rendering works inside this runtime/frozen bundle
+    try:
+        from PyQt6.QtSvg import QSvgRenderer  # noqa: F401
+        from PyQt6.QtWidgets import QApplication
+        from ui.icons import svg_pixmap
+
+        _app_svg = QApplication.instance() or QApplication(["TubeDesk", "--self-check"])
+        _pm = svg_pixmap("queue", "#f5f5f5", 20)
+        if _pm.isNull():
+            errors.append("SVG icon rendering returned a null QPixmap")
+    except Exception as e:
+        errors.append(f"QtSvg icon self-check failed: {e}")
+
+    # Verify Option A lightweight Playwright driver is importable inside frozen builds
+    try:
+        import playwright.sync_api  # noqa: F401
+    except Exception as e:
+        errors.append(f"playwright driver import failed: {e}")
 
     # Verify full offscreen GUI startup (catches frozen-only missing imports & Qt issues)
     gui_boot_status = "SKIPPED"

@@ -49,18 +49,18 @@ transcription
 creator-tools
 ```
 
-## GitHub Release `v0.6.1`
+## GitHub Release `v0.7.0`
 
 **Release title**
 
 ```
-TubeDesk v0.6.1 — Creator-First YouTube Automation Studio for Windows
+TubeDesk v0.7.0 — Creator-First YouTube Automation Studio for Windows
 ```
 
 **Tag**
 
 ```
-v0.6.1
+v0.7.0
 ```
 
 **Assets**

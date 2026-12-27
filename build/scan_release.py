@@ -49,6 +49,8 @@ SECRET_KEY_RE = re.compile(
     r"|vs_live_[A-Za-z0-9_\-]{16,}"
     r"|AIza[0-9A-Za-z_\-]{20,}"
     r"|sk-[0-9A-Za-z_\-]{20,}"
+    r"|fal_[A-Za-z0-9_\-]{16,}"
+    r"|Key\s+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{16,}"
     r"|standard_[a-f0-9]{40,}"
     r")",
     re.IGNORECASE,

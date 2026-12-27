@@ -520,7 +520,7 @@ def build_publish_workspace(win: Any) -> QWidget:
     layout.addWidget(win.yt_table, 2)
 
     yt_action_layout = QHBoxLayout()
-    win.btn_start_upload = QPushButton("Upload & schedule")
+    win.btn_start_upload = QPushButton("Upload && Schedule")
     win.btn_start_upload.setObjectName("primaryBtn")
     win.btn_start_upload.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_start_upload.setFixedHeight(40)
@@ -608,7 +608,7 @@ def build_insights_workspace(win: Any) -> QWidget:
     entity_layout.addWidget(win.lbl_insight_tone)
     left.addWidget(entity_box)
 
-    pillars_box = QGroupBox("Content pillars & topics")
+    pillars_box = QGroupBox("Content Pillars && Topics")
     pillars_layout = QVBoxLayout(pillars_box)
     win.lbl_insight_pillars = QLabel("Pillars: —")
     win.lbl_insight_pillars.setWordWrap(True)
@@ -620,7 +620,7 @@ def build_insights_workspace(win: Any) -> QWidget:
     left.addStretch(1)
 
     right = QVBoxLayout()
-    tags_box = QGroupBox("Tags & indexing")
+    tags_box = QGroupBox("Tags && Indexing")
     tags_layout = QVBoxLayout(tags_box)
     win.lbl_insight_tags = QLabel("Top tags: —")
     win.lbl_insight_tags.setWordWrap(True)
@@ -656,9 +656,10 @@ def build_insights_workspace(win: Any) -> QWidget:
 def build_settings_workspace(win: Any) -> QWidget:
     """3-Tab Settings workspace: Channel DNA · AI & Connections · Advanced."""
     from core.ai_gate import get_active_byo_credentials, get_ai_status
-    from core.user_settings import load_user_settings, mask_api_key
+    from core.user_settings import load_user_settings
+    from ui.account_plan_card import AccountPlanCard
     from ui.channel_dna_widget import ChannelDNAWidget
-    from ui.model_manager_widget import build_model_manager_group
+    from ui.thumbnail_engine_card import ThumbnailEngineCard
 
     _settings = load_user_settings()
     _byo = get_active_byo_credentials()
@@ -786,60 +787,17 @@ def build_settings_workspace(win: Any) -> QWidget:
     engine_box = QGroupBox("AI Provider")
     engine_layout = QVBoxLayout(engine_box)
     win.execution_mode_combo = QComboBox()
-    win.execution_mode_combo.addItem("Your Own Free AI Key (Local Whisper)", EXECUTION_MODE_LOCAL)
+    win.execution_mode_combo.addItem("Your Own Free AI Key / Local Ollama", EXECUTION_MODE_LOCAL)
     win.execution_mode_combo.addItem("TubeDesk Cloud (Zero Setup)", EXECUTION_MODE_CLOUD)
     idx = win.execution_mode_combo.findData(_settings.get("execution_mode") or EXECUTION_MODE_LOCAL)
     win.execution_mode_combo.setCurrentIndex(max(0, idx))
     engine_layout.addWidget(win.execution_mode_combo)
-
-    win.cloud_engine_panel = QFrame()
-    win.cloud_engine_panel.setObjectName("panelCard")
-    cloud_layout = QVBoxLayout(win.cloud_engine_panel)
-    cloud_layout.setContentsMargins(10, 10, 10, 10)
-    cloud_layout.setSpacing(6)
-    cloud_layout.addWidget(QLabel("TubeDesk Cloud Key"))
-    key_row = QHBoxLayout()
-    win.vidstudio_key_input = QLineEdit()
-    win.vidstudio_key_input.setEchoMode(QLineEdit.EchoMode.Password)
-    win.vidstudio_key_input.setPlaceholderText("td_live_…")
-    win.vidstudio_key_input.setText(_settings.get("tubedesk_api_key") or "")
-    key_row.addWidget(win.vidstudio_key_input, 1)
-    win.btn_toggle_vidstudio_key = QPushButton("Show")
-    win.btn_toggle_vidstudio_key.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_toggle_vidstudio_key.clicked.connect(win._toggle_vidstudio_key_visibility)
-    key_row.addWidget(win.btn_toggle_vidstudio_key)
-    cloud_layout.addLayout(key_row)
-    win.lbl_vidstudio_key_masked = QLabel(
-        f"Saved: {mask_api_key(_settings.get('tubedesk_api_key') or '')}"
-        if _settings.get("tubedesk_api_key")
-        else "No Cloud Key saved yet."
-    )
-    cloud_layout.addWidget(win.lbl_vidstudio_key_masked)
-    btn_row = QHBoxLayout()
-    win.btn_verify_vidstudio_key = QPushButton("Verify Key")
-    win.btn_verify_vidstudio_key.setObjectName("primaryBtn")
-    win.btn_verify_vidstudio_key.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_verify_vidstudio_key.clicked.connect(win._verify_vidstudio_key)
-    btn_row.addWidget(win.btn_verify_vidstudio_key)
-    win.btn_view_cloud_usage = QPushButton("Usage & Credits")
-    win.btn_view_cloud_usage.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_view_cloud_usage.clicked.connect(win._open_cloud_usage_dialog)
-    btn_row.addWidget(win.btn_view_cloud_usage)
-    win.btn_vidstudio_trial = QPushButton("Get 100 Free Credits")
-    win.btn_vidstudio_trial.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_vidstudio_trial.clicked.connect(win._open_vidstudio_trial)
-    btn_row.addWidget(win.btn_vidstudio_trial)
-    btn_row.addStretch(1)
-    cloud_layout.addLayout(btn_row)
-    win.lbl_cloud_pricing = QLabel("Credit pricing: Transcribe: 1 cr/min · SEO: 2 cr · Thumbnail: 5 cr")
-    win.lbl_cloud_pricing.setWordWrap(True)
-    cloud_layout.addWidget(win.lbl_cloud_pricing)
-    win.lbl_vidstudio_status = QLabel("Cloud status: not verified")
-    win.lbl_vidstudio_status.setWordWrap(True)
-    cloud_layout.addWidget(win.lbl_vidstudio_status)
-    engine_layout.addWidget(win.cloud_engine_panel)
     win.execution_mode_combo.currentIndexChanged.connect(win._on_execution_mode_changed)
     ai_lay.addWidget(engine_box)
+
+    # Single unified Account & Plan card (1-Click browser login + Trial/Paid analytics + collapsed manual fallback)
+    win.account_plan_card = AccountPlanCard(win)
+    ai_lay.addWidget(win.account_plan_card)
 
     # Local AI Key panel (clean, encrypted via DPAPI on Save)
     groq_box = QGroupBox("Your Free AI Key (Stored Encrypted on This PC)")
@@ -859,6 +817,12 @@ def build_settings_workspace(win: Any) -> QWidget:
     win.fallback_key_input.setEchoMode(QLineEdit.EchoMode.Password)
     win.fallback_key_input.setText(_byo.get("fallback_key") or os.getenv("GROQ_FALLBACK_KEY", FALLBACK_GROQ_KEY or ""))
     groq_layout.addWidget(win.fallback_key_input)
+    ai_model_row = QHBoxLayout()
+    ai_model_row.addWidget(QLabel("AI Model:"))
+    win.groq_model_combo = QComboBox()
+    win.groq_model_combo.addItems([DEFAULT_GROQ_MODEL or "openai/gpt-oss-20b"])
+    ai_model_row.addWidget(win.groq_model_combo, 1)
+    groq_layout.addLayout(ai_model_row)
     win.local_byok_panel = groq_box
     ai_lay.addWidget(groq_box)
 
@@ -877,7 +841,7 @@ def build_settings_workspace(win: Any) -> QWidget:
     win.chk_auto_rename = QCheckBox("Rename video files to match SEO title")
     win.chk_auto_rename.setChecked(True)
     auto_layout.addWidget(win.chk_auto_rename)
-    win.chk_auto_export = QCheckBox("Save SEO metadata (.txt & .json)")
+    win.chk_auto_export = QCheckBox("Save SEO metadata (.txt && .json)")
     win.chk_auto_export.setChecked(True)
     auto_layout.addWidget(win.chk_auto_export)
     win.chk_auto_thumbnail = QCheckBox("Generate AI thumbnail")
@@ -893,6 +857,10 @@ def build_settings_workspace(win: Any) -> QWidget:
     win.txt_custom_instructions.setPlaceholderText("e.g. Keep titles under 60 characters")
     auto_layout.addWidget(win.txt_custom_instructions)
     ai_lay.addWidget(auto_box)
+
+    # Transparent 3-Mode Thumbnail Engine card
+    win.thumbnail_engine_card = ThumbnailEngineCard(win)
+    ai_lay.addWidget(win.thumbnail_engine_card)
 
     # Simple YouTube connection shortcut
     yt_card = QFrame()
@@ -911,7 +879,7 @@ def build_settings_workspace(win: Any) -> QWidget:
     ai_lay.addStretch(1)
 
     tab_ai_scroll.setWidget(tab_ai_inner)
-    win.settings_tabs.addTab(tab_ai_scroll, "AI & Connections")
+    win.settings_tabs.addTab(tab_ai_scroll, "AI && Connections")
 
     # ── TAB 3: Advanced (Technical plumbing tucked away) ─────────
     tab_adv_scroll = QScrollArea()
@@ -933,20 +901,32 @@ def build_settings_workspace(win: Any) -> QWidget:
     win.lbl_hw_chip.setWordWrap(True)
     whisper_layout.addWidget(win.lbl_hw_chip)
     wgrid = QGridLayout()
-    wgrid.addWidget(QLabel("Device"), 0, 0)
+    wgrid.addWidget(QLabel("Processor"), 0, 0)
     win.device_combo = QComboBox()
-    win.device_combo.addItems(["cuda", "cpu"])
-    win.device_combo.setCurrentText(_settings.get("whisper_device") or DEFAULT_WHISPER_DEVICE)
+    win.device_combo.addItem("GPU (Fast)", "cuda")
+    win.device_combo.addItem("CPU (Compatible)", "cpu")
+    _saved_dev = _settings.get("whisper_device") or DEFAULT_WHISPER_DEVICE
+    _dev_idx = win.device_combo.findData(_saved_dev)
+    win.device_combo.setCurrentIndex(max(0, _dev_idx))
     wgrid.addWidget(win.device_combo, 0, 1)
     wgrid.addWidget(QLabel("Model"), 0, 2)
     win.model_combo = QComboBox()
     win.model_combo.addItems(AVAILABLE_WHISPER_MODELS)
     win.model_combo.setCurrentText(_settings.get("whisper_model") or DEFAULT_WHISPER_MODEL)
     wgrid.addWidget(win.model_combo, 0, 3)
-    wgrid.addWidget(QLabel("Compute"), 1, 0)
+    wgrid.addWidget(QLabel("Quality / Memory"), 1, 0)
     win.compute_combo = QComboBox()
-    win.compute_combo.addItems(AVAILABLE_COMPUTE_TYPES)
-    win.compute_combo.setCurrentText(_settings.get("whisper_compute_type") or DEFAULT_WHISPER_COMPUTE_TYPE)
+    _compute_labels = {
+        "int8_float16": "Balanced",
+        "float16": "High Precision (GPU)",
+        "int8": "Low Memory",
+        "float32": "Full Precision",
+    }
+    for _ctype in AVAILABLE_COMPUTE_TYPES:
+        win.compute_combo.addItem(_compute_labels.get(_ctype, _ctype), _ctype)
+    _saved_cmp = _settings.get("whisper_compute_type") or DEFAULT_WHISPER_COMPUTE_TYPE
+    _cmp_idx = win.compute_combo.findData(_saved_cmp)
+    win.compute_combo.setCurrentIndex(max(0, _cmp_idx))
     wgrid.addWidget(win.compute_combo, 1, 1)
     wgrid.addWidget(QLabel("Language"), 1, 2)
     win.lang_combo = QComboBox()
@@ -961,13 +941,6 @@ def build_settings_workspace(win: Any) -> QWidget:
         win.lang_combo.setCurrentText(saved_lang)
     wgrid.addWidget(win.lang_combo, 1, 3)
     whisper_layout.addLayout(wgrid)
-
-    model_row = QHBoxLayout()
-    model_row.addWidget(QLabel("Groq Model:"))
-    win.groq_model_combo = QComboBox()
-    win.groq_model_combo.addItems([DEFAULT_GROQ_MODEL or "openai/gpt-oss-20b"])
-    model_row.addWidget(win.groq_model_combo, 1)
-    whisper_layout.addLayout(model_row)
 
     whisper_btns = QHBoxLayout()
     win.btn_auto_whisper = QPushButton("Auto-configure for this PC")
@@ -986,8 +959,6 @@ def build_settings_workspace(win: Any) -> QWidget:
     whisper_layout.addLayout(whisper_btns)
     adv_lay.addWidget(whisper_box)
 
-    adv_lay.addWidget(build_model_manager_group(win))
-
     extra_triggers_box = QGroupBox("Custom Intro Trigger Phrases")
     et_lay = QVBoxLayout(extra_triggers_box)
     win.txt_custom_triggers = QLineEdit()
@@ -995,40 +966,19 @@ def build_settings_workspace(win: Any) -> QWidget:
     et_lay.addWidget(win.txt_custom_triggers)
     adv_lay.addWidget(extra_triggers_box)
 
-    thumb_box = QGroupBox("Thumbnail Engines & Browser Logins")
-    thumb_layout = QVBoxLayout(thumb_box)
-    win.thumb_engine_combo = QComboBox()
-    win.thumb_engine_combo.addItems([
-        "ChatGPT browser (@createimage + character)",
-        "Google Gemini browser (Imagen + character)",
-        "Pollinations AI (no login)",
-    ])
-    thumb_layout.addWidget(win.thumb_engine_combo)
-    win.chk_show_browser = QCheckBox("Show browser (debug)")
-    win.chk_show_browser.setChecked(False)
-    thumb_layout.addWidget(win.chk_show_browser)
-    tbtns = QHBoxLayout()
-    win.btn_settings_ctr_preview = QPushButton("CTR Preview")
-    win.btn_settings_ctr_preview.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_settings_ctr_preview.clicked.connect(win._open_ctr_preview)
-    win.btn_login_chatgpt = QPushButton("Login ChatGPT")
-    win.btn_login_chatgpt.clicked.connect(win._launch_chatgpt_login)
-    win.btn_login_gemini = QPushButton("Login Gemini")
-    win.btn_login_gemini.clicked.connect(win._launch_gemini_login)
-    tbtns.addWidget(win.btn_settings_ctr_preview)
-    tbtns.addWidget(win.btn_login_chatgpt)
-    tbtns.addWidget(win.btn_login_gemini)
-    tbtns.addStretch(1)
-    thumb_layout.addLayout(tbtns)
-    adv_lay.addWidget(thumb_box)
-
-    google_adv_box = QGroupBox("Advanced YouTube OAuth File")
+    google_adv_box = QGroupBox("Connect Your Own Google App")
     ga_lay = QHBoxLayout(google_adv_box)
-    ga_lay.addWidget(QLabel("Use your own Google Cloud client_secrets.json:"))
-    btn_adv_secrets = QPushButton("Choose client_secrets.json")
+    ga_lay.addWidget(QLabel("Connect with your own Google Cloud app (4-Step Guided Setup)"), 1)
+    btn_guided_google = QPushButton("Open Guided Setup")
+    btn_guided_google.setObjectName("actionBtn")
+    btn_guided_google.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn_guided_google.clicked.connect(win._add_youtube_channel)
+    ga_lay.addWidget(btn_guided_google)
+    btn_adv_secrets = QPushButton("Browse JSON File")
+    btn_adv_secrets.setObjectName("ghostBtn")
+    btn_adv_secrets.setCursor(Qt.CursorShape.PointingHandCursor)
     btn_adv_secrets.clicked.connect(win._select_secrets_file)
     ga_lay.addWidget(btn_adv_secrets)
-    ga_lay.addStretch(1)
     adv_lay.addWidget(google_adv_box)
 
     adv_lay.addStretch(1)

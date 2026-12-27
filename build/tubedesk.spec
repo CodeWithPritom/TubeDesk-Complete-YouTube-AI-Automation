@@ -25,6 +25,9 @@ datas = [
 datas += collect_data_files("faster_whisper")
 datas += collect_data_files("imageio_ffmpeg")
 datas += collect_data_files("ctranslate2")
+# Option A: bundle lightweight Playwright driver only (NO Chromium binaries);
+# runtime launches the user's installed Chrome or Microsoft Edge.
+datas += collect_data_files("playwright")
 
 binaries = []
 binaries += collect_dynamic_libs("ctranslate2")
@@ -80,7 +83,10 @@ hiddenimports = [
     "google_auth_oauthlib.flow",
     "PyQt6.QtCore",
     "PyQt6.QtGui",
+    "PyQt6.QtSvg",
     "PyQt6.QtWidgets",
+    "playwright",
+    "playwright.sync_api",
 ]
 hiddenimports += _discover_package_modules("core")
 hiddenimports += _discover_package_modules("ui", skip={"ui.app"})
@@ -107,11 +113,6 @@ excludes = [
     "altair",
     "pydeck",
     "tornado",
-    # Playwright Chromium is not bundled; source installs keep the package
-    "playwright",
-    "playwright.sync_api",
-    "playwright.async_api",
-    "playwright._impl",
     "pyarrow.lib",
     "pyarrow.parquet",
     # Desktop uses QtCore / QtGui / QtWidgets only
@@ -164,9 +165,9 @@ def _keep_frozen_entry(entry) -> bool:
     src = str(entry[0]).replace("\\", "/").lower()
     dest = str(entry[1]).replace("\\", "/").lower()
     blob = f"{src} {dest}"
-    if "pyarrow" in blob or "playwright" in blob:
-        return False
-    if src.endswith("node.exe") and "playwright" in src:
+    # Keep lightweight playwright driver (including driver/node.exe),
+    # but never bundle Chromium/Firefox/WebKit browser binaries or raw source brand PNGs.
+    if "pyarrow" in blob or "ms-playwright" in blob or "chromium-" in blob or "assets/brand/" in blob:
         return False
     banned_qt = ("qtwebengine", "qtqml", "qtquick", "qt3d")
     return not any(token in blob for token in banned_qt)

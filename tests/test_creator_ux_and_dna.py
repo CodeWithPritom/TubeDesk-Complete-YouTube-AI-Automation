@@ -205,7 +205,7 @@ class CreatorUXSmokeTests(unittest.TestCase):
             # 3-tab Settings
             self.assertEqual(win.settings_tabs.count(), 3)
             self.assertEqual(win.settings_tabs.tabText(0), "Channel DNA")
-            self.assertEqual(win.settings_tabs.tabText(1), "AI & Connections")
+            self.assertEqual(win.settings_tabs.tabText(1), "AI && Connections")
             self.assertEqual(win.settings_tabs.tabText(2), "Advanced")
             # No jargon in top bar / status bar / queue estimate
             self.assertNotIn("Local BYOK", win.lbl_status_cloud.text())

@@ -1,7 +1,7 @@
 # Present State — TubeDesk / YouTube SEO Automation Studio
 
 > Living snapshot of what exists *now*. Update this file whenever a milestone lands.
-> Last updated: 2026-12-27 (v0.6.1 frozen launch fix: recursive hiddenimports + full GUI self-check, 88/88 tests OK)
+> Last updated: 2026-12-27 (v0.7.0: SVG icons, DWM titlebars, Ollama Local AI Hub, 3-mode Thumbnails, 1-click Cloud browser login, Account/Plan analytics card, 108/108 tests OK, installer 157.52 MB)
 
 ---
 

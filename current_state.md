@@ -1,7 +1,7 @@
 # TubeDesk — Current State (A → Z)
 
 > **এই ফাইল = পুরো প্রজেক্টের এখনকার সম্পূর্ণ অবস্থা।**  
-> Last updated: **2026-12-19** (4-pillar security hardening, context isolation, YouTube token binding)  
+> Last updated: **2026-12-27** (v0.7.0 release: crisp SVG UX, DWM titlebars, Ollama Local AI Hub, 3-mode Thumbnails, 1-click Cloud browser login, 108/108 tests OK, installer 157.52 MB)  
 > Project root: `<your-clone>/youtube_automation`  
 > Product direction: **Open-Core** desktop + private `_vidstudio_cloud/` (Next.js/Appwrite/Vercel, gitignored) → move to `tubedesk-cloud`
 

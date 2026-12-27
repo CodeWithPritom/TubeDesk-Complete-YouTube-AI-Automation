@@ -253,20 +253,34 @@ def optimize_channel_dna_with_ai(
         profile = res.get("profile") if isinstance(res.get("profile"), dict) else res
     else:
         creds = get_active_byo_credentials(root=root)
-        if not creds.get("api_key"):
-            raise ValueError("No AI key configured. Connect a free AI key or TubeDesk Cloud first.")
-        suffix, guarded_user = build_guarded_user_prompt(
-            channel_profile=json.dumps(payload, ensure_ascii=False),
-            transcript="",
-            extra_context="Create the optimized Channel DNA JSON profile.",
-        )
-        profile = chat_json_byo(
-            creds["provider"],
-            creds["api_key"],
-            OPTIMIZE_PROFILE_SYSTEM_PROMPT + "\n\n" + suffix,
-            guarded_user,
-            model=creds.get("model") or "",
-        )
+        if creds.get("provider") == "ollama":
+            from core.ollama_client import chat_json_ollama
+
+            suffix, guarded_user = build_guarded_user_prompt(
+                channel_profile=json.dumps(payload, ensure_ascii=False),
+                transcript="",
+                extra_context="Create the optimized Channel DNA JSON profile.",
+            )
+            profile = chat_json_ollama(
+                creds.get("model") or "llama3.1:8b",
+                OPTIMIZE_PROFILE_SYSTEM_PROMPT + "\n\n" + suffix,
+                guarded_user,
+            )
+        else:
+            if not creds.get("api_key"):
+                raise ValueError("No AI key configured. Connect a free AI key, local Ollama, or TubeDesk Cloud first.")
+            suffix, guarded_user = build_guarded_user_prompt(
+                channel_profile=json.dumps(payload, ensure_ascii=False),
+                transcript="",
+                extra_context="Create the optimized Channel DNA JSON profile.",
+            )
+            profile = chat_json_byo(
+                creds["provider"],
+                creds["api_key"],
+                OPTIMIZE_PROFILE_SYSTEM_PROMPT + "\n\n" + suffix,
+                guarded_user,
+                model=creds.get("model") or "",
+            )
 
     return {
         "positioning": str(profile.get("positioning") or "").strip(),

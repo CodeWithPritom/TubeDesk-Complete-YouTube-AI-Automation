@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 
 from config import TUBEDESK_TRIAL_URL
 from core.cloud_client import CloudAPIError, TubeDeskCloudClient, format_pricing_reference
+from ui.theme import apply_windows_titlebar, style_dialog
 
 
 def trial_signup_url(error: Optional[Exception] = None) -> str:
@@ -42,7 +43,7 @@ def show_cloud_api_error(parent: Optional[QWidget], error: Exception) -> None:
             parent,
             "Invalid TubeDesk API Key",
             "Your TubeDesk API key is missing, invalid, or revoked.\n\n"
-            "Open Settings → Execution Engine Mode → TubeDesk Cloud API, "
+            "Open Settings → AI & Connections → TubeDesk Cloud, "
             "paste a valid td_live_… key, then click Verify Key.",
         )
         return
@@ -57,7 +58,7 @@ def show_cloud_api_error(parent: Optional[QWidget], error: Exception) -> None:
         )
         box.setInformativeText("Upgrade or start a new plan to continue using Cloud mode.")
         upgrade_btn = box.addButton("Get Key / Upgrade", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton("Stay on Local / BYOK", QMessageBox.ButtonRole.RejectRole)
+        box.addButton("Use Your Own AI Key", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is upgrade_btn:
             webbrowser.open(upgrade)
@@ -82,7 +83,7 @@ def show_cloud_api_error(parent: Optional[QWidget], error: Exception) -> None:
             "Upload Too Large",
             f"{message}\n\n"
             "Cloud accepts up to 4.2 MB of audio per request. "
-            "Try a shorter clip or switch to Local / BYOK for long videos.",
+            "Try a shorter clip or switch to Your Own AI Key for long videos.",
         )
         return
 
@@ -91,14 +92,14 @@ def show_cloud_api_error(parent: Optional[QWidget], error: Exception) -> None:
             parent,
             "Cloud Timeout",
             "The TubeDesk Cloud request timed out.\n\n"
-            "Check your network, try again, or switch to Local / BYOK in Settings.",
+            "Check your network, try again, or switch to Your Own AI Key in Settings.",
         )
         return
 
     QMessageBox.warning(
         parent,
         "TubeDesk Cloud Error",
-        f"{message}\n\nYou can switch to Local / BYOK in Settings to keep working offline.",
+        f"{message}\n\nYou can switch to Your Own AI Key in Settings to keep working offline.",
     )
 
 
@@ -134,6 +135,7 @@ class CloudUsageDialog(QDialog):
         self.resize(860, 560)
         self._api_key = api_key
         self._base_url = base_url
+        self._dialog_theme = style_dialog(self, parent)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
@@ -179,6 +181,10 @@ class CloudUsageDialog(QDialog):
         if status:
             self._paint_status(status)
         self.reload()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        apply_windows_titlebar(self, self._dialog_theme != "light")
 
     def _paint_status(self, status: Dict[str, Any]) -> None:
         owner = status.get("owner") if isinstance(status.get("owner"), dict) else {}

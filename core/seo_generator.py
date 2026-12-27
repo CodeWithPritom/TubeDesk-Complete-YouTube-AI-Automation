@@ -123,8 +123,8 @@ class SEOGenerator:
         Calls Groq API to generate complete YouTube SEO metadata.
         Includes smart truncation and multi-key / multi-model redundancy.
         """
-        if not self.api_keys:
-            raise ValueError("AI API Key is missing. Please connect a free AI key or TubeDesk Cloud.")
+        if not self.api_keys and self.provider != "ollama":
+            raise ValueError("AI API Key is missing. Please connect a free AI key, local Ollama, or TubeDesk Cloud.")
 
         mins = int(video_duration_seconds // 60)
         secs = int(video_duration_seconds % 60)
@@ -195,18 +195,28 @@ GENERATE THE JSON RESPONSE STRICTLY FOLLOWING THE SPECIFIED PROFESSIONAL FORMULA
         last_exception = None
         raw_response = None
 
-        if self.provider in ("gemini", "openai"):
-            from core.ai_gate import chat_json_byo
+        if self.provider in ("gemini", "openai", "ollama"):
+            if self.provider == "ollama":
+                from core.ollama_client import chat_json_ollama
 
-            parsed_data = chat_json_byo(
-                self.provider,
-                self.api_keys[0],
-                system_prompt,
-                user_content,
-                model=self.model or "",
-                temperature=0.7,
-                max_tokens=3500,
-            )
+                parsed_data = chat_json_ollama(
+                    self.model or "llama3.1:8b",
+                    system_prompt,
+                    user_content,
+                    temperature=0.7,
+                )
+            else:
+                from core.ai_gate import chat_json_byo
+
+                parsed_data = chat_json_byo(
+                    self.provider,
+                    self.api_keys[0],
+                    system_prompt,
+                    user_content,
+                    model=self.model or "",
+                    temperature=0.7,
+                    max_tokens=3500,
+                )
             parsed_data.setdefault("title", "Untitled Video")
             parsed_data.setdefault("summary", "")
             parsed_data.setdefault("description", "")

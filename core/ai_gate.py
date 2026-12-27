@@ -50,6 +50,33 @@ PROVIDERS: Dict[str, Dict[str, str]] = {
         "signup_url": "https://platform.openai.com/api-keys",
         "placeholder": "sk-…",
     },
+    "ollama": {
+        "label": "Ollama (Local Offline AI)",
+        "base_url": "http://127.0.0.1:11434",
+        "default_model": "llama3.1:8b",
+        "env_key": "",
+        "fallback_env_key": "",
+        "signup_url": "https://ollama.com/download",
+        "placeholder": "No API key needed",
+    },
+}
+
+IMAGE_API_PROVIDERS: Dict[str, Dict[str, str]] = {
+    "fal": {
+        "label": "Fal.ai (Flux Schnell)",
+        "env_key": "FAL_API_KEY",
+        "placeholder": "fal_… or key_id:secret",
+    },
+    "gemini": {
+        "label": "Google Gemini Image API",
+        "env_key": "GEMINI_API_KEY",
+        "placeholder": "AIza…",
+    },
+    "openai": {
+        "label": "OpenAI Image API",
+        "env_key": "OPENAI_API_KEY",
+        "placeholder": "sk-…",
+    },
 }
 
 DEFAULT_PROVIDER = "groq"
@@ -61,6 +88,8 @@ def normalize_provider(provider: Optional[str]) -> str:
         return "gemini"
     if raw in ("openai", "gpt"):
         return "openai"
+    if raw in ("ollama", "local_ollama"):
+        return "ollama"
     return "groq"
 
 
@@ -79,10 +108,81 @@ def load_byo_vault(root: Optional[Path] = None) -> Dict[str, Any]:
     except Exception:
         return {"active_provider": DEFAULT_PROVIDER, "keys": {}}
     keys = data.get("keys") if isinstance(data.get("keys"), dict) else {}
+    image_keys = data.get("image_keys") if isinstance(data.get("image_keys"), dict) else {}
     return {
         "active_provider": normalize_provider(data.get("active_provider")),
         "keys": keys,
+        "image_keys": image_keys,
     }
+
+
+def save_ollama_selection(model: str = "llama3.1:8b", *, root: Optional[Path] = None) -> Dict[str, Any]:
+    """Activate local Ollama as the primary AI provider (no API key stored)."""
+    clean_model = str(model or "llama3.1:8b").strip() or "llama3.1:8b"
+    vault = load_byo_vault(root)
+    keys = dict(vault.get("keys") or {})
+    keys["ollama"] = {"api_key": "", "fallback_key": "", "model": clean_model}
+    payload = {
+        "active_provider": "ollama",
+        "keys": keys,
+        "image_keys": dict(vault.get("image_keys") or {}),
+    }
+    write_secret_file(ai_keys_vault_path(root), payload)
+    if root is None:
+        from core.user_settings import save_user_settings
+
+        save_user_settings(
+            execution_mode="local_byok",
+            ai_provider="ollama",
+            ai_model=clean_model,
+        )
+    return payload
+
+
+def save_image_api_key(
+    provider: str,
+    api_key: str,
+    *,
+    root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Store an encrypted Image API key (fal / gemini / openai) in data/ai_keys.dpapi."""
+    prov = str(provider or "").strip().lower()
+    if prov not in IMAGE_API_PROVIDERS:
+        raise ValueError(f"Unsupported image API provider: {provider!r}")
+    clean_key = str(api_key or "").strip()
+    vault = load_byo_vault(root)
+    image_keys = dict(vault.get("image_keys") or {})
+    if clean_key:
+        image_keys[prov] = clean_key
+    else:
+        image_keys.pop(prov, None)
+    payload = {
+        "active_provider": vault.get("active_provider") or DEFAULT_PROVIDER,
+        "keys": dict(vault.get("keys") or {}),
+        "image_keys": image_keys,
+    }
+    write_secret_file(ai_keys_vault_path(root), payload)
+    return payload
+
+
+def get_image_api_key(provider: str, *, root: Optional[Path] = None) -> str:
+    """Resolve an encrypted Image API key (with BYO text key & env fallback)."""
+    prov = str(provider or "").strip().lower()
+    if prov not in IMAGE_API_PROVIDERS:
+        return ""
+    vault = load_byo_vault(root)
+    image_keys = vault.get("image_keys") or {}
+    saved = str(image_keys.get(prov) or "").strip()
+    if saved:
+        return saved
+    if prov in ("gemini", "openai"):
+        entry = (vault.get("keys") or {}).get(prov)
+        if isinstance(entry, dict) and str(entry.get("api_key") or "").strip():
+            return str(entry.get("api_key") or "").strip()
+    if root is not None and is_fresh_profile():
+        return ""
+    env_name = IMAGE_API_PROVIDERS[prov]["env_key"]
+    return (os.getenv(env_name) or "").strip()
 
 
 def save_byo_key(
@@ -113,6 +213,7 @@ def save_byo_key(
     payload = {
         "active_provider": prov,
         "keys": keys,
+        "image_keys": dict(vault.get("image_keys") or {}),
     }
     write_secret_file(ai_keys_vault_path(root), payload)
 
@@ -151,6 +252,20 @@ def get_active_byo_credentials(root: Optional[Path] = None) -> Dict[str, str]:
 
     preferred = normalize_provider(settings_prov or vault.get("active_provider"))
     keys = vault.get("keys") or {}
+
+    if preferred == "ollama":
+        entry = keys.get("ollama") if isinstance(keys.get("ollama"), dict) else {}
+        model_name = (
+            settings_model
+            or str(entry.get("model") or "").strip()
+            or PROVIDERS["ollama"]["default_model"]
+        )
+        return {
+            "provider": "ollama",
+            "api_key": "",
+            "fallback_key": "",
+            "model": model_name,
+        }
 
     def _from_entry(prov: str) -> Optional[Dict[str, str]]:
         entry = keys.get(prov)
@@ -229,6 +344,32 @@ def get_ai_status(
         }
 
     creds = get_active_byo_credentials(root=root)
+    if creds.get("provider") == "ollama":
+        model_name = creds.get("model") or "llama3.1:8b"
+        try:
+            from core.ollama_client import is_running as ollama_is_running
+
+            running, _ = ollama_is_running(timeout=0.45)
+        except Exception:
+            running = False
+        if running:
+            return {
+                "ready": True,
+                "mode": "ollama",
+                "provider": "ollama",
+                "label": f"Ollama ({model_name})",
+                "pill_text": "AI: Ready (Local)",
+                "tooltip": f"Local Ollama running ({model_name}) — 100% free & private.",
+            }
+        return {
+            "ready": False,
+            "mode": "ollama",
+            "provider": "ollama",
+            "label": f"Ollama ({model_name})",
+            "pill_text": "AI: Ollama Stopped",
+            "tooltip": "Ollama is selected but not running. Open the Models tab to start Ollama.",
+        }
+
     if creds.get("api_key"):
         prov = creds["provider"]
         label = PROVIDERS.get(prov, {}).get("label", prov.title())

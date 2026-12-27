@@ -49,9 +49,9 @@ class ModelManagerWidget(QWidget):
         self.lbl_hw_chip.setObjectName("hwRecommendChip")
         layout.addWidget(self.lbl_hw_chip)
 
-        self.table = QTableWidget(0, 6)
+        self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
-            ["Model", "Size", "Speed", "Bangla", "Status", "Installed"]
+            ["Model", "Size", "Quality / Bangla", "Status", "Action"]
         )
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -63,7 +63,7 @@ class ModelManagerWidget(QWidget):
 
         btn_row = QHBoxLayout()
         self.btn_download = QPushButton("Download")
-        self.btn_download.setObjectName("primaryButton")
+        self.btn_download.setObjectName("primaryBtn")
         self.btn_download.clicked.connect(self._start_download)
         self.btn_cancel = QPushButton("Cancel")
         self.btn_cancel.setEnabled(False)
@@ -115,15 +115,19 @@ class ModelManagerWidget(QWidget):
             local = local_model_ready(mid)
             cached = model_is_installed(mid)
             if local:
-                status = "Ready (local)"
+                status = "Downloaded"
                 size = f"{installed_size_mb(mid):.0f} MB"
+                action_hint = "Ready"
             elif cached:
-                status = "Ready (HF cache)"
+                status = "Ready"
                 size = f"~{item['size_mb']} MB"
+                action_hint = "Ready"
             else:
-                status = "Not installed"
+                status = "Not downloaded"
                 size = f"~{item['size_mb']} MB"
-            values = [mid, f"~{item['size_mb']} MB", item["speed"], item["bangla"], status, size]
+                action_hint = "Select to download"
+            quality_bangla = f"{item['speed']} · {item['bangla']}"
+            values = [mid, size, quality_bangla, status, action_hint]
             for col, text in enumerate(values):
                 cell = QTableWidgetItem(text)
                 if col == 0:
@@ -144,7 +148,7 @@ class ModelManagerWidget(QWidget):
             return
         model_id = self.selected_model_id()
         if local_model_ready(model_id):
-            QMessageBox.information(self, "Already installed", f"'{model_id}' is already in data/models/.")
+            QMessageBox.information(self, "Already downloaded", f"'{model_id}' is already downloaded on this PC.")
             return
         try:
             ensure_disk_space(model_id)
@@ -184,7 +188,7 @@ class ModelManagerWidget(QWidget):
         self.lbl_progress.setText(f"{model_id} downloaded.")
         self.refresh_table()
         if hasattr(self.win, "_log"):
-            self.win._log(f"Whisper model '{model_id}' is ready in data/models/.", "success")
+            self.win._log(f"Whisper model '{model_id}' is downloaded and ready.", "success")
 
     def _on_fail(self, err: str) -> None:
         self.btn_download.setEnabled(True)
@@ -205,7 +209,7 @@ class ModelManagerWidget(QWidget):
             QMessageBox.information(
                 self,
                 "Nothing to delete",
-                "Only copies under data/models/ can be removed here. Hugging Face cache is left alone.",
+                "Only local copies managed by TubeDesk can be removed here.",
             )
             return
         if QMessageBox.question(self, "Delete model", f"Delete local files for '{model_id}'?") != QMessageBox.StandardButton.Yes:

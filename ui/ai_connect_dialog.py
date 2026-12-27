@@ -32,6 +32,7 @@ from core.ai_gate import (
     get_ai_status,
     normalize_provider,
     save_byo_key,
+    save_ollama_selection,
     test_byo_key,
 )
 from core.cloud_client import CloudAPIError, TubeDeskCloudClient, format_account_badge
@@ -78,7 +79,7 @@ class ConnectAIDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Connect AI in 30 Seconds")
         self.setModal(True)
-        self.resize(560, 480)
+        self.resize(580, 620)
         self.ai_connected = False
         self.cloud_status: Optional[dict] = None
         self._worker: Optional[QThread] = None
@@ -103,6 +104,7 @@ class ConnectAIDialog(QDialog):
 
         root.addWidget(self._build_byo_card())
         root.addWidget(self._build_cloud_card())
+        root.addWidget(self._build_ollama_card())
 
         footer = QHBoxLayout()
         note = QLabel("Keys are encrypted on this Windows account and never uploaded unless you choose Cloud.")
@@ -154,7 +156,7 @@ class ConnectAIDialog(QDialog):
         self.btn_get_byo_key.clicked.connect(self._open_provider_signup)
         row.addWidget(self.btn_get_byo_key)
         row.addStretch(1)
-        self.btn_test_save_byo = QPushButton("Test & Save")
+        self.btn_test_save_byo = QPushButton("Test && Save")
         self.btn_test_save_byo.setObjectName("primaryBtn")
         self.btn_test_save_byo.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_test_save_byo.clicked.connect(self._on_test_save_byo)
@@ -192,6 +194,11 @@ class ConnectAIDialog(QDialog):
         box.addWidget(self.txt_cloud_key)
 
         row = QHBoxLayout()
+        self.btn_browser_signin = QPushButton("Sign in in Browser (1-Click)")
+        self.btn_browser_signin.setObjectName("primaryBtn")
+        self.btn_browser_signin.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_browser_signin.clicked.connect(self._on_browser_signin)
+        row.addWidget(self.btn_browser_signin)
         self.btn_get_trial = QPushButton("Get 100 Free Trial Credits ↗")
         self.btn_get_trial.setObjectName("ghostBtn")
         self.btn_get_trial.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -200,7 +207,7 @@ class ConnectAIDialog(QDialog):
         )
         row.addWidget(self.btn_get_trial)
         row.addStretch(1)
-        self.btn_verify_cloud = QPushButton("Verify & Save")
+        self.btn_verify_cloud = QPushButton("Verify && Save")
         self.btn_verify_cloud.setObjectName("actionBtn")
         self.btn_verify_cloud.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_verify_cloud.clicked.connect(self._on_verify_cloud)
@@ -212,6 +219,65 @@ class ConnectAIDialog(QDialog):
         self.lbl_cloud_status.setStyleSheet("font-size: 11px;")
         box.addWidget(self.lbl_cloud_status)
         return card
+
+    def _build_ollama_card(self) -> QFrame:
+        from core.ollama_client import CURATED_OLLAMA_MODELS, is_running, list_installed_models
+
+        card = QFrame()
+        card.setObjectName("panelCard")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(14, 12, 14, 12)
+        box.setSpacing(8)
+
+        heading = QLabel("3. Local Offline AI (Ollama — 100% Free & Private)")
+        heading.setStyleSheet("font-size: 14px; font-weight: 700;")
+        box.addWidget(heading)
+
+        running, ver = is_running(timeout=0.35)
+        installed = list_installed_models(timeout=0.6) if running else []
+        status_txt = (
+            f"Ollama running (v{ver}) · {len(installed)} model(s) installed on 127.0.0.1:11434"
+            if running
+            else "Run 8B+ AI models locally on your GPU/RAM — no API keys or internet needed."
+        )
+        desc = QLabel(status_txt)
+        desc.setWordWrap(True)
+        desc.setObjectName("statusLabel")
+        box.addWidget(desc)
+
+        row = QHBoxLayout()
+        self.combo_ollama_model = QComboBox()
+        names = [m["name"] for m in installed if m.get("name")]
+        if not names:
+            names = [m["name"] for m in CURATED_OLLAMA_MODELS]
+        self.combo_ollama_model.addItems(names)
+        row.addWidget(self.combo_ollama_model, 1)
+
+        btn_hub = QPushButton("Open Models Hub")
+        btn_hub.setObjectName("ghostBtn")
+        btn_hub.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_hub.clicked.connect(self._open_models_hub)
+        row.addWidget(btn_hub)
+
+        self.btn_use_ollama = QPushButton("Use Local Ollama")
+        self.btn_use_ollama.setObjectName("actionBtn")
+        self.btn_use_ollama.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_use_ollama.clicked.connect(self._on_use_ollama)
+        row.addWidget(self.btn_use_ollama)
+        box.addLayout(row)
+        return card
+
+    def _on_use_ollama(self) -> None:
+        model = self.combo_ollama_model.currentText().strip() or "llama3.1:8b"
+        save_ollama_selection(model)
+        self.ai_connected = True
+        self.accept()
+
+    def _open_models_hub(self) -> None:
+        parent = self.parent()
+        self.reject()
+        if parent is not None and hasattr(parent, "_switch_workspace"):
+            parent._switch_workspace("models")
 
     def _on_provider_changed(self) -> None:
         prov = str(self.combo_provider.currentData() or "groq")
@@ -255,6 +321,39 @@ class ConnectAIDialog(QDialog):
         self.lbl_byo_status.setText(msg)
         self.lbl_byo_status.setStyleSheet("color: #2d9d78; font-size: 11px;")
         self.accept()
+
+    def _on_browser_signin(self) -> None:
+        from ui.account_plan_card import CloudBrowserAuthWorker
+
+        self.btn_browser_signin.setEnabled(False)
+        self.btn_verify_cloud.setEnabled(False)
+        self.lbl_cloud_status.setText("Opening your browser… Approve sign-in to connect automatically.")
+        self.lbl_cloud_status.setStyleSheet("font-size: 11px;")
+        settings = load_user_settings()
+        self._worker = CloudBrowserAuthWorker(base_url=settings.get("tubedesk_cloud_url"), parent=self)
+        self._worker.finished_ok.connect(self._on_browser_signin_ok)
+        self._worker.failed.connect(self._on_browser_signin_fail)
+        self._worker.start()
+
+    def _on_browser_signin_ok(self, payload: dict) -> None:
+        self.btn_browser_signin.setEnabled(True)
+        self.btn_verify_cloud.setEnabled(True)
+        self.cloud_status = {
+            "owner": {"email": payload.get("email") or ""},
+            "plan": payload.get("plan") or "trial",
+            "trial_active": payload.get("trial_active", False),
+            "trial_ends_at": payload.get("trial_ends_at"),
+            "credits_remaining": payload.get("credits_remaining"),
+            "credits_limit": payload.get("credits_limit") or 100,
+        }
+        self.ai_connected = True
+        self.accept()
+
+    def _on_browser_signin_fail(self, msg: str) -> None:
+        self.btn_browser_signin.setEnabled(True)
+        self.btn_verify_cloud.setEnabled(True)
+        self.lbl_cloud_status.setText(msg)
+        self.lbl_cloud_status.setStyleSheet("color: #e34850; font-size: 11px;")
 
     def _on_verify_cloud(self) -> None:
         key = self.txt_cloud_key.text().strip()

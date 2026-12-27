@@ -34,6 +34,9 @@ from ui.hw_scan import HardwareScanWorker
 
 
 class SetupWizard(QDialog):
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._apply_titlebar(self, self._dialog_theme != "light")
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setWindowTitle("TubeDesk — First-run setup")
@@ -44,6 +47,10 @@ class SetupWizard(QDialog):
         self._scan: Optional[HardwareScanWorker] = None
         self._dl: Optional[ModelDownloadWorker] = None
         self._completed = False
+        from ui.theme import apply_windows_titlebar, style_dialog
+
+        self._dialog_theme = style_dialog(self, parent)
+        self._apply_titlebar = apply_windows_titlebar
 
         root = QVBoxLayout(self)
         self.stack = QStackedWidget()

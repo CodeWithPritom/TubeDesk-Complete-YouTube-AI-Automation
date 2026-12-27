@@ -230,6 +230,9 @@ class ProcessingWorker(QThread):
         auto_upload_captions: bool = False,
         skip_ai: bool = False,
         byo_provider: str = "groq",
+        thumbnail_mode: str = "browser",
+        thumbnail_api_provider: str = "cloud",
+        thumbnail_local_backend: str = "auto",
     ):
         super().__init__()
         self.video_queue = video_queue
@@ -257,6 +260,9 @@ class ProcessingWorker(QThread):
         self.auto_upload_captions = bool(auto_upload_captions)
         self.skip_ai = bool(skip_ai)
         self.byo_provider = byo_provider or "groq"
+        self.thumbnail_mode = thumbnail_mode or "browser"
+        self.thumbnail_api_provider = thumbnail_api_provider or "cloud"
+        self.thumbnail_local_backend = thumbnail_local_backend or "auto"
         self._is_cancelled = False
         self._last_cloud_error: Optional[Exception] = None
 
@@ -535,6 +541,9 @@ class ProcessingWorker(QThread):
                                 character_image_path=self.character_image_path,
                                 tubedesk_api_key=self.tubedesk_api_key,
                                 cloud_url=self.cloud_url,
+                                thumbnail_mode=self.thumbnail_mode,
+                                thumbnail_api_provider=self.thumbnail_api_provider,
+                                thumbnail_local_backend=self.thumbnail_local_backend,
                                 progress_callback=_thumb_progress,
                             )
                         except CloudAPIError as cloud_thumb_err:
@@ -825,12 +834,20 @@ class SmartAutoSchedulerDialog(QDialog):
     """
     def __init__(self, parent=None, video_count: int = 0):
         super().__init__(parent)
-        self.setWindowTitle("⚡ Smart Recurring YouTube Auto-Scheduler")
+        self.setWindowTitle("Smart Recurring YouTube Auto-Scheduler")
         self.resize(590, 680)
         self.video_count = video_count
         self.generated_schedules: List[datetime] = []
+        from ui.theme import apply_windows_titlebar, style_dialog
+
+        self._dialog_theme = style_dialog(self, parent)
+        self._apply_titlebar = apply_windows_titlebar
         self._init_ui()
         self._update_preview()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._apply_titlebar(self, self._dialog_theme != "light")
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -838,36 +855,36 @@ class SmartAutoSchedulerDialog(QDialog):
         layout.setContentsMargins(20, 20, 20, 20)
 
         # 1. Header Card
-        header = QLabel(f"⚡ Batch Auto-Scheduler ({self.video_count} Video{'s' if self.video_count != 1 else ''} in Queue)")
-        header.setStyleSheet("font-size: 16px; font-weight: 800; color: #4f46e5;")
+        header = QLabel(f"Batch Auto-Scheduler ({self.video_count} Video{'s' if self.video_count != 1 else ''} in Queue)")
+        header.setStyleSheet("font-size: 16px; font-weight: 700; color: #1473e6;")
         layout.addWidget(header)
 
         sub = QLabel("Automatically calculate and distribute recurring release dates and prime-time upload slots across your queue.")
         sub.setWordWrap(True)
-        sub.setStyleSheet("color: #64748b; font-size: 12px; margin-bottom: 2px;")
+        sub.setObjectName("statusLabel")
         layout.addWidget(sub)
 
         # 2. Preset Quick-Select Toolbar
-        preset_group = QGroupBox("🚀 1-Click Quick Schedule Presets")
+        preset_group = QGroupBox("Quick Schedule Presets")
         preset_layout = QHBoxLayout(preset_group)
         preset_layout.setSpacing(6)
 
-        btn_preset_fri = QPushButton("📅 Every Friday")
+        btn_preset_fri = QPushButton("Every Friday")
         btn_preset_fri.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_preset_fri.clicked.connect(lambda: self._apply_preset("fri"))
         preset_layout.addWidget(btn_preset_fri)
 
-        btn_preset_wknd = QPushButton("🌟 Fri & Sat (Weekend)")
+        btn_preset_wknd = QPushButton("Fri && Sat (Weekend)")
         btn_preset_wknd.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_preset_wknd.clicked.connect(lambda: self._apply_preset("weekend"))
         preset_layout.addWidget(btn_preset_wknd)
 
-        btn_preset_mwf = QPushButton("📅 Mon-Wed-Fri (3x)")
+        btn_preset_mwf = QPushButton("Mon-Wed-Fri (3x)")
         btn_preset_mwf.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_preset_mwf.clicked.connect(lambda: self._apply_preset("mwf"))
         preset_layout.addWidget(btn_preset_mwf)
 
-        btn_preset_daily = QPushButton("🚀 Daily Uploads")
+        btn_preset_daily = QPushButton("Daily Uploads")
         btn_preset_daily.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_preset_daily.clicked.connect(lambda: self._apply_preset("daily"))
         preset_layout.addWidget(btn_preset_daily)
@@ -875,7 +892,7 @@ class SmartAutoSchedulerDialog(QDialog):
         layout.addWidget(preset_group)
 
         # 3. Mode Selection
-        mode_group = QGroupBox("🗓️ Schedule Pattern & Days")
+        mode_group = QGroupBox("Schedule Pattern && Days")
         mode_layout = QVBoxLayout(mode_group)
         mode_layout.setSpacing(10)
 
@@ -920,12 +937,12 @@ class SmartAutoSchedulerDialog(QDialog):
         layout.addWidget(mode_group)
 
         # 4. Start Date & Upload Time Configuration
-        timing_group = QGroupBox("⏰ Starting Date & Prime-Time Upload Slot")
+        timing_group = QGroupBox("Starting Date && Prime-Time Upload Slot")
         timing_layout = QGridLayout(timing_group)
         timing_layout.setHorizontalSpacing(14)
         timing_layout.setVerticalSpacing(10)
 
-        timing_layout.addWidget(QLabel("📅 Starting Date:"), 0, 0)
+        timing_layout.addWidget(QLabel("Starting Date:"), 0, 0)
         self.dt_start_date = QDateEdit()
         self.dt_start_date.setCalendarPopup(True)
         self.dt_start_date.setDisplayFormat("yyyy-MM-dd (dddd)")
@@ -934,7 +951,7 @@ class SmartAutoSchedulerDialog(QDialog):
         self.dt_start_date.dateChanged.connect(self._update_preview)
         timing_layout.addWidget(self.dt_start_date, 0, 1)
 
-        timing_layout.addWidget(QLabel("⏰ Upload Time (12h AM/PM):"), 1, 0)
+        timing_layout.addWidget(QLabel("Upload Time (12h AM/PM):"), 1, 0)
         self.time_picker = QTimeEdit()
         self.time_picker.setDisplayFormat("hh:mm AP")
         self.time_picker.setTime(QTime(20, 0))  # Default 08:00 PM
@@ -944,7 +961,7 @@ class SmartAutoSchedulerDialog(QDialog):
         layout.addWidget(timing_group)
 
         # 5. Live Schedule Preview Card
-        preview_group = QGroupBox("📋 Live Interactive Schedule Sequence Preview")
+        preview_group = QGroupBox("Live Schedule Preview")
         preview_layout = QVBoxLayout(preview_group)
         self.txt_preview = QTextEdit()
         self.txt_preview.setReadOnly(True)
@@ -1084,11 +1101,22 @@ class DesktopMainWindow(QMainWindow):
     def _apply_theme(self, theme_name: str):
         self.current_theme = theme_name
         self.setStyleSheet(stylesheet_for(theme_name))
+        from ui.shell import refresh_shell_icons
         from ui.theme import apply_windows_titlebar
 
         apply_windows_titlebar(self, theme_name != "light")
         if hasattr(self, "btn_theme"):
             self.btn_theme.setText("Light" if theme_name == "dark" else "Dark")
+        if hasattr(self, "nav_buttons") and hasattr(self, "_top_bar_refs"):
+            refresh_shell_icons(
+                self.nav_buttons,
+                self._top_bar_refs,
+                theme_name,
+                getattr(self, "active_workspace", "queue"),
+            )
+        empty = getattr(self, "queue_empty_state", None)
+        if empty is not None and hasattr(empty, "apply_theme"):
+            empty.apply_theme(theme_name)
 
     def _toggle_theme(self):
         self._apply_theme("light" if self.current_theme == "dark" else "dark")
@@ -1098,8 +1126,9 @@ class DesktopMainWindow(QMainWindow):
             "queue": 0,
             "seo": 1,
             "publish": 2,
-            "insights": 3,
-            "settings": 4,
+            "models": 3,
+            "insights": 4,
+            "settings": 5,
         }
         if workspace_id not in mapping:
             return
@@ -1107,7 +1136,9 @@ class DesktopMainWindow(QMainWindow):
         self.workspace_stack.setCurrentIndex(mapping[workspace_id])
         if workspace_id == "seo":
             self._refresh_cloud_skills_panel()
-        set_nav_active(self.nav_buttons, workspace_id)
+        elif workspace_id == "models" and hasattr(self, "models_hub"):
+            self.models_hub.refresh_all()
+        set_nav_active(self.nav_buttons, workspace_id, theme_name=getattr(self, "current_theme", "dark"))
         titles = {ws_id: label for ws_id, label, _ in WORKSPACES}
         if hasattr(self, "lbl_workspace_title"):
             self.lbl_workspace_title.setText(titles.get(workspace_id, workspace_id.title()))
@@ -1133,6 +1164,7 @@ class DesktopMainWindow(QMainWindow):
             on_ai_status=self._open_ai_connect_dialog,
             on_channel_menu=self._show_channel_menu,
         )
+        self._top_bar_refs = top_refs
         self.lbl_workspace_title = top_refs["workspace_title"]
         self.btn_ai_status = top_refs.get("btn_ai_status")
         self.btn_channel_switcher = top_refs.get("btn_channel_switcher")
@@ -1159,15 +1191,19 @@ class DesktopMainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.setVisible(False)
 
+        from ui.models_hub_view import ModelsHubView
+
         queue_page = build_queue_workspace(self)
         seo_page = build_seo_workspace(self)
         publish_page = build_publish_workspace(self)
+        self.models_hub = ModelsHubView(self)
         insights_page = build_insights_workspace(self)
         settings_page = build_settings_workspace(self)
 
         self.workspace_stack.addWidget(queue_page)
         self.workspace_stack.addWidget(seo_page)
         self.workspace_stack.addWidget(publish_page)
+        self.workspace_stack.addWidget(self.models_hub)
         self.workspace_stack.addWidget(insights_page)
         self.workspace_stack.addWidget(settings_page)
 
@@ -1383,6 +1419,8 @@ class DesktopMainWindow(QMainWindow):
                 parts.append(f"CPU {cpu}%")
             status_text = "  ·  ".join(parts)
         self.sys_status_lbl.setText(status_text)
+        if hasattr(self, "models_hub"):
+            self.models_hub.update_system_stats(stats)
 
     def _update_system_stats(self):
         self._poll_system_stats()
@@ -1391,6 +1429,8 @@ class DesktopMainWindow(QMainWindow):
         from core.log_redact import redact_secrets
 
         safe_msg = redact_secrets(str(message or ""))
+        if "[Thumbnail]" in safe_msg and hasattr(self, "thumbnail_engine_card"):
+            self.thumbnail_engine_card.set_live_step(safe_msg)
         timestamp = time.strftime("[%H:%M:%S]")
         color = "#94a3b8"
         if level == "success":
@@ -1567,10 +1607,16 @@ class DesktopMainWindow(QMainWindow):
         self._refresh_ai_status_ui()
         self._refresh_empty_state_checklist()
         self._refresh_cloud_status_bar(force=True)
+        if hasattr(self, "account_plan_card"):
+            self.account_plan_card.refresh_account_async()
 
     def _on_status_ai_clicked(self):
         if get_execution_mode() == EXECUTION_MODE_CLOUD and load_user_settings().get("tubedesk_api_key"):
-            self._open_cloud_usage_dialog()
+            self._switch_workspace("settings")
+            if hasattr(self, "settings_tabs"):
+                self.settings_tabs.setCurrentIndex(1)
+            if hasattr(self, "account_plan_card"):
+                self.account_plan_card.refresh_account_async()
         else:
             self._open_ai_connect_dialog()
 
@@ -2813,6 +2859,11 @@ class DesktopMainWindow(QMainWindow):
                 tubedesk_key = settings.get("tubedesk_api_key") or ""
                 if execution_mode == EXECUTION_MODE_CLOUD and not tubedesk_key:
                     return
+        elif byo_provider == "ollama":
+            from core.ollama_client import is_running as ollama_is_running
+
+            running, _ = ollama_is_running(timeout=0.5)
+            skip_ai = not running
         elif not groq_keys:
             # Graceful No-AI-Key queue run: local Whisper captions + Intro + bundle still work free!
             skip_ai = True
@@ -2835,23 +2886,34 @@ class DesktopMainWindow(QMainWindow):
             QMessageBox.information(self, "No Videos Selected", "Please select/check at least one video in the queue to process.")
             return
 
-        # Parse selected thumbnail engine
-        selected_thumb_engine = "ChatGPT"
+        # Parse selected thumbnail engine & 3-mode settings
+        selected_thumb_engine = "Gemini"
         raw_engine_str = self.thumb_engine_combo.currentText()
-        if "Gemini" in raw_engine_str:
+        if "ChatGPT" in raw_engine_str:
+            selected_thumb_engine = "ChatGPT"
+        elif "Gemini" in raw_engine_str:
             selected_thumb_engine = "Gemini"
         elif "Pollinations" in raw_engine_str:
             selected_thumb_engine = "Pollinations"
+        t_card = getattr(self, "thumbnail_engine_card", None)
+        t_mode = t_card.current_mode() if t_card is not None else settings.get("thumbnail_mode", "browser")
+        t_api_prov = t_card.current_api_provider() if t_card is not None else settings.get("thumbnail_api_provider", "cloud")
+        t_local_backend = t_card.current_local_backend() if t_card is not None else settings.get("thumbnail_local_backend", "auto")
+        effective_model = (
+            byo_creds.get("model") or self.groq_model_combo.currentText()
+            if byo_provider == "ollama"
+            else self.groq_model_combo.currentText()
+        )
 
         self.worker = ProcessingWorker(
             video_queue=selected_queue,
             workflow_mode=self.mode_combo.currentText(),
             whisper_model=self.model_combo.currentText(),
-            whisper_device=self.device_combo.currentText(),
-            whisper_compute_type=self.compute_combo.currentText(),
+            whisper_device=str(self.device_combo.currentData() or self.device_combo.currentText()),
+            whisper_compute_type=str(self.compute_combo.currentData() or self.compute_combo.currentText()),
             language_choice=self.lang_combo.currentText(),
             groq_keys=groq_keys,
-            groq_model=self.groq_model_combo.currentText(),
+            groq_model=effective_model,
             auto_bundle=self.chk_auto_bundle.isChecked(),
             auto_rename=self.chk_auto_rename.isChecked(),
             auto_export=self.chk_auto_export.isChecked(),
@@ -2873,6 +2935,9 @@ class DesktopMainWindow(QMainWindow):
             cloud_url=settings.get("tubedesk_cloud_url"),
             skip_ai=skip_ai,
             byo_provider=byo_provider,
+            thumbnail_mode=t_mode,
+            thumbnail_api_provider=t_api_prov,
+            thumbnail_local_backend=t_local_backend,
         )
 
         self.worker.progress_signal.connect(self._on_progress_update)
@@ -3069,8 +3134,8 @@ class DesktopMainWindow(QMainWindow):
             return
         save_user_settings(
             whisper_model=self.model_combo.currentText(),
-            whisper_device=self.device_combo.currentText(),
-            whisper_compute_type=self.compute_combo.currentText(),
+            whisper_device=str(self.device_combo.currentData() or self.device_combo.currentText()),
+            whisper_compute_type=str(self.compute_combo.currentData() or self.compute_combo.currentText()),
             whisper_language=self.lang_combo.currentText() if hasattr(self, "lang_combo") else "Auto-Detect",
         )
 
@@ -3083,10 +3148,16 @@ class DesktopMainWindow(QMainWindow):
         compute = settings.get("whisper_compute_type") or DEFAULT_WHISPER_COMPUTE_TYPE
         if self.model_combo.findText(model) >= 0:
             self.model_combo.setCurrentText(model)
-        if self.device_combo.findText(device) >= 0:
-            self.device_combo.setCurrentText(device)
-        if self.compute_combo.findText(compute) >= 0:
-            self.compute_combo.setCurrentText(compute)
+        dev_idx = self.device_combo.findData(device)
+        if dev_idx < 0:
+            dev_idx = self.device_combo.findText(device)
+        if dev_idx >= 0:
+            self.device_combo.setCurrentIndex(dev_idx)
+        cmp_idx = self.compute_combo.findData(compute)
+        if cmp_idx < 0:
+            cmp_idx = self.compute_combo.findText(compute)
+        if cmp_idx >= 0:
+            self.compute_combo.setCurrentIndex(cmp_idx)
         language = settings.get("whisper_language") or "Auto-Detect"
         if hasattr(self, "lang_combo") and self.lang_combo.findText(language) >= 0:
             self.lang_combo.setCurrentText(language)
@@ -3095,8 +3166,8 @@ class DesktopMainWindow(QMainWindow):
         if not hasattr(self, "model_combo"):
             return
         self.model_combo.currentTextChanged.connect(self._persist_whisper_settings)
-        self.device_combo.currentTextChanged.connect(self._persist_whisper_settings)
-        self.compute_combo.currentTextChanged.connect(self._persist_whisper_settings)
+        self.device_combo.currentIndexChanged.connect(self._persist_whisper_settings)
+        self.compute_combo.currentIndexChanged.connect(self._persist_whisper_settings)
         if hasattr(self, "lang_combo"):
             self.lang_combo.currentTextChanged.connect(self._persist_whisper_settings)
 
@@ -3484,6 +3555,10 @@ class DesktopMainWindow(QMainWindow):
             self.worker.cancel()
         if self.upload_worker and self.upload_worker.isRunning():
             self.upload_worker.cancel()
+        if hasattr(self, "account_plan_card"):
+            self.account_plan_card.shutdown_workers()
+        if hasattr(self, "models_hub"):
+            self.models_hub.shutdown_workers()
         mm = getattr(self, "model_manager", None)
         if mm is not None and getattr(mm, "_worker", None) is not None and mm._worker.isRunning():
             mm._worker.cancel()

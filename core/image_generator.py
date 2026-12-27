@@ -285,6 +285,173 @@ def generate_pollinations_thumbnail(
     return False, f"Thumbnail generation failed: {last_error}"
 
 
+def generate_fast_api_thumbnail(
+    provider: str,
+    prompt: str,
+    output_path: str,
+    *,
+    api_key: str = "",
+    seo_title: str = "",
+    character_image_path: Optional[str] = None,
+    progress_callback: Optional[Callable[[float, str], None]] = None,
+    timeout: float = 60.0,
+) -> Tuple[bool, str]:
+    """Generate a 16:9 thumbnail via Fal.ai, Google Gemini Image API, or OpenAI Image API."""
+    import base64
+    import httpx
+
+    prov = str(provider or "").strip().lower()
+    clean_key = str(api_key or "").strip()
+    if not clean_key:
+        from core.ai_gate import get_image_api_key
+
+        clean_key = get_image_api_key(prov)
+    if not clean_key:
+        return False, f"No API key configured for {prov or 'image API'}. Save a key in Settings -> AI & Connections."
+
+    out_file = Path(output_path)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    clean_p = clean_prompt_for_image_api(prompt)
+
+    try:
+        if progress_callback:
+            progress_callback(0.25, f"[STEP:2/4] Sending Prompt — generating thumbnail via {prov}...")
+
+        if prov == "fal":
+            resp = httpx.post(
+                "https://fal.run/fal-ai/flux/schnell",
+                headers={"Authorization": f"Key {clean_key}", "Content-Type": "application/json"},
+                json={"prompt": clean_p, "image_size": "landscape_16_9", "num_images": 1},
+                timeout=timeout,
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"Fal.ai HTTP {resp.status_code}: {resp.text[:180]}")
+            images = resp.json().get("images") or []
+            img_url = str(images[0].get("url") or "") if images else ""
+            if not img_url:
+                raise RuntimeError("Fal.ai returned no image URL.")
+            img_bytes = httpx.get(img_url, timeout=30.0).content
+        elif prov == "openai":
+            resp = httpx.post(
+                "https://api.openai.com/v1/images/generations",
+                headers={"Authorization": f"Bearer {clean_key}", "Content-Type": "application/json"},
+                json={"model": "gpt-image-1", "prompt": clean_p, "size": "1536x1024", "n": 1},
+                timeout=timeout,
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"OpenAI Images HTTP {resp.status_code}: {resp.text[:180]}")
+            item = (resp.json().get("data") or [{}])[0]
+            if item.get("b64_json"):
+                img_bytes = base64.b64decode(item["b64_json"])
+            elif item.get("url"):
+                img_bytes = httpx.get(str(item["url"]), timeout=30.0).content
+            else:
+                raise RuntimeError("OpenAI returned no image data.")
+        elif prov == "gemini":
+            resp = httpx.post(
+                "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict",
+                headers={"x-goog-api-key": clean_key, "Content-Type": "application/json"},
+                json={"instances": [{"prompt": clean_p}], "parameters": {"sampleCount": 1, "aspectRatio": "16:9"}},
+                timeout=timeout,
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"Gemini Imagen HTTP {resp.status_code}: {resp.text[:180]}")
+            preds = resp.json().get("predictions") or []
+            b64 = str(preds[0].get("bytesBase64Encoded") or "") if preds else ""
+            if not b64:
+                raise RuntimeError("Gemini Imagen returned no image data.")
+            img_bytes = base64.b64decode(b64)
+        else:
+            return False, f"Unsupported image API provider: {prov}"
+
+        if len(img_bytes) < 1000:
+            raise RuntimeError("Image response was too small.")
+        out_file.write_bytes(img_bytes)
+        if progress_callback:
+            progress_callback(1.0, f"[STEP:4/4] Saving Thumbnail — saved {out_file.name}")
+        return True, str(out_file.resolve())
+    except Exception as exc:
+        if progress_callback:
+            progress_callback(0.85, f"Image API error ({exc}). Falling back to branded thumbnail...")
+        return generate_branded_fallback_thumbnail(
+            title=seo_title or clean_p,
+            output_path=output_path,
+            character_image_path=character_image_path,
+        )
+
+
+def generate_local_image_thumbnail(
+    prompt: str,
+    output_path: str,
+    *,
+    backend: str = "auto",
+    seo_title: str = "",
+    character_image_path: Optional[str] = None,
+    progress_callback: Optional[Callable[[float, str], None]] = None,
+    timeout: float = 90.0,
+) -> Tuple[bool, str]:
+    """Generate a 16:9 thumbnail via local SD WebUI/Forge (127.0.0.1:7860) or ComfyUI (8188)."""
+    import base64
+    import httpx
+
+    target = str(backend or "auto").strip().lower()
+    out_file = Path(output_path)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    clean_p = clean_prompt_for_image_api(prompt)
+
+    def _probe(url: str) -> bool:
+        try:
+            return httpx.get(url, timeout=0.8).status_code < 500
+        except Exception:
+            return False
+
+    chosen = target
+    if chosen == "auto":
+        if _probe("http://127.0.0.1:7860/sdapi/v1/sd-models"):
+            chosen = "sd_forge"
+        elif _probe("http://127.0.0.1:8188/system_stats"):
+            chosen = "comfyui"
+        else:
+            return False, "No local image engine detected. Start SD Forge (127.0.0.1:7860) or ComfyUI (127.0.0.1:8188)."
+
+    try:
+        if progress_callback:
+            progress_callback(0.25, f"[STEP:3/4] Generating Image — rendering locally via {chosen}...")
+        if chosen == "sd_forge":
+            resp = httpx.post(
+                "http://127.0.0.1:7860/sdapi/v1/txt2img",
+                json={"prompt": clean_p, "width": 1280, "height": 720, "steps": 20},
+                timeout=timeout,
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"SD Forge HTTP {resp.status_code}")
+            images = resp.json().get("images") or []
+            if not images:
+                raise RuntimeError("SD Forge returned no images.")
+            raw_b64 = str(images[0]).split(",", 1)[-1]
+            out_file.write_bytes(base64.b64decode(raw_b64))
+            if progress_callback:
+                progress_callback(1.0, f"[STEP:4/4] Saving Thumbnail — saved {out_file.name}")
+            return True, str(out_file.resolve())
+        if chosen == "comfyui":
+            # Verify ComfyUI server is reachable; workflow JSON varies by installed models
+            if not _probe("http://127.0.0.1:8188/system_stats"):
+                raise RuntimeError("ComfyUI is not running on 127.0.0.1:8188.")
+            return False, (
+                "ComfyUI is running on 127.0.0.1:8188. Export or configure your workflow template, "
+                "or switch to SD WebUI / Forge or Visible Browser Automation."
+            )
+        return False, f"Unsupported local image backend: {chosen}"
+    except Exception as exc:
+        if progress_callback:
+            progress_callback(0.85, f"Local image engine notice ({exc}). Creating branded thumbnail...")
+        return generate_branded_fallback_thumbnail(
+            title=seo_title or clean_p,
+            output_path=output_path,
+            character_image_path=character_image_path,
+        )
+
+
 def generate_ai_thumbnail(
     prompt: Optional[str] = None,
     output_path: str = "",
@@ -296,7 +463,7 @@ def generate_ai_thumbnail(
     engine: str = "chatgpt",
     thumbnail_prompt: Optional[str] = None,
     engine_choice: Optional[str] = None,
-    headless: bool = True,
+    headless: bool = False,
     character_image_path: Optional[str] = None,
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> Tuple[bool, str]:

@@ -6,16 +6,20 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
+
+from ui.icons import svg_icon, svg_pixmap, theme_palette
+from ui.theme import Tokens
 
 
 class QueueEmptyStateWidget(QFrame):
@@ -39,20 +43,25 @@ class QueueEmptyStateWidget(QFrame):
 
         drop_card = QFrame()
         drop_card.setObjectName("dropZoneCard")
-        drop_card.setMaximumWidth(620)
+        drop_card.setMinimumWidth(520)
+        drop_card.setMaximumWidth(680)
+        drop_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         dlay = QVBoxLayout(drop_card)
-        dlay.setContentsMargins(36, 36, 36, 32)
-        dlay.setSpacing(12)
+        dlay.setContentsMargins(40, 36, 40, 34)
+        dlay.setSpacing(14)
 
-        icon = QLabel("▶")
-        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setStyleSheet("font-size: 32px; color: #1473e6;")
-        dlay.addWidget(icon)
+        self._icon_label = QLabel()
+        self._icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._icon_label.setFixedHeight(44)
+        self._icon_label.setPixmap(svg_pixmap("upload_video", Tokens.accent, 38))
+        dlay.addWidget(self._icon_label)
 
         title = QLabel("Drop your video here to create SEO, Captions & Shorts")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setWordWrap(True)
-        title.setStyleSheet("font-size: 19px; font-weight: 700;")
+        title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        title.setMinimumHeight(54)
+        title.setStyleSheet("font-size: 18px; font-weight: 700; line-height: 1.35; padding: 2px 4px;")
         dlay.addWidget(title)
 
         sub = QLabel(
@@ -60,14 +69,19 @@ class QueueEmptyStateWidget(QFrame):
         )
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sub.setWordWrap(True)
+        sub.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        sub.setMinimumHeight(34)
         sub.setObjectName("statusLabel")
         dlay.addWidget(sub)
 
+        dlay.addSpacing(4)
         btn_row = QHBoxLayout()
         btn_row.setSpacing(10)
         btn_row.addStretch(1)
-        self.btn_add_video = QPushButton("+ Add Video")
+        self.btn_add_video = QPushButton("Add Video")
         self.btn_add_video.setObjectName("primaryBtn")
+        self.btn_add_video.setIcon(svg_icon("upload_video", "#ffffff", 16))
+        self.btn_add_video.setIconSize(QSize(16, 16))
         self.btn_add_video.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_add_video.setFixedHeight(38)
         self.btn_add_video.setMinimumWidth(148)
@@ -76,6 +90,8 @@ class QueueEmptyStateWidget(QFrame):
 
         self.btn_add_folder = QPushButton("Add Folder")
         self.btn_add_folder.setObjectName("ghostBtn")
+        self.btn_add_folder.setIcon(svg_icon("folder", theme_palette("dark")["text_secondary"], 16))
+        self.btn_add_folder.setIconSize(QSize(16, 16))
         self.btn_add_folder.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_add_folder.setFixedHeight(38)
         self.btn_add_folder.clicked.connect(on_add_folder)
@@ -84,11 +100,12 @@ class QueueEmptyStateWidget(QFrame):
         dlay.addLayout(btn_row)
 
         outer.addWidget(drop_card, 0, Qt.AlignmentFlag.AlignHCenter)
-        outer.addSpacing(16)
+        outer.addSpacing(18)
 
         checklist = QFrame()
         checklist.setObjectName("checklistCard")
-        checklist.setMaximumWidth(620)
+        checklist.setMinimumWidth(520)
+        checklist.setMaximumWidth(680)
         clay = QHBoxLayout(checklist)
         clay.setContentsMargins(16, 12, 16, 12)
         clay.setSpacing(10)
@@ -99,7 +116,9 @@ class QueueEmptyStateWidget(QFrame):
         self.btn_step_channel.clicked.connect(on_step_channel)
         clay.addWidget(self.btn_step_channel)
 
-        clay.addWidget(QLabel("→"))
+        self._arrow_1 = QLabel()
+        self._arrow_1.setPixmap(svg_pixmap("arrow_right", theme_palette("dark")["text_muted"], 14))
+        clay.addWidget(self._arrow_1)
 
         self.btn_step_ai = QPushButton("2. Connect AI Key (Optional)")
         self.btn_step_ai.setObjectName("ghostBtn")
@@ -107,7 +126,9 @@ class QueueEmptyStateWidget(QFrame):
         self.btn_step_ai.clicked.connect(on_step_ai)
         clay.addWidget(self.btn_step_ai)
 
-        clay.addWidget(QLabel("→"))
+        self._arrow_2 = QLabel()
+        self._arrow_2.setPixmap(svg_pixmap("arrow_right", theme_palette("dark")["text_muted"], 14))
+        clay.addWidget(self._arrow_2)
 
         self.lbl_step_drop = QLabel("3. Drop Video")
         self.lbl_step_drop.setObjectName("statusLabel")
@@ -115,6 +136,14 @@ class QueueEmptyStateWidget(QFrame):
 
         outer.addWidget(checklist, 0, Qt.AlignmentFlag.AlignHCenter)
         outer.addStretch(2)
+
+    def apply_theme(self, theme_name: str) -> None:
+        pal = theme_palette(theme_name)
+        self._icon_label.setPixmap(svg_pixmap("upload_video", Tokens.accent, 38))
+        self.btn_add_video.setIcon(svg_icon("upload_video", "#ffffff", 16))
+        self.btn_add_folder.setIcon(svg_icon("folder", pal["text_secondary"], 16))
+        self._arrow_1.setPixmap(svg_pixmap("arrow_right", pal["text_muted"], 14))
+        self._arrow_2.setPixmap(svg_pixmap("arrow_right", pal["text_muted"], 14))
 
     def refresh_checklist(self, *, channel_ready: bool, ai_ready: bool, has_videos: bool) -> None:
         self.btn_step_channel.setText(

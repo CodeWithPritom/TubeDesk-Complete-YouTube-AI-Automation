@@ -39,6 +39,11 @@ def _defaults() -> Dict[str, Any]:
         "auto_upload_captions": False,
         "ai_provider": "groq",
         "ai_model": "",
+        "thumbnail_mode": "browser",
+        "thumbnail_browser_provider": "gemini",
+        "thumbnail_headless": False,
+        "thumbnail_api_provider": "cloud",
+        "thumbnail_local_backend": "auto",
     }
 
 
@@ -89,6 +94,16 @@ def load_user_settings() -> Dict[str, Any]:
     )
     data["ai_provider"] = str(data.get("ai_provider") or "groq").strip().lower() or "groq"
     data["ai_model"] = str(data.get("ai_model") or "").strip()
+    tmode = str(data.get("thumbnail_mode") or "browser").strip().lower()
+    data["thumbnail_mode"] = tmode if tmode in ("browser", "api", "local") else "browser"
+    tprov = str(data.get("thumbnail_browser_provider") or "gemini").strip().lower()
+    data["thumbnail_browser_provider"] = tprov if tprov in ("gemini", "chatgpt") else "gemini"
+    raw_hl = data.get("thumbnail_headless")
+    data["thumbnail_headless"] = raw_hl is True or str(raw_hl).strip().lower() in ("1", "true", "yes")
+    tapi = str(data.get("thumbnail_api_provider") or "cloud").strip().lower()
+    data["thumbnail_api_provider"] = tapi if tapi in ("cloud", "fal", "gemini", "openai") else "cloud"
+    tloc = str(data.get("thumbnail_local_backend") or "auto").strip().lower()
+    data["thumbnail_local_backend"] = tloc if tloc in ("auto", "comfyui", "sd_forge") else "auto"
 
     # Prefer live env overrides when set for this process
     env_mode = (
@@ -123,6 +138,11 @@ def save_user_settings(
     auto_upload_captions: bool | None = None,
     ai_provider: str | None = None,
     ai_model: str | None = None,
+    thumbnail_mode: str | None = None,
+    thumbnail_browser_provider: str | None = None,
+    thumbnail_headless: bool | None = None,
+    thumbnail_api_provider: str | None = None,
+    thumbnail_local_backend: str | None = None,
 ) -> Dict[str, Any]:
     data = load_user_settings()
     if execution_mode is not None:
@@ -152,6 +172,20 @@ def save_user_settings(
         data["ai_provider"] = str(ai_provider).strip().lower() or "groq"
     if ai_model is not None:
         data["ai_model"] = str(ai_model).strip()
+    if thumbnail_mode is not None:
+        tm = str(thumbnail_mode).strip().lower()
+        data["thumbnail_mode"] = tm if tm in ("browser", "api", "local") else "browser"
+    if thumbnail_browser_provider is not None:
+        tb = str(thumbnail_browser_provider).strip().lower()
+        data["thumbnail_browser_provider"] = tb if tb in ("gemini", "chatgpt") else "gemini"
+    if thumbnail_headless is not None:
+        data["thumbnail_headless"] = bool(thumbnail_headless)
+    if thumbnail_api_provider is not None:
+        ta = str(thumbnail_api_provider).strip().lower()
+        data["thumbnail_api_provider"] = ta if ta in ("cloud", "fal", "gemini", "openai") else "cloud"
+    if thumbnail_local_backend is not None:
+        tl = str(thumbnail_local_backend).strip().lower()
+        data["thumbnail_local_backend"] = tl if tl in ("auto", "comfyui", "sd_forge") else "auto"
 
     path = Path(USER_SETTINGS_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -39,6 +39,7 @@ _OAUTH_INITS: List[Dict] = []
 _OAUTH_SESSIONS: Dict[str, Dict] = {}
 _OAUTH_HANDOFFS: Dict[str, Dict] = {}
 _OAUTH_REFRESHES: List[str] = []
+_DESKTOP_AUTH_CODES: Dict[str, Dict] = {}
 
 MOCK_SKILLS = [
     {
@@ -347,6 +348,39 @@ class MockCloudHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
         job = _job_title(self)
+
+        if path == "/api/auth/desktop-redeem":
+            try:
+                body = json.loads(raw.decode("utf-8") or "{}")
+            except json.JSONDecodeError:
+                self._err(400, "invalid_code", "Invalid JSON.")
+                return
+            code = str(body.get("code") or "").strip()
+            state = str(body.get("state") or "").strip()
+            entry = _DESKTOP_AUTH_CODES.get(code)
+            if not entry:
+                self._err(400, "invalid_code", "Invalid desktop login code.")
+                return
+            if entry.get("used"):
+                self._err(410, "code_used", "This desktop login code has already been used.")
+                return
+            if state and entry.get("state") != state:
+                self._err(400, "state_mismatch", "Desktop login state mismatch.")
+                return
+            entry["used"] = True
+            self._json(
+                200,
+                {
+                    "api_key": entry.get("api_key", "td_live_test_trial"),
+                    "email": entry.get("email", "mock@tubedesk.test"),
+                    "plan": entry.get("plan", "trial"),
+                    "credits_remaining": entry.get("credits_remaining", 100),
+                    "credits_limit": entry.get("credits_limit", 100),
+                    "trial_active": entry.get("trial_active", True),
+                    "trial_ends_at": entry.get("trial_ends_at", "2099-01-01T00:00:00Z"),
+                },
+            )
+            return
 
         if self._reject(key):
             return

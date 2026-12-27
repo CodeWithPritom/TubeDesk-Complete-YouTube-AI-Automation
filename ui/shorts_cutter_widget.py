@@ -94,6 +94,9 @@ class ShortsRenderWorker(QThread):
 
 
 class ShortsCutterDialog(QDialog):
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._apply_titlebar(self, self._dialog_theme != "light")
     def __init__(
         self,
         parent: Optional[QWidget] = None,
@@ -107,6 +110,10 @@ class ShortsCutterDialog(QDialog):
         self.setMinimumSize(860, 560)
         self.video_path = video_path
         self.bundle_dir = bundle_dir or (str(Path(video_path).parent) if video_path else "")
+        from ui.theme import apply_windows_titlebar, style_dialog
+
+        self._dialog_theme = style_dialog(self, parent)
+        self._apply_titlebar = apply_windows_titlebar
         self.worker: Optional[ShortsRenderWorker] = None
         captions = find_caption_files(video_path, extra_dirs=[self.bundle_dir] if self.bundle_dir else None)
         self.srt_path = captions.get("srt") or ""

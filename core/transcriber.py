@@ -205,6 +205,12 @@ class VideoTranscriber:
             )
             if progress_callback:
                 progress_callback(0.05, f"Whisper model '{self.model_size}' loaded successfully on {self.device.upper()}.")
+            try:
+                from core.runtime_models import register_transcriber
+
+                register_transcriber(self)
+            except Exception:
+                pass
         except Exception as e:
             # Fallback to CPU if CUDA fails
             if self.device == "cuda":
@@ -350,6 +356,12 @@ class VideoTranscriber:
 
     def unload(self):
         """Unload model from VRAM/RAM to free up resources."""
+        try:
+            from core.runtime_models import unregister_transcriber
+
+            unregister_transcriber(self)
+        except Exception:
+            pass
         if self.model is not None:
             del self.model
             self.model = None

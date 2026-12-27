@@ -170,6 +170,10 @@ class FeedCard(QWidget):
 class CtrPreviewDialog(QDialog):
     title_applied = pyqtSignal(str)
 
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._apply_titlebar(self, self._dialog_theme != "light")
+
     def __init__(
         self,
         parent: Optional[QWidget] = None,
@@ -186,6 +190,10 @@ class CtrPreviewDialog(QDialog):
         self._channel_name = channel_name or "Your channel"
         self._avatar_path = local_channel_avatar_path()
         self._theme = theme if theme in ("dark", "light") else "dark"
+        from ui.theme import apply_windows_titlebar, style_dialog
+
+        self._dialog_theme = style_dialog(self, parent, theme_name=getattr(parent, "current_theme", None) or self._theme)
+        self._apply_titlebar = apply_windows_titlebar
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 14, 14, 14)

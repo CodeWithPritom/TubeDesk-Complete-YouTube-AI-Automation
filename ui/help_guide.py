@@ -14,80 +14,66 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ui.theme import APP_NAME, APP_SUBTITLE
+from ui.theme import APP_NAME, APP_SUBTITLE, DARK, LIGHT, apply_windows_titlebar, style_dialog
 
-GUIDE_HTML = f"""
+def _build_guide_html(theme: str) -> str:
+    pal = LIGHT if theme == "light" else DARK
+    heading = "#1d1d1d" if theme == "light" else "#ffffff"
+    return f"""
 <html>
-<body style="font-family: 'Segoe UI'; color: #e8e8e8; font-size: 13px; line-height: 1.45;">
-<h2 style="color:#fff;">{APP_NAME} — How to use</h2>
-<p style="color:#b1b1b1;">{APP_SUBTITLE}. Connect your channel, personalize AI memory, process videos, then publish.</p>
+<body style="font-family: 'Segoe UI'; color: {pal['text']}; font-size: 13px; line-height: 1.5; background-color: {pal['bg_input']};">
+<h2 style="color:{heading};">{APP_NAME} — How to use</h2>
+<p style="color:{pal['text_secondary']};">{APP_SUBTITLE}. Personalize your channel, drop videos, and publish.</p>
 
-<h3 style="color:#1473e6;">1. Connect YouTube</h3>
+<h3 style="color:#1473e6;">1. Personalize your channel (Channel DNA)</h3>
 <ol>
-<li>Click <b>Connect</b> in the top bar (or Publish → Connect YouTube).</li>
-<li>Select your <code>client_secrets.json</code> if prompted, then complete Google OAuth in the browser.</li>
-<li>When connected, the top chip shows your real channel name and subscriber count.</li>
+<li>Open <b>Settings → Channel DNA</b> and enter your niche, language, and tone once.</li>
+<li>Click <b>Optimize Profile with AI</b> to generate reusable SEO positioning and pillars.</li>
 </ol>
 
-<h3 style="color:#1473e6;">2. Build Channel Memory (critical for personalization)</h3>
+<h3 style="color:#1473e6;">2. Connect AI (Optional for Captions &amp; Shorts)</h3>
 <ol>
-<li>Open the <b>Insights</b> workspace.</li>
-<li>Click <b>Refresh channel memory</b>.</li>
-<li>TubeDesk indexes your catalogue: entity, flavour/tone, topics, tags, title patterns, and SEO index terms.</li>
-<li>Memory is saved to <code>data/channel_memory.json</code> and used by SEO + AI agents automatically.</li>
-</ol>
-<p>Without a refreshed memory, AI may sound generic. Refresh after major content shifts or new series.</p>
-
-<h3 style="color:#1473e6;">3. Configure Settings</h3>
-<ol>
-<li>Open <b>Settings</b> from the left rail.</li>
-<li>Set Groq API keys, Whisper device/model/language, automation toggles, or TubeDesk Cloud API (`td_live_…`).</li>
-<li>Optional: intro merger path, thumbnail engine, character reference, ChatGPT/Gemini login.</li>
+<li>Click the top-bar <b>AI</b> pill to connect a free AI key (Groq / Gemini / OpenAI) or TubeDesk Cloud.</li>
+<li>Local captions (.srt / .vtt) and 9:16 Shorts always work free even without a key.</li>
 </ol>
 
-<h3 style="color:#1473e6;">4. Queue — process videos</h3>
+<h3 style="color:#1473e6;">3. Connect YouTube (Optional)</h3>
+<ol>
+<li>Click the channel switcher pill in the top bar → <b>Connect YouTube</b>.</li>
+<li>Work Offline (export ready folder), use 1-Click TubeDesk Cloud, or follow the 4-Step Google App guide.</li>
+</ol>
+
+<h3 style="color:#1473e6;">4. Queue — Process videos</h3>
 <ol>
 <li>Add files / folder, or drag-and-drop into Queue.</li>
-<li>Select videos, choose sort/filter if needed.</li>
-<li>Click <b>Start processing</b> (transcribe → SEO → bundle → thumbnail → optional intro).</li>
-<li>Watch the console for progress. Cancel anytime.</li>
+<li>Click <b>Start processing</b> (captions → SEO → ready folder → thumbnail).</li>
+<li>Expand <b>Activity Log</b> at the bottom anytime to inspect detailed progress.</li>
 </ol>
 
-<h3 style="color:#1473e6;">5. SEO — review deliverables</h3>
+<h3 style="color:#1473e6;">5. SEO — Review deliverables</h3>
 <ol>
-<li>Open <b>SEO</b>, pick a processed video.</li>
-<li>Edit title, description, tags, thumbnail prompt; copy or save to the bundle folder.</li>
+<li>Open <b>SEO</b>, pick a processed video, and fine-tune title, description, tags, and thumbnail prompt.</li>
+<li>Use <b>CTR Preview</b> to test how your title and thumbnail look in a real YouTube feed.</li>
 <li>Click <b>Send to Publish</b> when ready.</li>
 </ol>
 
-<h3 style="color:#1473e6;">6. Publish — upload &amp; schedule</h3>
+<h3 style="color:#1473e6;">6. Publish — Upload &amp; schedule</h3>
 <ol>
-<li>Load processed bundles or items sent from SEO.</li>
-<li>Set privacy (private / unlisted / public / scheduled), playlist, schedule time.</li>
-<li>Use <b>Auto-scheduler</b> for recurring release patterns.</li>
-<li>Click <b>Upload &amp; schedule</b>.</li>
+<li>Set privacy, playlist, and schedule time — or use <b>Auto-scheduler</b> for recurring release dates.</li>
+<li>Click <b>Upload &amp; Schedule</b> (or export a ready folder for YouTube Studio).</li>
 </ol>
 
 <h3 style="color:#1473e6;">7. Insights Portal</h3>
 <ol>
-<li>From Insights, open the local AI portal for deeper strategy, ideas, and scripts.</li>
-<li>Portal AI uses the same OAuth token and the same channel memory.</li>
-<li>Runs locally at <code>http://127.0.0.1:8000</code>.</li>
+<li>From Insights, open the local analytics portal for deeper strategy and video ideas.</li>
+<li>Runs strictly locally on <code>http://127.0.0.1:8000</code>.</li>
 </ol>
-
-<h3 style="color:#1473e6;">Recommended workflow</h3>
-<p><b>Connect → Refresh memory → Settings → Queue → SEO review → Publish → Insights for next ideas.</b></p>
-
-<h3 style="color:#1473e6;">Tips</h3>
-<ul>
-<li>Dark theme is default (creative-suite style). Toggle Light from the top bar.</li>
-<li>Keep Groq keys in Settings or <code>.env</code> — never share them.</li>
-<li>GPU Whisper (CUDA) is much faster; fall back to CPU if needed.</li>
-<li>If SEO feels off-brand, refresh channel memory first, then re-process.</li>
-</ul>
 </body>
 </html>
 """
+
+
+GUIDE_HTML = _build_guide_html("dark")
 
 
 def show_instructions_dialog(parent=None) -> None:
@@ -95,18 +81,19 @@ def show_instructions_dialog(parent=None) -> None:
     dialog.setWindowTitle(f"{APP_NAME} — Instructions")
     dialog.resize(720, 640)
     dialog.setMinimumSize(560, 480)
+    theme = style_dialog(dialog, parent)
 
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(16, 16, 16, 16)
     layout.setSpacing(12)
 
-    title = QLabel("Software guidelines")
+    title = QLabel("Quick guide")
     title.setStyleSheet("font-size: 16px; font-weight: 700;")
     layout.addWidget(title)
 
     browser = QTextBrowser()
     browser.setOpenExternalLinks(True)
-    browser.setHtml(GUIDE_HTML)
+    browser.setHtml(_build_guide_html(theme))
     layout.addWidget(browser, 1)
 
     row = QHBoxLayout()
@@ -118,4 +105,5 @@ def show_instructions_dialog(parent=None) -> None:
     row.addWidget(close_btn)
     layout.addLayout(row)
 
+    apply_windows_titlebar(dialog, theme != "light")
     dialog.exec()
