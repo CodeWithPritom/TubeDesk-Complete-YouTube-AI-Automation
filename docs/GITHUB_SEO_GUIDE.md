@@ -49,18 +49,18 @@ transcription
 creator-tools
 ```
 
-## GitHub Release `v0.7.0`
+## GitHub Release `v0.7.1`
 
 **Release title**
 
 ```
-TubeDesk v0.7.0 — Creator-First YouTube Automation Studio for Windows
+TubeDesk v0.7.1 — Global Creator-First YouTube Automation Studio for Windows
 ```
 
 **Tag**
 
 ```
-v0.7.0
+v0.7.1
 ```
 
 **Assets**
@@ -76,7 +76,7 @@ v0.7.0
 TubeDesk is an open-source YouTube automation studio for Windows.
 
 ### Highlights
-- Local faster-whisper GPU/CPU transcription, including Banglish and multilingual speech
+- Local faster-whisper GPU/CPU transcription across 99+ languages with compatibility guidance
 - AI YouTube SEO packages from Groq + your channel memory
 - YouTube thumbnail generator with Cloud / Pollinations / Pillow fallbacks
 - Batch upload, playlists, and scheduling

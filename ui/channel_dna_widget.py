@@ -162,7 +162,9 @@ class ChannelDNAWidget(QWidget):
 
         grid.addWidget(QLabel("Primary Language"), 1, 0)
         self.combo_language = QComboBox()
+        self.combo_language.setEditable(True)
         self.combo_language.addItems(DEFAULT_LANGUAGES)
+        self.combo_language.currentTextChanged.connect(self._update_language_hint)
         grid.addWidget(self.combo_language, 1, 1)
 
         grid.addWidget(QLabel("Voice / Tone"), 1, 2)
@@ -187,6 +189,12 @@ class ChannelDNAWidget(QWidget):
             "Jot rough notes about your channel, style, or a sample video — then click ✨ Optimize Profile with AI."
         )
         grid.addWidget(self.txt_rough_notes, 3, 1, 1, 3)
+
+        self.lbl_lang_compat = QLabel("")
+        self.lbl_lang_compat.setObjectName("statusLabel")
+        self.lbl_lang_compat.setWordWrap(True)
+        grid.addWidget(self.lbl_lang_compat, 4, 0, 1, 4)
+        self._update_language_hint()
 
         root.addWidget(form_card)
 
@@ -254,6 +262,22 @@ class ChannelDNAWidget(QWidget):
             "keyword_pillars": self.txt_pillars.text().strip(),
         }
 
+    def _update_language_hint(self, *_args) -> None:
+        if not hasattr(self, "lbl_lang_compat"):
+            return
+        from core.language_support import evaluate_whisper_compatibility, evaluate_llm_compatibility
+
+        lang = self.combo_language.currentText().strip() or "Auto-Detect"
+        settings = load_user_settings()
+        w_model = str(settings.get("whisper_model") or "medium")
+        creds = get_active_byo_credentials()
+        llm_model = creds.get("model") or ("cloud" if settings.get("execution_mode") == "cloud" else creds.get("provider") or "groq")
+        w = evaluate_whisper_compatibility(lang, w_model)
+        l = evaluate_llm_compatibility(lang, str(llm_model))
+        self.lbl_lang_compat.setText(
+            f"Language match — Whisper ({w_model}): {w['label']} · AI ({llm_model}): {l['label']}. {w['message']}"
+        )
+
     def reload_from_workspace(self) -> None:
         info = load_channel_dna()
         self._active_channel_id = info.get("channel_id") or ""
@@ -264,6 +288,9 @@ class ChannelDNAWidget(QWidget):
         lang = str(dna.get("primary_language") or "Auto-Detect")
         if self.combo_language.findText(lang) >= 0:
             self.combo_language.setCurrentText(lang)
+        else:
+            self.combo_language.setCurrentText(lang)
+        self._update_language_hint()
         tone = str(dna.get("voice_tone") or "Educational")
         if self.combo_tone.findText(tone) >= 0:
             self.combo_tone.setCurrentText(tone)

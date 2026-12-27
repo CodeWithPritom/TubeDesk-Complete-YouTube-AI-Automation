@@ -150,7 +150,8 @@ class AccountPlanCardAndBrandTests(unittest.TestCase):
         png = ROOT / "assets" / "tubedesk_icon.png"
         self.assertTrue(ico.is_file())
         self.assertTrue(png.is_file())
-        self.assertEqual(Image.open(png).size, (256, 256))
+        with Image.open(png) as img:
+            self.assertEqual(img.size, (256, 256))
 
         app = QApplication.instance() or QApplication(sys.argv)
         win = DesktopMainWindow()

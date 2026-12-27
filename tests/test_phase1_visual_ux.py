@@ -120,7 +120,7 @@ class Phase1VisualUXTests(unittest.TestCase):
             tbl = win.model_manager.table
             self.assertEqual(tbl.columnCount(), 5)
             headers = [tbl.horizontalHeaderItem(i).text() for i in range(tbl.columnCount())]
-            self.assertEqual(headers, ["Model", "Size", "Quality / Bangla", "Status", "Action"])
+            self.assertEqual(headers, ["Model", "Size", "Speed & Accuracy", "Status", "Action"])
             self.assertNotIn("Installed", headers)
             for r in range(tbl.rowCount()):
                 for c in range(tbl.columnCount()):

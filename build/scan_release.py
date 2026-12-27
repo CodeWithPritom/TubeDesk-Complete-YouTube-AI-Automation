@@ -40,6 +40,7 @@ FORBIDDEN_DIR_PARTS = {
     "tubedesk-cloud",
     ".chatgpt_browser_profile",
     ".gemini_browser_profile",
+    "browser_profiles",
 }
 
 SECRET_KEY_RE = re.compile(

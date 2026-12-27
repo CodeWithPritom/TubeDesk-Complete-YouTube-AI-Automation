@@ -219,8 +219,8 @@ QGroupBox {{
     background-color: {t['bg_elevated']};
     border: 1px solid {t['border']};
     border-radius: 4px;
-    margin-top: 12px;
-    padding-top: 16px;
+    margin-top: 16px;
+    padding-top: 20px;
     padding-bottom: 10px;
     padding-left: 10px;
     padding-right: 10px;
@@ -231,8 +231,9 @@ QGroupBox {{
 QGroupBox::title {{
     subcontrol-origin: margin;
     subcontrol-position: top left;
-    left: 8px;
-    padding: 1px 6px;
+    top: 2px;
+    left: 10px;
+    padding: 2px 6px;
     color: {t['text_secondary']};
     background-color: {t['bg_elevated']};
 }}

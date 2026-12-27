@@ -227,17 +227,36 @@ class ChannelMemoryStore:
             if len(index_terms) >= 30:
                 break
 
-        tag_clean_re = re.compile(r"[^A-Za-z0-9\u0980-\u09FF]")
+        tag_clean_re = re.compile(r"[^\w]", re.UNICODE)
         hashtags = []
         for t in index_terms[:12]:
             cleaned = tag_clean_re.sub("", t)
             if len(cleaned) > 2:
                 hashtags.append("#" + cleaned)
 
-        # ---- Language / flavour heuristics ----
-        bangla_hits = sum(1 for t in all_titles if re.search(r"[\u0980-\u09FF]|bangla|bengali", t, re.I))
-        primary_lang = "Bangla + English" if bangla_hits >= max(1, len(all_titles) // 4) else "English"
-        secondary = "English" if "Bangla" in primary_lang else ""
+        # ---- Global language / script detection ----
+        script_patterns = [
+            ("Bengali", r"[\u0980-\u09FF]"),
+            ("Hindi", r"[\u0900-\u097F]"),
+            ("Arabic", r"[\u0600-\u06FF]"),
+            ("Japanese", r"[\u3040-\u30FF]"),
+            ("Korean", r"[\uAC00-\uD7AF]"),
+            ("Chinese", r"[\u4E00-\u9FFF]"),
+            ("Cyrillic", r"[\u0400-\u04FF]"),
+        ]
+        detected_script = ""
+        threshold = max(1, len(all_titles) // 4)
+        for label, pat in script_patterns:
+            hits = sum(1 for t in all_titles if re.search(pat, t))
+            if hits >= threshold:
+                detected_script = label
+                break
+        if detected_script:
+            primary_lang = f"{detected_script} + English"
+            secondary = "English"
+        else:
+            primary_lang = "English"
+            secondary = ""
 
         pillars = self._infer_pillars(frequent_topics, description, keywords_raw)
         tone = self._infer_tone(description, all_titles)
@@ -375,8 +394,8 @@ class ChannelMemoryStore:
         patterns = []
         if any(re.search(r"explained|ব্যাখ্যা", t, re.I) for t in titles):
             patterns.append("Topic Explained / concept breakdown")
-        if any(re.search(r"bangla|bengali|বাংলা", t, re.I) for t in titles):
-            patterns.append("Language marker in title (Bangla)")
+        if any(re.search(r"[^\x00-\x7F]", t) for t in titles):
+            patterns.append("Multilingual script in title")
         if any(re.search(r"\d+\s*(min|minute|minutes)", t, re.I) for t in titles):
             patterns.append("Duration promise in title")
         if any("|" in t or ":" in t for t in titles):

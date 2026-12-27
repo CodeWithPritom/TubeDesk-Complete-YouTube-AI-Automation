@@ -120,7 +120,9 @@ class SetupWizard(QDialog):
         col_l = QVBoxLayout()
         col_l.addWidget(QLabel("Primary language"))
         self.combo_dna_lang = QComboBox()
+        self.combo_dna_lang.setEditable(True)
         self.combo_dna_lang.addItems(DEFAULT_LANGUAGES)
+        self.combo_dna_lang.currentTextChanged.connect(self._update_dna_lang_hint)
         col_l.addWidget(self.combo_dna_lang)
         row.addLayout(col_l)
 
@@ -131,6 +133,12 @@ class SetupWizard(QDialog):
         col_t.addWidget(self.combo_dna_tone)
         row.addLayout(col_t)
         layout.addLayout(row)
+
+        self.lbl_dna_lang_hint = QLabel("")
+        self.lbl_dna_lang_hint.setWordWrap(True)
+        self.lbl_dna_lang_hint.setStyleSheet("font-size: 11px; color: #8e8e8e;")
+        layout.addWidget(self.lbl_dna_lang_hint)
+        self._update_dna_lang_hint()
         layout.addStretch(1)
         return page
 
@@ -179,7 +187,7 @@ class SetupWizard(QDialog):
         layout.addWidget(self.lbl_dl)
         row = QHBoxLayout()
         self.btn_dl = QPushButton("Download recommended model")
-        self.btn_dl.setObjectName("primaryButton")
+        self.btn_dl.setObjectName("primaryBtn")
         self.btn_dl.clicked.connect(self._start_download)
         self.btn_dl_cancel = QPushButton("Cancel download")
         self.btn_dl_cancel.setEnabled(False)
@@ -226,6 +234,17 @@ class SetupWizard(QDialog):
         self._scan.failed.connect(lambda err: self.lbl_scan.setText(f"Scan failed: {err}"))
         self._scan.start()
 
+    def _update_dna_lang_hint(self, *_args) -> None:
+        if not hasattr(self, "lbl_dna_lang_hint"):
+            return
+        from core.language_support import evaluate_whisper_compatibility
+
+        lang = self.combo_dna_lang.currentText().strip() or "Auto-Detect"
+        rec = (self._specs or {}).get("recommendation") or {}
+        model = str(rec.get("whisper_model") or "medium")
+        info = evaluate_whisper_compatibility(lang, model)
+        self.lbl_dna_lang_hint.setText(f"Language tip: {info['message']}")
+
     def _on_scan(self, specs: dict) -> None:
         self._specs = specs
         rec = specs.get("recommendation") or {}
@@ -244,11 +263,27 @@ class SetupWizard(QDialog):
             self.radio_local.setChecked(True)
             self.lbl_mode_hint.setText(rec.get("reason") or "This PC can run local Whisper.")
         model = rec.get("whisper_model") or "small"
-        ready = "already installed" if model_is_installed(model) else "not installed yet"
-        self.lbl_model.setText(
-            f"Recommended local model: {model}  ({ready})\n"
-            f"{rec.get('device', 'cpu')} · {rec.get('compute_type', 'int8')}"
-        )
+        installed = model_is_installed(model)
+        speed_label = "GPU (Fast)" if rec.get("device") == "cuda" else "CPU (Compatible)"
+        if installed:
+            self.lbl_model.setText(
+                f"Recommended local model: {model}  ·  {speed_label}"
+            )
+            self.lbl_dl.setText("✓ Ready on this PC — no download needed")
+            self.lbl_dl.setStyleSheet("color: #2d9d78; font-weight: 600;")
+            self.dl_progress.setValue(100)
+            self.btn_dl.setEnabled(False)
+            self.btn_dl.setVisible(False)
+        else:
+            self.lbl_model.setText(
+                f"Recommended local model: {model} (not downloaded yet)  ·  {speed_label}"
+            )
+            self.lbl_dl.setText("Ready to download when you click below.")
+            self.lbl_dl.setStyleSheet("")
+            self.dl_progress.setValue(0)
+            self.btn_dl.setEnabled(True)
+            self.btn_dl.setVisible(True)
+        self._update_dna_lang_hint()
 
     def _sync_nav(self) -> None:
         idx = self.stack.currentIndex()

@@ -294,20 +294,18 @@ class ProcessingWorker(QThread):
             orig_idx = video.get("queue_index", idx)
             raw_title = Path(video_path).stem.replace("_", " ").replace("-", " ")
 
-            lang_arg = None
+            from core.language_support import normalize_language_code
+
+            norm_lang = normalize_language_code(self.language_choice)
+            lang_arg = norm_lang
             prompt_arg = None
 
-            if "Banglish" in self.language_choice or (
-                "Bangla" in self.language_choice and "English" not in self.language_choice
-            ):
-                lang_arg = "bn"
+            if norm_lang == "bn":
                 prompt_arg = f"{DEFAULT_BANGLA_ENGLISH_PROMPT} Topic: {raw_title}."
-            elif "English" in self.language_choice and "Bangla" not in self.language_choice:
-                lang_arg = "en"
+            elif norm_lang == "en":
                 prompt_arg = f"Clear spoken tutorial or commentary. Topic: {raw_title}."
-            elif "Auto-Detect" in self.language_choice:
-                lang_arg = None
-                prompt_arg = None
+            elif norm_lang is not None:
+                prompt_arg = f"Clear spoken video. Topic: {raw_title}."
 
             self.log_signal.emit(f"\n==================================================", "info")
             self.log_signal.emit(f"📹 Processing [{idx+1}/{total_videos}]: {file_name}", "info")
@@ -2899,10 +2897,13 @@ class DesktopMainWindow(QMainWindow):
         t_mode = t_card.current_mode() if t_card is not None else settings.get("thumbnail_mode", "browser")
         t_api_prov = t_card.current_api_provider() if t_card is not None else settings.get("thumbnail_api_provider", "cloud")
         t_local_backend = t_card.current_local_backend() if t_card is not None else settings.get("thumbnail_local_backend", "auto")
+        _selected_groq_model = str(
+            self.groq_model_combo.currentData() or self.groq_model_combo.currentText()
+        ).strip()
         effective_model = (
-            byo_creds.get("model") or self.groq_model_combo.currentText()
+            byo_creds.get("model") or _selected_groq_model
             if byo_provider == "ollama"
-            else self.groq_model_combo.currentText()
+            else _selected_groq_model
         )
 
         self.worker = ProcessingWorker(
@@ -3449,59 +3450,39 @@ class DesktopMainWindow(QMainWindow):
         self._refresh_engine_billing_ui()
 
     # ----------------------------------------------------------------------
-    # BROWSER LOGIN LAUNCHERS
+    # BROWSER LOGIN LAUNCHERS (Native Chrome/Edge — no automation flags)
     # ----------------------------------------------------------------------
-    def _launch_chatgpt_login(self):
-        """Launches a visible Chromium session with the persistent ChatGPT profile so the user can log in once."""
-        self._log("🌐 Launching ChatGPT login window...", "info")
-        from core.chatgpt_thumbnail import get_chatgpt_generator, _check_playwright, _playwright_unavailable_message
-        if not _check_playwright():
-            msg = _playwright_unavailable_message()
-            self._log(f"❌ {msg}", "error")
-            QMessageBox.information(self, "ChatGPT Browser Unavailable", msg)
+    def _launch_browser_provider_login(self, provider: str):
+        from core.browser_session import launch_native_login_browser
+
+        label = "Google Gemini" if provider == "gemini" else "ChatGPT"
+        self._log(f"Opening native browser for {label} sign-in...", "info")
+        ok, msg = launch_native_login_browser(provider)
+        if not ok:
+            self._log(f"Failed to launch {label} browser: {msg}", "error")
+            QMessageBox.warning(self, f"{label} Browser Unavailable", msg)
             return
-        try:
-            gen = get_chatgpt_generator(headless=False)
-            gen._ensure_browser()
-            gen._navigate_to_chatgpt()
-            QMessageBox.information(
-                self,
-                "ChatGPT Login Active",
-                "A browser window has opened for ChatGPT.\n\n"
-                "1. Please log into your ChatGPT account in the browser window.\n"
-                "2. Once logged in, your session is saved automatically.\n"
-                "3. You can close the browser window or leave it ready."
-            )
-            self._log("✅ ChatGPT login window opened. Please complete login in browser.", "success")
-        except Exception as e:
-            self._log(f"❌ Failed to launch ChatGPT login: {e}", "error")
-            QMessageBox.critical(self, "Browser Launch Error", f"Could not launch ChatGPT browser:\n{e}")
+        self._log(msg, "success")
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle(f"{label} Sign-In")
+        box.setText(
+            f"A clean browser window has opened for {label}.\n\n"
+            f"1. Sign in to your {label} account normally.\n"
+            f"2. Close that browser window when you finish signing in.\n"
+            f"3. Click 'Verify Session' in Settings → AI & Connections (or click below)."
+        )
+        btn_verify = box.addButton("Verify Session Now", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() == btn_verify and hasattr(self, "thumbnail_engine_card"):
+            self.thumbnail_engine_card.verify_provider_session(provider)
+
+    def _launch_chatgpt_login(self):
+        self._launch_browser_provider_login("chatgpt")
 
     def _launch_gemini_login(self):
-        """Launches a visible Chromium session with the persistent Gemini profile so the user can log in once."""
-        self._log("🌐 Launching Google Gemini login window...", "info")
-        from core.gemini_thumbnail import get_gemini_generator, _check_playwright, _playwright_unavailable_message
-        if not _check_playwright():
-            msg = _playwright_unavailable_message()
-            self._log(f"❌ {msg}", "error")
-            QMessageBox.information(self, "Gemini Browser Unavailable", msg)
-            return
-        try:
-            gen = get_gemini_generator(headless=False)
-            gen._ensure_browser()
-            gen._navigate_to_gemini()
-            QMessageBox.information(
-                self,
-                "Google Gemini Login Active",
-                "A browser window has opened for Google Gemini.\n\n"
-                "1. Please log into your Google Account in the browser window.\n"
-                "2. Once logged in, your session is saved automatically.\n"
-                "3. You can close the browser window or leave it ready."
-            )
-            self._log("✅ Gemini login window opened. Please complete login in browser.", "success")
-        except Exception as e:
-            self._log(f"❌ Failed to launch Gemini login: {e}", "error")
-            QMessageBox.critical(self, "Browser Launch Error", f"Could not launch Gemini browser:\n{e}")
+        self._launch_browser_provider_login("gemini")
 
     def _open_ai_portal(self):
         """Launches the FastAPI YouTube Intelligence Portal and opens it in default browser."""
@@ -3557,6 +3538,8 @@ class DesktopMainWindow(QMainWindow):
             self.upload_worker.cancel()
         if hasattr(self, "account_plan_card"):
             self.account_plan_card.shutdown_workers()
+        if hasattr(self, "thumbnail_engine_card"):
+            self.thumbnail_engine_card.shutdown_workers()
         if hasattr(self, "models_hub"):
             self.models_hub.shutdown_workers()
         mm = getattr(self, "model_manager", None)

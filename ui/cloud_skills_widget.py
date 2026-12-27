@@ -69,7 +69,7 @@ PREVIEW_SKILLS: List[Dict[str, Any]] = [
         "slug": "multi-lang-repurpose",
         "name": "Multi-Language Repurposer",
         "category": "repurpose",
-        "description": "Repurpose one video into Bangla, English, and Banglish packs.",
+        "description": "Repurpose one video into global multi-language title, description, and caption packs.",
         "credit_cost": 3,
     },
 ]

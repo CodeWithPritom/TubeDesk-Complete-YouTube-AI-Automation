@@ -51,7 +51,7 @@ class ModelManagerWidget(QWidget):
 
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
-            ["Model", "Size", "Quality / Bangla", "Status", "Action"]
+            ["Model", "Size", "Speed & Accuracy", "Status", "Action"]
         )
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -126,8 +126,8 @@ class ModelManagerWidget(QWidget):
                 status = "Not downloaded"
                 size = f"~{item['size_mb']} MB"
                 action_hint = "Select to download"
-            quality_bangla = f"{item['speed']} · {item['bangla']}"
-            values = [mid, size, quality_bangla, status, action_hint]
+            quality_text = f"{item['speed']} · {item.get('accuracy') or item.get('bangla', '')}"
+            values = [mid, size, quality_text, status, action_hint]
             for col, text in enumerate(values):
                 cell = QTableWidgetItem(text)
                 if col == 0:

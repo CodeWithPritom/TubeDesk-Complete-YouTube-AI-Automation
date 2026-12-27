@@ -38,6 +38,7 @@ MODEL_CATALOG: List[Dict[str, Any]] = [
         "min_ram_gb": 2,
         "min_vram_gb": 1,
         "speed": "Fastest",
+        "accuracy": "Basic (English-leaning)",
         "bangla": "Basic",
     },
     {
@@ -47,6 +48,7 @@ MODEL_CATALOG: List[Dict[str, Any]] = [
         "min_ram_gb": 4,
         "min_vram_gb": 1,
         "speed": "Fast",
+        "accuracy": "Fair (best for EN)",
         "bangla": "Fair",
     },
     {
@@ -56,6 +58,7 @@ MODEL_CATALOG: List[Dict[str, Any]] = [
         "min_ram_gb": 6,
         "min_vram_gb": 2,
         "speed": "Balanced",
+        "accuracy": "Good (EN/ES/FR/DE/PT)",
         "bangla": "Good",
     },
     {
@@ -64,7 +67,8 @@ MODEL_CATALOG: List[Dict[str, Any]] = [
         "size_mb": 1530,
         "min_ram_gb": 8,
         "min_vram_gb": 5,
-        "speed": "Slower",
+        "speed": "Moderate",
+        "accuracy": "Very good (multilingual)",
         "bangla": "Very good",
     },
     {
@@ -74,6 +78,7 @@ MODEL_CATALOG: List[Dict[str, Any]] = [
         "min_ram_gb": 8,
         "min_vram_gb": 6,
         "speed": "Fast for size",
+        "accuracy": "Excellent (99+ langs)",
         "bangla": "Excellent",
     },
 ]

@@ -820,7 +820,8 @@ def build_settings_workspace(win: Any) -> QWidget:
     ai_model_row = QHBoxLayout()
     ai_model_row.addWidget(QLabel("AI Model:"))
     win.groq_model_combo = QComboBox()
-    win.groq_model_combo.addItems([DEFAULT_GROQ_MODEL or "openai/gpt-oss-20b"])
+    _default_groq = DEFAULT_GROQ_MODEL or "openai/gpt-oss-20b"
+    win.groq_model_combo.addItem("Fast Cloud SEO (Default)", _default_groq)
     ai_model_row.addWidget(win.groq_model_combo, 1)
     groq_layout.addLayout(ai_model_row)
     win.local_byok_panel = groq_box
@@ -929,13 +930,9 @@ def build_settings_workspace(win: Any) -> QWidget:
     win.compute_combo.setCurrentIndex(max(0, _cmp_idx))
     wgrid.addWidget(win.compute_combo, 1, 1)
     wgrid.addWidget(QLabel("Language"), 1, 2)
+    from core.language_support import GLOBAL_LANGUAGES
     win.lang_combo = QComboBox()
-    win.lang_combo.addItems([
-        "Auto-Detect",
-        "Bangla + English (Banglish)",
-        "Bangla (bn)",
-        "English (en)",
-    ])
+    win.lang_combo.addItems(GLOBAL_LANGUAGES)
     saved_lang = _settings.get("whisper_language") or "Auto-Detect"
     if win.lang_combo.findText(saved_lang) >= 0:
         win.lang_combo.setCurrentText(saved_lang)

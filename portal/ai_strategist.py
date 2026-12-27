@@ -166,7 +166,7 @@ class AIStrategist:
             "- core_content_pillars: list of 3-4 content categories this channel naturally commands\n"
             "- competitor_landscape: object with:\n"
             "    - top_competitor_types: string describing typical channels in this niche\n"
-            "    - competitor_weaknesses: list of 3-4 points on where competitors fail (e.g., too boring, too long, lacking visual code traces, poor Bangla explanations)\n"
+            "    - competitor_weaknesses: list of 3-4 points on where competitors fail (e.g., too boring, too long, weak pacing, unclear explanations)\n"
             "    - your_winning_advantage: string on how this creator can outrank them and win student loyalty\n"
             "- recommended_video_series: list of 2-3 structured playlist blueprints, each with:\n"
             "    - series_title: Catchy series/playlist name\n"

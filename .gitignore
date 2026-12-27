@@ -51,6 +51,7 @@ ENV/
 # ── Browser automation profiles ──────────────────────────────────
 .chatgpt_browser_profile/
 .gemini_browser_profile/
+browser_profiles/
 .playwright/
 playwright-report/
 

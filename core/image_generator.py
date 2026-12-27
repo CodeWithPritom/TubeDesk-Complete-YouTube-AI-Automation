@@ -47,6 +47,7 @@ except ImportError:
 
 
 from core.app_paths import user_data_root
+from core.browser_session import PROFILE_LOCKED_MESSAGE, browser_profile_dir
 
 _CHARACTER_IMAGE_DIR = str(user_data_root() / "character")
 
@@ -494,7 +495,7 @@ def generate_ai_thumbnail(
         if HAS_CHATGPT_ENGINE and _chatgpt_playwright():
             # Primary Attempt 1
             if progress_callback:
-                progress_callback(0.05, "🤖 Attempting ChatGPT @createimage thumbnail generation (Attempt 1/2)...")
+                progress_callback(0.05, "🤖 Attempting ChatGPT thumbnail generation (Attempt 1/2)...")
 
             ok, result = generate_chatgpt_thumbnail(
                 seo_title=seo_title or "Educational Video",
@@ -508,13 +509,16 @@ def generate_ai_thumbnail(
             if ok and out_file and out_file.exists() and out_file.stat().st_size > 2000:
                 return True, result
 
+            if result == PROFILE_LOCKED_MESSAGE:
+                return False, result
+
             # Primary Attempt 2 (Auto-Retry after lock cleanup)
             if progress_callback:
                 progress_callback(0.08, f"⚠️ ChatGPT attempt 1 notice: {result}. Retrying ChatGPT in 4 seconds (Attempt 2/2)...")
 
             time.sleep(4.0)
             try:
-                profile_dir = str(user_data_root() / ".chatgpt_browser_profile")
+                profile_dir = str(browser_profile_dir("chatgpt"))
                 _cleanup_chatgpt_locks(profile_dir)
             except Exception:
                 pass
@@ -572,13 +576,16 @@ def generate_ai_thumbnail(
             if ok and out_file and out_file.exists() and out_file.stat().st_size > 2000:
                 return True, result
 
+            if result == PROFILE_LOCKED_MESSAGE:
+                return False, result
+
             # Primary Attempt 2 (Auto-Retry after lock cleanup)
             if progress_callback:
                 progress_callback(0.08, f"⚠️ Gemini attempt 1 notice: {result}. Retrying Gemini in 4 seconds (Attempt 2/2)...")
 
             time.sleep(4.0)
             try:
-                profile_dir = str(user_data_root() / ".gemini_browser_profile")
+                profile_dir = str(browser_profile_dir("gemini"))
                 _cleanup_gemini_locks(profile_dir)
             except Exception:
                 pass

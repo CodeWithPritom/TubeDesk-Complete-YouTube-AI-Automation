@@ -49,11 +49,19 @@ class ReleaseHygieneTests(unittest.TestCase):
             (dist / ".env.example").write_text("GROQ_API_KEY=\n", encoding="utf-8")
             (dist / "client_secrets.json").write_text("{}", encoding="utf-8")
             (dist / "leak.txt").write_text("token td_live_abcdefghijklmnopqrstuvwxyz\n", encoding="utf-8")
+            cookie_dir = dist / "browser_profiles" / "gemini" / "Default"
+            cookie_dir.mkdir(parents=True)
+            (cookie_dir / "Cookies").write_text("fake", encoding="utf-8")
             findings = scan_dist(dist, ROOT)
             reasons = {item[1] for item in findings}
             names = {item[0] for item in findings}
             self.assertTrue(any("client_secrets.json" in name for name in names))
+            self.assertTrue(any("browser_profiles" in name for name in names))
             self.assertTrue(any("secret-looking" in reason or "founder" in reason for reason in reasons))
+
+    def test_root_gitignore_excludes_browser_profiles(self):
+        text = (ROOT / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("browser_profiles/", text)
 
     def test_scanner_allows_clean_example_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:

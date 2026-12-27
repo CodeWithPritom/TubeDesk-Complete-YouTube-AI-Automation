@@ -325,13 +325,11 @@ class MultiChannelAndSecurityTests(unittest.TestCase):
             self.assertTrue((folder / "final_video.mp4").is_file())
 
     def test_first_run_language_default_is_autodetect(self):
-        from ui import views as views_mod
-        import inspect
+        from core.language_support import GLOBAL_LANGUAGES
 
-        src = inspect.getsource(views_mod.build_settings_workspace)
-        auto_at = src.find('"Auto-Detect"')
-        banglish_at = src.find("Banglish")
-        self.assertGreaterEqual(auto_at, 0)
+        auto_at = GLOBAL_LANGUAGES.index("Auto-Detect")
+        banglish_at = next(i for i, item in enumerate(GLOBAL_LANGUAGES) if "Banglish" in item)
+        self.assertEqual(auto_at, 0)
         self.assertGreater(banglish_at, auto_at)
         settings = load_user_settings()
         if "whisper_language" not in (json.loads(Path(ROOT / "data" / "user_settings.json").read_text(encoding="utf-8")) if (ROOT / "data" / "user_settings.json").is_file() else {}):

@@ -83,77 +83,87 @@ _BENGALI_RANGE = re.compile(r'[\u0980-\u09FF]')
 _LATIN_RANGE = re.compile(r'[A-Za-z]')
 
 
-def clean_transcript_script(text: str, target_language: str = "bn") -> str:
+def clean_transcript_script(text: str, target_language: str = "auto") -> str:
     """
-    Removes hallucinated non-target script characters from Whisper output.
-    
-    When target is Bengali ("bn"), only Bengali script (০৯৮০-০৯FF), Latin (A-Za-z),
-    digits, and common punctuation are preserved. All Telugu, Kannada, Tamil, Hindi,
-    Khmer, Thai, etc. characters are stripped.
-    
-    For English ("en"), only Latin + digits + punctuation are kept.
+    Removes hallucinated non-target script characters and repeating loops from Whisper output.
+
+    - When target is Bengali ("bn"), only Bengali script (U+0980-U+09FF), Latin, digits,
+      and common punctuation are preserved so Indic/CJK hallucinations are stripped.
+    - When target is English ("en"), non-ASCII script artifacts are stripped.
+    - For ALL other languages (Hindi, Arabic, Japanese, Korean, Chinese, Russian, Urdu,
+      Spanish, French, German, Auto-Detect, etc.), native Unicode scripts are preserved
+      intact while collapsing obvious repeating hallucination loops.
     """
     if not text or not isinstance(text, str):
         return ""
 
-    if target_language == "en":
-        # For English: strip ALL non-Latin script characters
+    lang = str(target_language or "auto").strip().lower()
+
+    if lang == "en":
         cleaned = re.sub(r'[^\x00-\x7F\s]', '', text)
         cleaned = re.sub(r'\s+', ' ', cleaned).strip()
         return cleaned
 
-    # For Bengali: strip garbage Indic/Asian scripts but keep Bengali + Latin + common
-    cleaned = _GARBAGE_SCRIPT_PATTERN.sub('', text)
-    
-    # Anti-Hallucination: Collapse repeating character loops (e.g. ররেররের -> রে, ববববব -> ব)
-    cleaned = re.sub(r'(.{1,4}?)\1{3,}', r'\1', cleaned)
-    
-    # Anti-Hallucination: Collapse repeating word loops (e.g. deadweight deadweight -> deadweight)
-    cleaned = re.sub(r'(\S+)(?:\s+\1){1,}', r'\1', cleaned)
-    
-    # Anti-Hallucination: Collapse repeating 2-word phrase loops
-    cleaned = re.sub(r'(\S+\s+\S+)(?:\s+\1){1,}', r'\1', cleaned)
-    
-    # Anti-Noise: Strip broken stacked Bengali vowel signs & isolated diacritics
-    cleaned = re.sub(r'[\u09BC\u09CD\u09C1\u09C2\u09C3\u09C7\u09C8\u09CB\u09CC]{2,}', '', cleaned)
-    cleaned = re.sub(r'(?:\s|^)[^\w\s]{1,2}(?:\s|$)', ' ', cleaned)
-    cleaned = re.sub(r'(?:\s|^)[ক-হ](?:\s|$)', ' ', cleaned)
+    if lang == "bn":
+        # For Bengali: strip hallucinated non-Bengali Indic/Asian scripts, keep Bengali + Latin
+        cleaned = _GARBAGE_SCRIPT_PATTERN.sub('', text)
+        cleaned = re.sub(r'(.{1,4}?)\1{3,}', r'\1', cleaned)
+        cleaned = re.sub(r'(\S+)(?:\s+\1){1,}', r'\1', cleaned)
+        cleaned = re.sub(r'(\S+\s+\S+)(?:\s+\1){1,}', r'\1', cleaned)
+        cleaned = re.sub(r'[\u09BC\u09CD\u09C1\u09C2\u09C3\u09C7\u09C8\u09CB\u09CC]{2,}', '', cleaned)
+        cleaned = re.sub(r'(?:\s|^)[^\w\s]{1,2}(?:\s|$)', ' ', cleaned)
+        cleaned = re.sub(r'(?:\s|^)[ক-হ](?:\s|$)', ' ', cleaned)
+        cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+        cleaned = re.sub(r'^[,.\-;:!?\s]+', '', cleaned)
+        cleaned = re.sub(r'[,.\-;:!?\s]+$', '', cleaned)
+        return cleaned.strip()
 
-    # Clean up leftover whitespace and punctuation artifacts
+    # Global languages & Auto-Detect: preserve ALL native scripts (Devanagari, Arabic, CJK,
+    # Hangul, Cyrillic, Latin with accents, etc.) and only collapse repeating loops.
+    cleaned = re.sub(r'(\S+)(?:\s+\1){2,}', r'\1', text)
+    cleaned = re.sub(r'(\S+\s+\S+)(?:\s+\1){2,}', r'\1', cleaned)
     cleaned = re.sub(r'\s+', ' ', cleaned).strip()
     cleaned = re.sub(r'^[,.\-;:!?\s]+', '', cleaned)
     cleaned = re.sub(r'[,.\-;:!?\s]+$', '', cleaned)
-    
     return cleaned.strip()
 
 
-def is_garbage_segment(text: str, target_language: str = "bn") -> bool:
+def is_garbage_segment(text: str, target_language: str = "auto") -> bool:
     """
     Heuristic check: returns True if a segment is mostly garbage/hallucination/pause noise.
     """
     if not text or len(text.strip()) < 2:
         return True
 
-    cleaned = clean_transcript_script(text, target_language)
-    if len(cleaned) < 3:
+    lang = str(target_language or "auto").strip().lower()
+    cleaned = clean_transcript_script(text, lang)
+    if len(cleaned) < 2:
         return True
 
-    # Count real letters
-    meaningful_letters = len(re.findall(r'[\u0985-\u09B9\u09CE\u09DC-\u09DFA-Za-z0-9]', cleaned))
-    if meaningful_letters < 3:
-        return True
-
-    # Check if it's just repeated characters or noise
-    unique_chars = set(cleaned.replace(" ", ""))
-    if len(unique_chars) < 3 and len(cleaned) > 8:
-        return True
-
-    # For Bengali: must have SOME Bengali OR Latin content after cleaning
-    if target_language == "bn":
+    # Count real letters across all Unicode scripts
+    if lang == "bn":
+        if len(cleaned) < 3:
+            return True
+        meaningful_letters = len(re.findall(r'[\u0985-\u09B9\u09CE\u09DC-\u09DFA-Za-z0-9]', cleaned))
+        if meaningful_letters < 3:
+            return True
+        unique_chars = set(cleaned.replace(" ", ""))
+        if len(unique_chars) < 3 and len(cleaned) > 8:
+            return True
         has_bengali = bool(_BENGALI_RANGE.search(cleaned))
         has_latin = bool(_LATIN_RANGE.search(cleaned))
         if not has_bengali and not has_latin:
             return True
+        return False
+
+    meaningful_letters = sum(1 for ch in cleaned if ch.isalnum())
+    min_letters = 2 if lang in ("zh", "ja", "ko") else 3
+    if meaningful_letters < min_letters:
+        return True
+
+    unique_chars = set(cleaned.replace(" ", ""))
+    if len(unique_chars) < 3 and len(cleaned) > 8:
+        return True
 
     return False
 
@@ -246,7 +256,7 @@ class VideoTranscriber:
         self,
         video_path: str,
         beam_size: int = 5,
-        language: Optional[str] = "bn",
+        language: Optional[str] = None,
         initial_prompt: Optional[str] = None,
         progress_callback: Optional[Callable[[float, str], None]] = None,
         check_cancel: Optional[Callable[[], bool]] = None,
@@ -287,7 +297,7 @@ class VideoTranscriber:
 
         total_duration = info.duration if info.duration > 0 else 1.0
         detected_language = info.language
-        effective_lang = lang_param or detected_language or "bn"
+        effective_lang = lang_param or detected_language or "auto"
 
         segments_list = []
         full_text_parts = []
@@ -349,7 +359,7 @@ class VideoTranscriber:
             "segments": segments_list,
             "timestamped_text": timestamped_text,
             "duration": total_duration,
-            "language": detected_language or language or "bn",
+            "language": detected_language or language or "auto",
             "device_used": self.device,
             "garbage_segments_filtered": garbage_count,
         }

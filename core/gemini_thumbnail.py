@@ -39,8 +39,17 @@ def _playwright_unavailable_message() -> str:
 
 
 from core.app_paths import user_data_root
+from core.browser_session import (
+    BrowserProfileLockedError,
+    PROFILE_LOCKED_MESSAGE,
+    apply_stealth_init_script,
+    browser_profile_dir as _default_browser_profile_dir,
+    check_gemini_authenticated,
+    ensure_profile_unlocked,
+    mark_session_verified,
+    stealth_launch_kwargs,
+)
 
-_GEMINI_PROFILE_DIR = str(user_data_root() / ".gemini_browser_profile")
 _CHARACTER_IMAGE_DIR = str(user_data_root() / "character")
 
 
@@ -76,32 +85,8 @@ def _find_character_image() -> Optional[str]:
 
 
 def _cleanup_profile_locks(profile_dir: str):
-    """Kills orphaned browser processes locking the profile and removes stale lockfiles."""
-    try:
-        import psutil
-        abs_profile = str(Path(profile_dir).resolve()).lower()
-        for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
-            try:
-                name = (proc.info['name'] or '').lower()
-                if 'chrome' in name or 'chromium' in name or 'playwright' in name:
-                    cmdline = ' '.join(proc.info.get('cmdline') or []).lower()
-                    if abs_profile in cmdline:
-                        proc.kill()
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
-        time.sleep(0.5)
-    except Exception:
-        pass
-
-    p = Path(profile_dir)
-    if p.exists():
-        for lf in ["SingletonLock", "SingletonCookie", "SingletonSocket", "lockfile"]:
-            f = p / lf
-            try:
-                if f.exists():
-                    f.unlink()
-            except Exception:
-                pass
+    """Ensure the persistent profile is not held by an open sign-in window, then clear stale locks."""
+    ensure_profile_unlocked(profile_dir)
 
 
 class GeminiThumbnailGenerator:
@@ -112,7 +97,7 @@ class GeminiThumbnailGenerator:
         headless: bool = False,
     ):
         self.character_image_path = character_image_path or _find_character_image()
-        self.profile_dir = browser_profile_dir or _GEMINI_PROFILE_DIR
+        self.profile_dir = browser_profile_dir or str(_default_browser_profile_dir("gemini"))
         self.headless = headless
         self._browser = None
         self._context = None
@@ -136,16 +121,7 @@ class GeminiThumbnailGenerator:
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
         
-        launch_kwargs = dict(
-            user_data_dir=self.profile_dir,
-            headless=self.headless,
-            viewport={"width": 1366, "height": 900},
-            args=[
-                "--disable-blink-features=AutomationControlled",
-                "--no-sandbox",
-            ],
-            ignore_default_args=["--enable-automation"],
-        )
+        launch_kwargs = stealth_launch_kwargs(self.profile_dir, headless=self.headless)
 
         def _launch_with_channel_fallback():
             last_err = None
@@ -164,12 +140,12 @@ class GeminiThumbnailGenerator:
         try:
             self._context = _launch_with_channel_fallback()
         except Exception as e:
-            if "Opening in existing browser session" in str(e) or "already in use" in str(e):
-                _cleanup_profile_locks(self.profile_dir)
-                time.sleep(1)
-                self._context = _launch_with_channel_fallback()
-            else:
-                raise e
+            msg_low = str(e).lower()
+            if "opening in existing browser session" in msg_low or "already in use" in msg_low or "targetclosederror" in msg_low:
+                raise BrowserProfileLockedError(PROFILE_LOCKED_MESSAGE) from e
+            raise e
+
+        apply_stealth_init_script(self._context)
         
         if self._context.pages:
             self._page = self._context.pages[0]
@@ -185,16 +161,7 @@ class GeminiThumbnailGenerator:
         time.sleep(3)
 
     def _is_logged_in(self) -> bool:
-        try:
-            textarea = self._page.query_selector('div.ql-editor, textarea, rich-textarea, input[type="text"]')
-            if textarea:
-                sign_in_btn = self._page.query_selector('a[href*="ServiceLogin"], button:has-text("Sign in")')
-                if sign_in_btn and sign_in_btn.is_visible():
-                    return False
-                return True
-            return False
-        except Exception:
-            return False
+        return check_gemini_authenticated(self._page)
 
     def _is_image_attached_in_gemini(self) -> bool:
         """Verifies if an image attachment chip / card is rendered in Gemini's prompt container."""
@@ -323,19 +290,6 @@ class GeminiThumbnailGenerator:
     def _wait_and_download_image(
         self,
         output_path: str,
-        timeout_seconds: int = 180,
-        progress_callback: Optional[Callable[[float, str], None]] = None
-    ) -> bool:
-        """
-        Waits specifically for Gemini's MODEL RESPONSE (Assistant output),
-        ignoring user upload previews, and extracts the AI generated image.
-        """
-        start = time.time()
-        out_file = Path(output_path)
-        out_file.parent.mkdir(parents=True, exist_ok=True)
-    def _wait_and_download_image(
-        self,
-        output_path: str,
         timeout_seconds: int = 240,
         progress_callback: Optional[Callable[[float, str], None]] = None
     ) -> bool:
@@ -379,9 +333,10 @@ class GeminiThumbnailGenerator:
                         return { status: 'error', reason: respText.slice(0, 120) };
                     }
 
-                    // Find large generated images INSIDE this assistant model response
-                    const responseImgs = Array.from(lastResponse.querySelectorAll('img')).filter(img => {
-                        // Strict check: must NOT be inside user query or attachment container
+                    // Find large generated images INSIDE this assistant model response (prioritizing generated-image / single-image)
+                    const responseImgs = Array.from(lastResponse.querySelectorAll(
+                        'generated-image img, single-image img, model-response img[src*="googleusercontent"], img'
+                    )).filter(img => {
                         if (img.closest('user-query') || img.closest('.user-query') || img.closest('.attachment-preview') || img.closest('rich-textarea')) {
                             return false;
                         }
@@ -627,6 +582,7 @@ class GeminiThumbnailGenerator:
         output_path: str,
         character_image_path: Optional[str] = None,
         progress_callback: Optional[Callable[[float, str], None]] = None,
+        on_login_required: Optional[Callable[[str], bool]] = None,
     ) -> Tuple[bool, str]:
         if not _check_playwright():
             return False, _playwright_unavailable_message()
@@ -644,15 +600,22 @@ class GeminiThumbnailGenerator:
             self._navigate_to_gemini()
 
             if not self._is_logged_in():
-                if progress_callback:
-                    progress_callback(0.08, "⚠️ Gemini login required. Please click 'Login to Gemini' in sidebar...")
-                for _ in range(24):
-                    time.sleep(5)
-                    if self._is_logged_in():
-                        break
-                else:
-                    return False, "Gemini is not logged in. Please click the '🔑 Login to Gemini' button in the sidebar first."
+                mark_session_verified("gemini", False, "Login wall encountered during thumbnail run.")
+                if on_login_required is not None:
+                    resumed = on_login_required("gemini")
+                    if resumed:
+                        self._navigate_to_gemini()
+                if not self._is_logged_in():
+                    if progress_callback:
+                        progress_callback(0.08, "Gemini sign-in required. Please sign in in Settings → AI & Connections.")
+                    for _ in range(18):
+                        time.sleep(3)
+                        if self._is_logged_in():
+                            break
+                    else:
+                        return False, "Gemini sign-in required. Please click 'Sign in to Gemini' first."
 
+            mark_session_verified("gemini", True, "Verified during thumbnail run.")
             if progress_callback:
                 progress_callback(0.12, "✅ Gemini session active")
 
@@ -680,27 +643,31 @@ class GeminiThumbnailGenerator:
             clean_prompt = re.sub(r'--\w+\s+[^\s]+', '', thumbnail_prompt)
             clean_prompt = re.sub(r'--\w+', '', clean_prompt).strip()
 
-            char_file_desc = Path(self.character_image_path).name if (self.character_image_path and os.path.exists(self.character_image_path)) else "cartoon character presenter"
+            style_hint = ""
+            try:
+                from core.channel_dna import load_channel_dna
+
+                dna = (load_channel_dna().get("dna") or {})
+                style_hint = str(dna.get("thumbnail_style") or "").strip()
+            except Exception:
+                style_hint = ""
 
             gemini_prompt = (
                 f"Generate a professional, high-CTR YouTube thumbnail image in exact 16:9 widescreen aspect ratio (1280x720) "
                 f'for the video titled "{seo_title}".\n\n'
             )
-            
+
             if attached:
+                char_file_desc = Path(self.character_image_path).name if self.character_image_path else "reference image"
                 gemini_prompt += (
-                    f"CRITICAL CHARACTER REQUIREMENT: I have attached my cartoon character avatar image ('{char_file_desc}'). "
-                    f"You MUST render this EXACT cartoon character as the main presenter standing on the side of the thumbnail, "
-                    f"pointing enthusiastically at the board/presentation with identical hair, face, and clothing.\n\n"
+                    f"REFERENCE SUBJECT REQUIREMENT: Use the attached reference image ('{char_file_desc}') "
+                    f"as the main presenter/subject with matching likeness, wardrobe, and expression.\n\n"
                 )
-            else:
-                gemini_prompt += (
-                    f"Include a friendly cartoon presenter character standing on the side pointing at the diagram.\n\n"
-                )
-            
+
+            style_line = style_hint or "High contrast, vibrant studio lighting, crisp composition, bold minimal focal subject, clean professional YouTube thumbnail."
             gemini_prompt += (
                 f"Visual Scene: {clean_prompt}.\n\n"
-                f"Style: High contrast, vibrant studio lighting, crisp chalkboard/screen diagram with clear topic graphics, 8k resolution, professional educational YouTube thumbnail."
+                f"Style: {style_line}"
             )
 
             if progress_callback:
@@ -726,6 +693,8 @@ class GeminiThumbnailGenerator:
             else:
                 return False, "Gemini thumbnail generation timed out or could not be downloaded."
 
+        except BrowserProfileLockedError as e:
+            return False, str(e)
         except Exception as e:
             return False, f"Gemini thumbnail generation failed: {str(e)}"
 

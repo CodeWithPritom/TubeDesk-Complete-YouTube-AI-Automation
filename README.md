@@ -30,7 +30,7 @@ This repository is the **open-source creator studio** desktop app (`tubedesk-des
 - **Local Whisper GPU** — faster-whisper with CUDA when available; CPU fallback
 - **AI YouTube SEO** — title, description + chapters, tags, thumbnail prompt from Groq + channel memory
 - **YouTube thumbnail generator** — ChatGPT / Gemini on source installs → Pollinations → branded fallback. Frozen exe uses Cloud / Pollinations / Pillow
-- **Banglish / multilingual transcription** — Bangla, English, and mixed speech with Whisper language detection
+- **Global multilingual transcription** — Auto-Detect and 99+ world languages with Whisper language-compatibility guidance
 - **Intro merger** — trigger-phrase detect + NVENC/ffmpeg merge
 - **Insights portal** — local FastAPI SPA at `http://127.0.0.1:8000`
 - **Cloud Creator Skills** — Viral SEO Pack, Retention Hook Doctor, Shorts Clip Finder, and more with a Cloud Key
@@ -104,8 +104,8 @@ Yes. Local / BYOK is free and open-source. Whisper can run on CPU; CUDA is faste
 **How is TubeDesk different from vidIQ or TubeBuddy?**  
 Those products are mainly browser extensions. TubeDesk is a Windows studio that transcribes locally, writes SEO packages, generates thumbnails, and uploads or schedules from your machine.
 
-**Does it support Bangla/Banglish and multilingual videos?**  
-Yes. Local Whisper and Cloud transcription handle Bangla, Banglish, English, and other languages.
+**Does it support multiple languages?**  
+Yes. Local Whisper and Cloud transcription support 99+ languages globally (English, Spanish, French, German, Portuguese, Hindi, Bengali, Arabic, Japanese, Korean, Chinese, Indonesian, Russian, Turkish, Urdu, and more).
 
 **Are my YouTube OAuth tokens private?**  
 On Local / BYOK, tokens stay on your PC. TubeDesk never invents a channel brand.

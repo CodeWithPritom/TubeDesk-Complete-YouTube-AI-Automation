@@ -240,7 +240,7 @@ class ModelsHubView(QWidget):
         _row("ffmpeg", "FFmpeg (Media Engine)")
         _row("gpu", "GPU & CUDA")
         _row("ollama", "Ollama (Local LLM Engine)", "Download Ollama", self._on_ollama_dep_action)
-        _row("browser", "Browser (Chrome / Edge)", "Download Chrome", lambda: webbrowser.open(CHROME_DOWNLOAD_URL))
+        _row("browser", "Browser (Chrome / Edge)", "Download Chrome", self._on_browser_dep_action)
         _row("local_image", "Local Image Engine", "Setup Guide", lambda: webbrowser.open(COMFYUI_GUIDE_URL))
         return box
 
@@ -320,7 +320,13 @@ class ModelsHubView(QWidget):
         self.tbl_ollama.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_ollama.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.tbl_ollama.setMinimumHeight(160)
+        self.tbl_ollama.itemSelectionChanged.connect(self._sync_ollama_row_buttons)
         lay.addWidget(self.tbl_ollama)
+
+        self.lbl_ollama_lang_hint = QLabel("")
+        self.lbl_ollama_lang_hint.setObjectName("statusLabel")
+        self.lbl_ollama_lang_hint.setWordWrap(True)
+        lay.addWidget(self.lbl_ollama_lang_hint)
 
         actions = QHBoxLayout()
         self.btn_pull_ollama = QPushButton("Download Model")
@@ -379,9 +385,15 @@ class ModelsHubView(QWidget):
     def _build_whisper_card(self) -> QGroupBox:
         box = QGroupBox("D. Local Audio Models (Whisper)")
         lay = QVBoxLayout(box)
+        self.lbl_whisper_lang_hint = QLabel("")
+        self.lbl_whisper_lang_hint.setObjectName("statusLabel")
+        self.lbl_whisper_lang_hint.setWordWrap(True)
+        lay.addWidget(self.lbl_whisper_lang_hint)
         self.model_manager = ModelManagerWidget(self.win)
         self.win.model_manager = self.model_manager
+        self.model_manager.table.itemSelectionChanged.connect(self._update_whisper_lang_hint)
         lay.addWidget(self.model_manager)
+        self._update_whisper_lang_hint()
         return box
 
     # ── Live updates & actions ───────────────────────────────────
@@ -466,6 +478,87 @@ class ModelsHubView(QWidget):
             obtn.setText("Download Ollama")
             obtn.setVisible(True)
 
+        # Honest two-part browser status & button label
+        browser = self._deps.get("browser") or {}
+        brow_row = self._dep_rows["browser"]
+        try:
+            from core.browser_session import get_session_status
+
+            g = get_session_status("gemini")
+            c = get_session_status("chatgpt")
+            session_summary = f"Gemini: {g['label']} · ChatGPT: {c['label']}"
+            both_base = str(browser.get("detail") or "")
+            if browser.get("ready"):
+                brow_row["detail"].setText(f"{both_base} — {session_summary}")
+                brow_row["btn"].setText("Check / Sign In")
+                if not g["signed_in"] and not c["signed_in"]:
+                    brow_row["status"].setText("Sign-in Req.")
+                    brow_row["status"].setStyleSheet(f"font-weight: 600; color: {Tokens.warning};")
+            else:
+                brow_row["btn"].setText("Download Chrome")
+        except Exception:
+            pass
+
+    def _on_browser_dep_action(self) -> None:
+        browser = self._deps.get("browser") or {}
+        if browser.get("ready"):
+            if hasattr(self.win, "_switch_workspace"):
+                self.win._switch_workspace("settings")
+            if hasattr(self.win, "settings_tabs"):
+                self.win.settings_tabs.setCurrentIndex(1)
+        else:
+            webbrowser.open(CHROME_DOWNLOAD_URL)
+
+    def _is_ollama_model_installed(self, name: str) -> bool:
+        installed_names = {m.get("name", "") for m in self._ollama_installed}
+        return name in installed_names
+
+    def _sync_ollama_row_buttons(self) -> None:
+        name = self._selected_ollama_name()
+        is_inst = self._is_ollama_model_installed(name)
+        pulling = bool(self._pull_worker and self._pull_worker.isRunning())
+        if hasattr(self, "btn_pull_ollama"):
+            self.btn_pull_ollama.setEnabled(not is_inst and not pulling)
+        if hasattr(self, "btn_use_ollama"):
+            self.btn_use_ollama.setEnabled(is_inst)
+        if hasattr(self, "btn_warm_ollama"):
+            self.btn_warm_ollama.setEnabled(is_inst)
+        if hasattr(self, "btn_delete_ollama"):
+            self.btn_delete_ollama.setEnabled(is_inst)
+        self._update_ollama_lang_hint(name)
+
+    def _active_language_label(self) -> str:
+        combo = getattr(self.win, "lang_combo", None)
+        if combo is not None:
+            return str(combo.currentText() or "Auto-Detect")
+        from core.user_settings import load_user_settings
+
+        return str(load_user_settings().get("whisper_language") or "Auto-Detect")
+
+    def _update_ollama_lang_hint(self, model_name: Optional[str] = None) -> None:
+        if not hasattr(self, "lbl_ollama_lang_hint"):
+            return
+        from core.language_support import evaluate_llm_compatibility
+
+        lang = self._active_language_label()
+        target = model_name or self._selected_ollama_name()
+        info = evaluate_llm_compatibility(lang, target)
+        self.lbl_ollama_lang_hint.setText(
+            f"Language compatibility ({lang}) — {target}: {info['label']}. {info['message']}"
+        )
+
+    def _update_whisper_lang_hint(self) -> None:
+        if not hasattr(self, "lbl_whisper_lang_hint") or not hasattr(self, "model_manager"):
+            return
+        from core.language_support import evaluate_whisper_compatibility
+
+        lang = self._active_language_label()
+        model_id = self.model_manager.selected_model_id()
+        info = evaluate_whisper_compatibility(lang, model_id)
+        self.lbl_whisper_lang_hint.setText(
+            f"Language compatibility ({lang}) — {model_id}: {info['label']}. {info['message']}"
+        )
+
     def _populate_ollama_table(self) -> None:
         installed_names = {m.get("name", "") for m in self._ollama_installed}
         self.tbl_ollama.setRowCount(len(CURATED_OLLAMA_MODELS))
@@ -487,6 +580,7 @@ class ModelsHubView(QWidget):
                 self.tbl_ollama.setItem(row, col, cell)
         if self.tbl_ollama.rowCount() and self.tbl_ollama.currentRow() < 0:
             self.tbl_ollama.selectRow(0)
+        self._sync_ollama_row_buttons()
 
     def _sync_custom_ollama_combo(self) -> None:
         current = self.combo_custom_ollama.currentText().strip()

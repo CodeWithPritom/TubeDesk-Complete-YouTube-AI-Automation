@@ -30,6 +30,7 @@ from core.channel_workspace import (
     save_meta,
 )
 from core.context_guard import build_guarded_user_prompt
+from core.language_support import GLOBAL_LANGUAGES
 
 DEFAULT_VOICE_TONES: List[str] = [
     "Educational",
@@ -40,15 +41,7 @@ DEFAULT_VOICE_TONES: List[str] = [
     "Conversational",
 ]
 
-DEFAULT_LANGUAGES: List[str] = [
-    "Auto-Detect",
-    "English",
-    "Bangla + English (Banglish)",
-    "Bangla",
-    "Hindi",
-    "Spanish",
-    "Other",
-]
+DEFAULT_LANGUAGES: List[str] = list(GLOBAL_LANGUAGES)
 
 OPTIMIZE_PROFILE_SYSTEM_PROMPT = """You are a senior YouTube channel strategist.
 Turn the creator's rough channel notes into a crisp, reusable Channel DNA profile.
