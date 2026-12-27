@@ -133,6 +133,29 @@ def normalize_language_code(label_or_code: Optional[str]) -> Optional[str]:
     return None
 
 
+def resolve_transcription_language(
+    explicit_choice: Optional[str] = None,
+    *,
+    channel_dna_language: Optional[str] = None,
+    root=None,
+) -> Optional[str]:
+    """Resolve Whisper ISO-639-1 code: explicit UI choice > Channel DNA primary_language > None."""
+    explicit_code = normalize_language_code(explicit_choice)
+    if explicit_code is not None:
+        return explicit_code
+
+    dna_lang = channel_dna_language
+    if dna_lang is None:
+        try:
+            from core.channel_dna import load_channel_dna
+
+            dna = (load_channel_dna(root=root) or {}).get("dna") or {}
+            dna_lang = str(dna.get("primary_language") or "")
+        except Exception:
+            dna_lang = ""
+    return normalize_language_code(dna_lang)
+
+
 def _display_name(code: Optional[str]) -> str:
     if not code:
         return "Auto-Detect"

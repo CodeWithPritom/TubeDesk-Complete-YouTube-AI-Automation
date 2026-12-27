@@ -432,6 +432,7 @@ class TubeDeskCloudClient:
         self.timeout = timeout
         self._last_status: Optional[Dict[str, Any]] = None
         self._last_credits_charged: Optional[int] = None
+        self._last_credits_remaining: Optional[int] = None
         self._skills_cache: Optional[Dict[str, Any]] = None
 
     def _headers(self, job_title: Optional[str] = None) -> Dict[str, str]:
@@ -652,11 +653,14 @@ class TubeDeskCloudClient:
         chunk_count: int,
         offset_seconds: float,
     ) -> Dict[str, Any]:
+        from core.language_support import normalize_language_code
+
         mime = "audio/mpeg" if audio_path.endswith(".mp3") else "audio/opus"
         filename = Path(audio_path).name
         audio_bytes = Path(audio_path).read_bytes()
+        iso_lang = normalize_language_code(language)
         data = {
-            "language": language or "",
+            "language": iso_lang or "",
             "job_title": job_title,
             "chunk_index": str(chunk_index),
             "chunk_count": str(chunk_count),
@@ -830,10 +834,38 @@ class TubeDeskCloudClient:
                     remaining_hdr = str(payload.get("credits_remaining"))
             else:
                 raw = resp.content
+            if remaining_hdr is not None:
+                try:
+                    self._last_credits_remaining = int(remaining_hdr)
+                except (TypeError, ValueError):
+                    self._last_credits_remaining = None
             if not raw or len(raw) < 500:
                 raise CloudAPIError("Cloud thumbnail was empty.", code="bad_response")
-            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-            Path(output_path).write_bytes(raw)
+            out_file = Path(output_path)
+            out_file.parent.mkdir(parents=True, exist_ok=True)
+            out_file.write_bytes(raw)
+            # Center-crop near-square outputs (e.g. Cloudflare FLUX 1024x1024) to crisp 16:9 1280x720.
+            try:
+                from PIL import Image
+
+                with Image.open(out_file) as img:
+                    w, h = img.size
+                    target_ratio = 16.0 / 9.0
+                    if w >= 512 and h > 0 and abs((w / h) - target_ratio) > 0.12:
+                        cur_ratio = w / h
+                        rgb = img.convert("RGB")
+                        if cur_ratio < target_ratio:
+                            crop_h = max(1, int(round(w / target_ratio)))
+                            top = max(0, (h - crop_h) // 2)
+                            rgb = rgb.crop((0, top, w, top + crop_h))
+                        else:
+                            crop_w = max(1, int(round(h * target_ratio)))
+                            left = max(0, (w - crop_w) // 2)
+                            rgb = rgb.crop((left, 0, left + crop_w, h))
+                        rgb = rgb.resize((1280, 720), Image.Resampling.LANCZOS)
+                        rgb.save(str(out_file), format="JPEG", quality=95)
+            except Exception:
+                pass
             if progress_callback:
                 progress_callback(1.0, "Cloud thumbnail saved")
             return True, output_path
@@ -1007,6 +1039,10 @@ class TubeDeskCloudClient:
     @property
     def last_credits_charged(self) -> Optional[int]:
         return self._last_credits_charged
+
+    @property
+    def last_credits_remaining(self) -> Optional[int]:
+        return self._last_credits_remaining
 
 
 def _compact_memory(memory: Optional[Dict[str, Any]]) -> Dict[str, Any]:

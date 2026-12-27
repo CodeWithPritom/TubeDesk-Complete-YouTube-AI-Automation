@@ -50,12 +50,15 @@ def transcribe_for_mode(
     transcriber: Optional[VideoTranscriber] = None,
 ) -> Tuple[Dict[str, Any], Optional[VideoTranscriber]]:
     """Returns (transcript_result, local_transcriber_or_None)."""
+    from core.language_support import normalize_language_code
+
+    norm_lang = normalize_language_code(language)
     resolved = resolve_mode(mode)
     if resolved == EXECUTION_MODE_CLOUD:
         client = TubeDeskCloudClient(api_key=tubedesk_api_key, base_url=cloud_url)
         result = client.transcribe(
             video_path,
-            language=language,
+            language=norm_lang,
             job_title=Path(video_path).name,
             progress_callback=progress_callback,
         )
@@ -71,7 +74,7 @@ def transcribe_for_mode(
         local.load_model(progress_callback=progress_callback)
     result = local.transcribe(
         video_path=video_path,
-        language=language,
+        language=norm_lang,
         initial_prompt=initial_prompt,
         progress_callback=progress_callback,
         check_cancel=check_cancel,
@@ -175,22 +178,27 @@ def generate_thumbnail_for_mode(
             progress_callback=progress_callback,
         )
 
+    api_prov = str(thumbnail_api_provider or settings.get("thumbnail_api_provider") or "cloud").lower()
+    use_cloud_thumbnail = (
+        (resolved == EXECUTION_MODE_CLOUD and not (t_mode == "api" and api_prov not in ("", "cloud")))
+        or (t_mode == "api" and api_prov == "cloud")
+    )
+    if use_cloud_thumbnail:
+        client = TubeDeskCloudClient(api_key=tubedesk_api_key, base_url=cloud_url)
+        ok, path = client.generate_thumbnail(
+            prompt=thumbnail_prompt or seo_title,
+            output_path=output_path,
+            character_image_path=character_image_path,
+            job_title=seo_title or Path(output_path).stem,
+            progress_callback=progress_callback,
+        )
+        generate_thumbnail_for_mode.last_receipt = {
+            "credits_charged": client.last_credits_charged,
+            "credits_remaining": client.last_credits_remaining,
+        }
+        return ok, path
+
     if t_mode == "api":
-        api_prov = str(thumbnail_api_provider or settings.get("thumbnail_api_provider") or "cloud").lower()
-        if resolved == EXECUTION_MODE_CLOUD or api_prov == "cloud":
-            client = TubeDeskCloudClient(api_key=tubedesk_api_key, base_url=cloud_url)
-            ok, path = client.generate_thumbnail(
-                prompt=thumbnail_prompt or seo_title,
-                output_path=output_path,
-                character_image_path=character_image_path,
-                job_title=seo_title or Path(output_path).stem,
-                progress_callback=progress_callback,
-            )
-            generate_thumbnail_for_mode.last_receipt = {
-                "credits_charged": client.last_credits_charged,
-                "credits_remaining": None,
-            }
-            return ok, path
         return generate_fast_api_thumbnail(
             provider=api_prov,
             prompt=thumbnail_prompt or seo_title,

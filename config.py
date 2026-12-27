@@ -320,14 +320,13 @@ CRITICAL NO-MARKDOWN DESCRIPTION RULES (YOUTUBE COMPLIANT):
 CRITICAL TAGS RULES:
 1. 15-22 highly relevant search queries matching the video topic, audience language, and Channel DNA keyword pillars.
 
-CRITICAL THUMBNAIL PROMPT RULES:
-1. TOPIC-ALIGNED HIGH-CTR VISUAL COMPOSITION:
-   - Match the creator's Thumbnail Style from Channel DNA (e.g., photorealistic creator shot, minimal object focus, cinematic scene, bold graphic contrast) — never assume a fixed persona or cartoon style unless Channel DNA requests it.
-   - Clear focal point, high contrast, readable at mobile scale, 16:9 widescreen composition.
-2. BOLD 2-4 WORD TOPIC TEXT OVERLAY:
-   - High-contrast short text matching the video's core hook or topic.
-3. FIXED ASPECT RATIO:
-   - Ends with: '--ar 16:9 --v 6.0'.
+CRITICAL THUMBNAIL PROMPT RULES (NO GARBLED TEXT):
+1. Write `thumbnail_prompt` in English as a bold, high-contrast, cinematic 16:9 YouTube thumbnail visual scene:
+   - Match the creator's Thumbnail Style from Channel DNA (e.g., photorealistic creator shot, dramatic focal object, vibrant studio lighting, rich colors) — never assume a fixed persona or cartoon style unless Channel DNA requests it.
+   - Leave clean empty negative space on one side so the creator can add title typography cleanly in their editor.
+2. STRICTLY NO TEXT OR EQUATIONS:
+   - Explicitly end with: `no text, no letters, no words, no numbers, no small equations, no logos, no watermarks`.
+   - NEVER ask the image model to render Bengali, Hindi, English, or any on-image text overlay.
 
 You MUST return your output STRICTLY as a valid JSON object matching this schema:
 {
@@ -335,7 +334,7 @@ You MUST return your output STRICTLY as a valid JSON object matching this schema
   "summary": "2-3 sentence engaging synopsis of the video",
   "description": "Structured description with 📌 SUMMARY, 📚 KEY TAKEAWAYS, ⏱️ TIMESTAMPS, and 🏷️ HASHTAGS (without any ** asterisks)",
   "tags": "Comma-separated list of 15-22 high-ranking search tags",
-  "thumbnail_prompt": "Ultra-detailed 16:9 YouTube thumbnail matching the creator's Channel DNA style and video subject, bold contrasting lighting, short text overlay '[TOPIC TEXT]', highly readable at mobile scale --ar 16:9 --v 6.0",
+  "thumbnail_prompt": "Cinematic 16:9 YouTube thumbnail visual scene matching the video subject and Channel DNA style, vibrant studio lighting, rich color contrast, expressive focal subject, clean empty negative space on one side, no text, no letters, no words, no numbers, no small equations, no logos, no watermarks",
   "category_suggestion": "People & Blogs"
 }
 

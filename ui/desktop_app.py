@@ -294,9 +294,9 @@ class ProcessingWorker(QThread):
             orig_idx = video.get("queue_index", idx)
             raw_title = Path(video_path).stem.replace("_", " ").replace("-", " ")
 
-            from core.language_support import normalize_language_code
+            from core.language_support import resolve_transcription_language
 
-            norm_lang = normalize_language_code(self.language_choice)
+            norm_lang = resolve_transcription_language(self.language_choice)
             lang_arg = norm_lang
             prompt_arg = None
 
@@ -309,6 +309,10 @@ class ProcessingWorker(QThread):
 
             self.log_signal.emit(f"\n==================================================", "info")
             self.log_signal.emit(f"📹 Processing [{idx+1}/{total_videos}]: {file_name}", "info")
+            self.log_signal.emit(
+                f"🌐 Transcription language: {norm_lang or 'Auto-Detect'}",
+                "info",
+            )
             self.progress_signal.emit((idx / total_videos), f"Processing {file_name}...")
 
             try:
@@ -519,7 +523,8 @@ class ProcessingWorker(QThread):
                 if self.auto_thumbnail and not (self.skip_ai and not cloud_mode):
                     prompt = seo_result.get("thumbnail_prompt", "")
                     if prompt:
-                        self.log_signal.emit(f"🎨 Generating AI Thumbnail via {self.thumbnail_engine}...", "info")
+                        thumb_engine_label = "TubeDesk Cloud" if cloud_mode else self.thumbnail_engine
+                        self.log_signal.emit(f"🎨 Generating AI Thumbnail via {thumb_engine_label}...", "info")
                         
                         def _thumb_progress(pct, msg):
                             sub_pct = (idx / total_videos) + 0.8 / total_videos + (pct * 0.2 / total_videos)
@@ -564,52 +569,59 @@ class ProcessingWorker(QThread):
                                     "info",
                                 )
                         else:
-                            # Local engines: multi-tier fallback. Cloud auth/billing errors surface to UI.
-                            if cloud_mode and self._last_cloud_error and getattr(
-                                self._last_cloud_error, "status_code", 0
-                            ) in (401, 402, 429):
-                                raise self._last_cloud_error
-                            self.log_signal.emit(
-                                f"⚠️ Primary thumbnail attempt ended ({thumb_msg}). Running fallback generator...",
-                                "warning",
-                            )
-                            fb_ok, fb_path = generate_pollinations_thumbnail(
-                                prompt=prompt,
-                                output_path=thumb_dest,
-                                timeout=45,
-                                progress_callback=_thumb_progress,
-                                fallback_title=seo_title or prompt,
-                                character_image_path=self.character_image_path,
-                            )
-                            if fb_ok and os.path.exists(thumb_dest) and os.path.getsize(thumb_dest) > 1000:
-                                thumbnail_image_path = thumb_dest
-                                size_kb = os.path.getsize(thumb_dest) // 1024
+                            # Cloud mode must NEVER silently swap in a watermarked pollinations.ai image.
+                            if cloud_mode:
+                                if self._last_cloud_error and getattr(
+                                    self._last_cloud_error, "status_code", 0
+                                ) in (401, 402, 429):
+                                    raise self._last_cloud_error
                                 self.log_signal.emit(
-                                    f"🖼️ Fallback Thumbnail successfully saved: {Path(thumb_dest).name} ({size_kb} KB)",
-                                    "success",
+                                    f"⚠️ TubeDesk Cloud thumbnail failed: {thumb_msg}. "
+                                    "Skipped watermarked fallback — retry or switch thumbnail engine in Settings.",
+                                    "warning",
                                 )
                             else:
                                 self.log_signal.emit(
-                                    "🎨 Generating high-definition branded thumbnail locally...",
-                                    "info",
+                                    f"⚠️ Primary thumbnail attempt ended ({thumb_msg}). Running fallback generator...",
+                                    "warning",
                                 )
-                                loc_ok, loc_path = generate_branded_fallback_thumbnail(
-                                    title=seo_title or prompt,
+                                fb_ok, fb_path = generate_pollinations_thumbnail(
+                                    prompt=prompt,
                                     output_path=thumb_dest,
+                                    timeout=45,
+                                    progress_callback=_thumb_progress,
+                                    fallback_title=seo_title or prompt,
                                     character_image_path=self.character_image_path,
                                 )
-                                if loc_ok and os.path.exists(thumb_dest) and os.path.getsize(thumb_dest) > 1000:
+                                if fb_ok and os.path.exists(thumb_dest) and os.path.getsize(thumb_dest) > 1000:
                                     thumbnail_image_path = thumb_dest
                                     size_kb = os.path.getsize(thumb_dest) // 1024
                                     self.log_signal.emit(
-                                        f"🖼️ Branded Fallback Thumbnail saved: {Path(thumb_dest).name} ({size_kb} KB)",
+                                        f"🖼️ Fallback Thumbnail successfully saved: {Path(thumb_dest).name} ({size_kb} KB)",
                                         "success",
                                     )
                                 else:
                                     self.log_signal.emit(
-                                        f"⚠️ Thumbnail generation notice: {loc_path or fb_path or thumb_msg}",
-                                        "warning",
+                                        "🎨 Generating high-definition branded thumbnail locally...",
+                                        "info",
                                     )
+                                    loc_ok, loc_path = generate_branded_fallback_thumbnail(
+                                        title=seo_title or prompt,
+                                        output_path=thumb_dest,
+                                        character_image_path=self.character_image_path,
+                                    )
+                                    if loc_ok and os.path.exists(thumb_dest) and os.path.getsize(thumb_dest) > 1000:
+                                        thumbnail_image_path = thumb_dest
+                                        size_kb = os.path.getsize(thumb_dest) // 1024
+                                        self.log_signal.emit(
+                                            f"🖼️ Branded Fallback Thumbnail saved: {Path(thumb_dest).name} ({size_kb} KB)",
+                                            "success",
+                                        )
+                                    else:
+                                        self.log_signal.emit(
+                                            f"⚠️ Thumbnail generation notice: {loc_path or fb_path or thumb_msg}",
+                                            "warning",
+                                        )
 
                 if "Auto-Pilot" in self.workflow_mode and uploader:
                     self.log_signal.emit("🚀 Auto-Pilot: Uploading to YouTube...", "info")
