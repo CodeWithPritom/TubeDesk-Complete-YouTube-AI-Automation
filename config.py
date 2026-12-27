@@ -95,34 +95,36 @@ DEFAULT_INTRO_DIR = BASE_DIR / "intro"
 
 
 def find_default_intro_file() -> str:
-    """Finds default intro.mp4 in the active channel workspace, then intro/."""
+    """Finds default intro video (.mp4/.mov/.mkv/.webm) in the active workspace, then intro/."""
     custom_env = os.getenv("YOUTUBE_INTRO_PATH")
     if custom_env and os.path.exists(custom_env):
         return custom_env
 
     try:
-        from core.channel_workspace import find_workspace_intro
+        from core.channel_workspace import SUPPORTED_INTRO_EXTENSIONS, find_workspace_intro
 
         workspace_intro = find_workspace_intro()
         if workspace_intro:
             return workspace_intro
     except Exception:
-        pass
+        SUPPORTED_INTRO_EXTENSIONS = (".mp4", ".mov", ".mkv", ".webm")
 
     # 1. Check intro/ folder
     if DEFAULT_INTRO_DIR.exists():
         direct = DEFAULT_INTRO_DIR / "intro.mp4"
         if direct.exists():
             return str(direct)
-        for p in DEFAULT_INTRO_DIR.glob("*.mp4"):
-            return str(p)
+        for ext in SUPPORTED_INTRO_EXTENSIONS:
+            for p in sorted(DEFAULT_INTRO_DIR.glob(f"*{ext}")):
+                if p.is_file():
+                    return str(p)
 
     # 2. Check root folder
     direct_root = BASE_DIR / "intro.mp4"
     if direct_root.exists():
         return str(direct_root)
 
-    return str(DEFAULT_INTRO_DIR / "intro.mp4")
+    return ""
 
 
 DEFAULT_INTRO_PATH = find_default_intro_file()

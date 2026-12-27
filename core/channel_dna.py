@@ -92,6 +92,13 @@ def load_channel_dna(
     raw_dna = mem.get("dna") if isinstance(mem.get("dna"), dict) else {}
     dna.update(raw_dna)
     dna["keyword_pillars"] = _normalize_pillars(dna.get("keyword_pillars"))
+    has_explicit_intro = "intro_video_path" in raw_dna
+    saved_intro = str(raw_dna.get("intro_video_path") or "").strip() if has_explicit_intro else ""
+    auto_attach = raw_dna.get("auto_attach_intro") is True or str(
+        raw_dna.get("auto_attach_intro") or ""
+    ).strip().lower() in ("1", "true", "yes")
+    dna["intro_video_path"] = saved_intro
+    dna["auto_attach_intro"] = bool(auto_attach)
 
     # Read workspace footer cleanly (never bleed from another channel)
     fp = footer_path(cid, root)
@@ -106,11 +113,18 @@ def load_channel_dna(
     if not dna.get("channel_name") and meta.get("title") and cid != "local_workspace":
         dna["channel_name"] = str(meta.get("title") or "")
 
+    resolved_intro = (
+        saved_intro
+        if has_explicit_intro
+        else (find_workspace_intro(root) if channel_id is None else "")
+    )
     return {
         "channel_id": cid,
         "dna": dna,
         "description_footer": footer_text,
-        "intro_path": find_workspace_intro(root) if channel_id is None else "",
+        "intro_path": resolved_intro,
+        "auto_attach_intro": bool(auto_attach),
+        "has_explicit_intro": has_explicit_intro,
         "character_path": find_workspace_character(root) if channel_id is None else "",
     }
 
@@ -127,9 +141,10 @@ def save_channel_dna(
     store = ChannelMemoryStore(memory_path(cid, root))
     mem = store.load()
 
+    raw_existing_dna = mem.get("dna") if isinstance(mem.get("dna"), dict) else {}
     current = empty_dna()
-    if isinstance(mem.get("dna"), dict):
-        current.update(mem["dna"])
+    if raw_existing_dna:
+        current.update(raw_existing_dna)
 
     for key in (
         "channel_name",
@@ -146,6 +161,17 @@ def save_channel_dna(
     ):
         if key in dna_input:
             current[key] = dna_input[key] if key == "ai_optimized_at" else str(dna_input.get(key) or "").strip()
+
+    if "intro_video_path" in dna_input:
+        current["intro_video_path"] = str(dna_input.get("intro_video_path") or "").strip()
+    elif "intro_video_path" not in raw_existing_dna:
+        current.pop("intro_video_path", None)
+
+    if "auto_attach_intro" in dna_input:
+        val = dna_input.get("auto_attach_intro")
+        current["auto_attach_intro"] = val is True or str(val or "").strip().lower() in ("1", "true", "yes")
+    elif "auto_attach_intro" not in raw_existing_dna:
+        current.pop("auto_attach_intro", None)
 
     if "keyword_pillars" in dna_input:
         current["keyword_pillars"] = _normalize_pillars(dna_input.get("keyword_pillars"))
@@ -216,6 +242,24 @@ def save_channel_dna(
 
     reset_channel_memory_store()
     return mem
+
+
+def save_channel_intro_settings(
+    intro_video_path: str,
+    auto_attach_intro: bool,
+    *,
+    channel_id: Optional[str] = None,
+    root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Persist the active workspace's intro clip path and auto-attach toggle."""
+    return save_channel_dna(
+        {
+            "intro_video_path": str(intro_video_path or "").strip(),
+            "auto_attach_intro": bool(auto_attach_intro),
+        },
+        channel_id=channel_id,
+        root=root,
+    )
 
 
 def channel_dna_is_configured(channel_id: Optional[str] = None, root: Optional[Path] = None) -> bool:

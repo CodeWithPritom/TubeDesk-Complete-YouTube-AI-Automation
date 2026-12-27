@@ -57,6 +57,8 @@ def empty_dna() -> Dict[str, Any]:
         "keyword_pillars": [],
         "description_template": "",
         "ai_optimized_at": None,
+        "intro_video_path": "",
+        "auto_attach_intro": False,
     }
 
 

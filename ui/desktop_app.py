@@ -1075,15 +1075,21 @@ class DesktopMainWindow(QMainWindow):
         self.current_theme = "dark"
         self.active_workspace = "queue"
 
-        from core.channel_workspace import ensure_channel_workspaces, find_workspace_character, find_workspace_intro
+        from core.channel_dna import load_channel_dna
+        from core.channel_workspace import ensure_channel_workspaces, find_workspace_character
 
         ensure_channel_workspaces()
         self.youtube_uploader = YouTubeUploader()
         self.character_image_path = find_workspace_character() or _find_character_image()
-        workspace_intro = find_workspace_intro()
-        self.intro_video_path = workspace_intro or (
-            DEFAULT_INTRO_PATH if (DEFAULT_INTRO_PATH and os.path.exists(DEFAULT_INTRO_PATH)) else ""
-        )
+        _dna_info = load_channel_dna()
+        if _dna_info.get("has_explicit_intro"):
+            self.intro_video_path = str(_dna_info.get("intro_path") or "")
+        else:
+            workspace_intro = str(_dna_info.get("intro_path") or "")
+            self.intro_video_path = workspace_intro or (
+                DEFAULT_INTRO_PATH if (DEFAULT_INTRO_PATH and os.path.exists(DEFAULT_INTRO_PATH)) else ""
+            )
+        self.auto_attach_intro = bool(_dna_info.get("auto_attach_intro", DEFAULT_AUTO_ATTACH_INTRO))
         self._cloud_account_status = None
         self.pack_worker: Optional[PublishPackWorker] = None
 
@@ -1634,10 +1640,7 @@ class DesktopMainWindow(QMainWindow):
         reset_channel_memory_store()
         self._clear_channel_ui_state()
         self.character_image_path = find_workspace_character() or _find_character_image()
-        intro = find_workspace_intro()
-        self.intro_video_path = intro or ""
-        if hasattr(self, "txt_intro_path"):
-            self.txt_intro_path.setText(self.intro_video_path)
+        self._reload_intro_from_workspace()
         meta = load_meta(read_active_channel_id())
         self._log(f"Active workspace: {meta.get('title') or meta.get('channel_id')}", "info")
         if hasattr(self, "channel_dna_widget"):
@@ -1686,6 +1689,15 @@ class DesktopMainWindow(QMainWindow):
             self.settings_tabs.setCurrentIndex(0)
 
     def _on_channel_dna_saved(self):
+        if hasattr(self, "txt_intro_path") and hasattr(self, "chk_auto_intro"):
+            from core.channel_dna import save_channel_intro_settings
+
+            current_path = self.txt_intro_path.text().strip()
+            auto_on = bool(self.chk_auto_intro.isChecked())
+            self.intro_video_path = current_path
+            self.auto_attach_intro = auto_on
+            save_channel_intro_settings(current_path, auto_on)
+            self._update_intro_ui()
         self._refresh_insights_ui()
         self._refresh_empty_state_checklist()
         self._check_youtube_status()
@@ -3084,53 +3096,157 @@ class DesktopMainWindow(QMainWindow):
         self.worker.cloud_error_signal.connect(self._on_cloud_error)
         self.worker.start()
 
-    def _toggle_intro_options(self, checked: bool):
+    @staticmethod
+    def _format_file_size(num_bytes: int) -> str:
+        if num_bytes >= 1024 * 1024:
+            return f"{num_bytes / (1024 * 1024):.1f} MB"
+        return f"{max(1, round(num_bytes / 1024))} KB"
+
+    def _sync_intro_checkboxes(self, checked: bool):
+        state = bool(checked)
+        self.auto_attach_intro = state
+        for name in ("chk_auto_intro", "chk_intro_enable_dna"):
+            cb = getattr(self, name, None)
+            if cb is not None and cb.isChecked() != state:
+                cb.blockSignals(True)
+                cb.setChecked(state)
+                cb.blockSignals(False)
+
+    def _reload_intro_from_workspace(self):
+        from core.channel_dna import load_channel_dna
+
+        info = load_channel_dna()
+        if info.get("has_explicit_intro"):
+            path = str(info.get("intro_path") or "")
+        else:
+            path = str(info.get("intro_path") or "") or (
+                DEFAULT_INTRO_PATH if (DEFAULT_INTRO_PATH and os.path.exists(DEFAULT_INTRO_PATH)) else ""
+            )
+        self.intro_video_path = path
+        if hasattr(self, "txt_intro_path"):
+            self.txt_intro_path.blockSignals(True)
+            self.txt_intro_path.setText(path)
+            self.txt_intro_path.blockSignals(False)
+        self._sync_intro_checkboxes(bool(info.get("auto_attach_intro", DEFAULT_AUTO_ATTACH_INTRO)))
         if hasattr(self, "intro_card"):
-            self.intro_card.setEnabled(checked)
+            self.intro_card.setEnabled(True)
+        self._update_intro_ui()
+
+    def _toggle_intro_options(self, checked: bool):
+        from core.channel_dna import save_channel_intro_settings
+
+        # Keep intro card always enabled so creators can browse/manage clips anytime.
+        if hasattr(self, "intro_card"):
+            self.intro_card.setEnabled(True)
+        self._sync_intro_checkboxes(checked)
+        save_channel_intro_settings(self.intro_video_path, bool(checked))
+        self._update_intro_ui()
 
     def _on_intro_path_changed(self, text: str):
-        self.intro_video_path = text.strip()
+        from core.channel_dna import save_channel_intro_settings
+        from core.channel_workspace import SUPPORTED_INTRO_EXTENSIONS
+
+        cleaned = text.strip()
+        self.intro_video_path = cleaned
+        if not cleaned or (
+            os.path.isfile(cleaned) and Path(cleaned).suffix.lower() in SUPPORTED_INTRO_EXTENSIONS
+        ):
+            save_channel_intro_settings(cleaned, bool(getattr(self, "auto_attach_intro", False)))
         self._update_intro_ui()
 
     def _browse_intro_dialog(self):
         from core.app_paths import user_data_root
-        default_dir = str(DEFAULT_INTRO_DIR) if DEFAULT_INTRO_DIR.exists() else str(user_data_root())
+        from core.channel_dna import save_channel_intro_settings
+        from core.channel_workspace import intro_dir
+
+        current = self.txt_intro_path.text().strip() if hasattr(self, "txt_intro_path") else self.intro_video_path
+        ws_intro_dir = intro_dir()
+        if current and os.path.isfile(current):
+            default_dir = str(Path(current).parent)
+        elif ws_intro_dir.is_dir() and any(ws_intro_dir.iterdir()):
+            default_dir = str(ws_intro_dir)
+        elif DEFAULT_INTRO_DIR.exists():
+            default_dir = str(DEFAULT_INTRO_DIR)
+        else:
+            default_dir = str(user_data_root())
+
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Select Channel Intro Video (.mp4)",
+            "Select Channel Intro Video",
             default_dir,
             "Video Files (*.mp4 *.mov *.mkv *.webm);;All Files (*)"
         )
         if file_path:
             self.intro_video_path = file_path
+            self._sync_intro_checkboxes(True)
+            self.txt_intro_path.blockSignals(True)
             self.txt_intro_path.setText(file_path)
+            self.txt_intro_path.blockSignals(False)
+            save_channel_intro_settings(file_path, True)
             self._update_intro_ui()
             self._log(f"🎬 Selected Intro Video: '{Path(file_path).name}'", "success")
 
     def _reset_intro_dialog(self):
-        self.intro_video_path = DEFAULT_INTRO_PATH if (DEFAULT_INTRO_PATH and os.path.exists(DEFAULT_INTRO_PATH)) else ""
-        self.txt_intro_path.setText(self.intro_video_path)
+        from core.channel_dna import save_channel_intro_settings
+
+        self.intro_video_path = ""
+        self._sync_intro_checkboxes(False)
+        if hasattr(self, "txt_intro_path"):
+            self.txt_intro_path.blockSignals(True)
+            self.txt_intro_path.setText("")
+            self.txt_intro_path.blockSignals(False)
+        save_channel_intro_settings("", False)
         self._update_intro_ui()
-        self._log("🎬 Reset Intro Video to default.", "info")
+        self._log("🎬 Cleared channel intro clip.", "info")
 
     def _update_intro_ui(self):
         if not hasattr(self, "lbl_intro_status"):
             return
+        from core.channel_workspace import SUPPORTED_INTRO_EXTENSIONS
+
         p = self.txt_intro_path.text().strip() if hasattr(self, "txt_intro_path") else self.intro_video_path
-        if p and os.path.exists(p):
-            meta = get_video_metadata(p)
-            dur = meta.get("duration", 0.0)
-            w = meta.get("width", 1920)
-            h = meta.get("height", 1080)
-            fps = meta.get("fps", 30.0)
-            nvenc_tag = "🚀 RTX NVENC Ready" if is_nvenc_available() else "💻 CPU Ready"
+        if not p:
+            self.lbl_intro_status.setText(
+                "<span style='color: #9ca3af; font-size: 10.5px;'>"
+                "Optional — click Browse to select an intro clip (.mp4, .mov, .mkv, .webm)</span>"
+            )
+            return
+
+        ext = Path(p).suffix.lower()
+        if os.path.isfile(p) and ext in SUPPORTED_INTRO_EXTENSIONS:
+            try:
+                size_label = self._format_file_size(os.path.getsize(p))
+            except OSError:
+                size_label = ""
+            dur = 0.0
+            w = h = 0
+            fps = 0.0
+            try:
+                meta = get_video_metadata(p)
+                dur = float(meta.get("duration", 0.0) or 0.0)
+                w = int(meta.get("width", 0) or 0)
+                h = int(meta.get("height", 0) or 0)
+                fps = float(meta.get("fps", 0.0) or 0.0)
+            except Exception:
+                pass
+            parts = []
+            if size_label:
+                parts.append(size_label)
+            if dur > 0 and w > 0 and h > 0:
+                parts.append(f"{dur:.1f}s | {w}x{h} @ {fps:.0f}fps")
+            elif dur > 0:
+                parts.append(f"{dur:.1f}s")
+            parts.append("🚀 RTX NVENC Ready" if is_nvenc_available() else "💻 CPU Ready")
+            attach_state = "Auto-attach ON" if getattr(self, "auto_attach_intro", False) else "Auto-attach OFF"
+            parts.append(attach_state)
             self.lbl_intro_status.setText(
                 f"<b>{Path(p).name}</b><br>"
-                f"<span style='color: #059669; font-size: 10px;'>✅ {dur:.1f}s | {w}x{h} @ {fps:.0f}fps | {nvenc_tag}</span>"
+                f"<span style='color: #059669; font-size: 10px;'>✅ {' | '.join(parts)}</span>"
             )
         else:
             self.lbl_intro_status.setText(
-                "<span style='color: #f59e0b; font-size: 10.5px;'>⚠️ No valid intro.mp4 selected (Click Browse)</span>"
+                "<span style='color: #f59e0b; font-size: 10.5px;'>"
+                "⚠️ File not found or unsupported format (use .mp4, .mov, .mkv, or .webm)</span>"
             )
 
     def _update_character_ui(self):

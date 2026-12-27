@@ -20,6 +20,7 @@ from core.path_guard import resolve_inside
 
 LOCAL_WORKSPACE_ID = "local_workspace"
 ACTIVE_FILE_NAME = "active_channel.json"
+SUPPORTED_INTRO_EXTENSIONS = (".mp4", ".mov", ".mkv", ".webm")
 
 
 def sanitize_channel_id(channel_id: str) -> str:
@@ -338,8 +339,10 @@ def find_workspace_intro(root: Optional[Path] = None) -> str:
     if direct.is_file():
         return str(direct)
     if folder.is_dir():
-        for p in folder.glob("*.mp4"):
-            return str(p)
+        for ext in SUPPORTED_INTRO_EXTENSIONS:
+            for p in sorted(folder.glob(f"*{ext}")):
+                if p.is_file():
+                    return str(p)
     return ""
 
 
