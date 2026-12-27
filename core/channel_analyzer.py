@@ -11,6 +11,7 @@ Works in two tiers:
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import re
@@ -27,6 +28,9 @@ from core.channel_workspace import (
     read_active_channel_id,
 )
 from core.language_support import GLOBAL_LANGUAGES
+from core.log_redact import redact_secrets
+
+logger = logging.getLogger("tubedesk.channel_analyzer")
 
 _ALLOWED_AVATAR_HOSTS = (
     "yt3.ggpht.com",
@@ -85,9 +89,19 @@ def fetch_youtube_channel_snapshot(service: Any = None, *, max_videos: int = 15)
         from core.youtube_uploader import YouTubeUploader
 
         uploader = YouTubeUploader()
-        service = uploader.authenticate()
-        if service is None:
-            raise RuntimeError("Connect a YouTube channel first to sync Channel DNA.")
+        ok, auth_msg = uploader.authenticate(silent_only=True)
+        service = uploader.service
+        if not ok or service is None:
+            msg = str(auth_msg or "").strip()
+            if not msg or "no valid cached token" in msg.lower():
+                raise RuntimeError(
+                    "Connect a YouTube channel first (My Channel → Connect YouTube) to sync Channel DNA."
+                )
+            raise RuntimeError(msg)
+    if not hasattr(service, "channels"):
+        raise RuntimeError(
+            "YouTube service is not initialized. Reconnect your YouTube channel and try again."
+        )
 
     ch_resp = (
         service.channels()
@@ -541,8 +555,12 @@ def analyze_channel_dna_from_snapshot(
                     f"Auto-filled from {merged_dna.get('channel_name') or 'your channel'} "
                     f"(via AI — {ai_backend}) — tweak anything you want and click Save Channel Profile."
                 )
-        except Exception:
+        except Exception as exc:
             # Graceful fallback: never lose deterministic YouTube extraction or pop an error dialog.
+            logger.warning(
+                "Channel DNA AI synthesis fell back to YouTube-only mode: %s",
+                redact_secrets(str(exc)),
+            )
             mode = "youtube_only"
             notice = (
                 f"Auto-filled from {merged_dna.get('channel_name') or 'your channel'} "

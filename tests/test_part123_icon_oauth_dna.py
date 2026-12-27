@@ -240,6 +240,155 @@ class TestPart3ChannelAnalyzerAndAutoFill(unittest.TestCase):
                 w.deleteLater()
                 app.processEvents()
 
+    def test_fetch_snapshot_unpacks_uploader_authenticate_tuple(self):
+        from core.channel_analyzer import fetch_youtube_channel_snapshot
+
+        class _Exec:
+            def __init__(self, data):
+                self._data = data
+
+            def execute(self):
+                return self._data
+
+        class _ChannelsRes:
+            def list(self, **_kw):
+                return _Exec(
+                    {
+                        "items": [
+                            {
+                                "id": "UC_REAL_123",
+                                "snippet": {
+                                    "title": "CodeWithPritom",
+                                    "description": "Web & Python tutorials",
+                                    "country": "US",
+                                    "defaultLanguage": "en",
+                                    "thumbnails": {"high": {"url": "https://yt3.ggpht.com/avatar.jpg"}},
+                                },
+                                "brandingSettings": {"channel": {"keywords": 'python "web dev" tutorials'}},
+                                "statistics": {"subscriberCount": "12500", "videoCount": "64"},
+                                "contentDetails": {"relatedPlaylists": {"uploads": "UU_REAL_123"}},
+                            }
+                        ]
+                    }
+                )
+
+        class _PlaylistItemsRes:
+            def list(self, **_kw):
+                return _Exec({"items": [{"contentDetails": {"videoId": "vid_1"}}]})
+
+        class _VideosRes:
+            def list(self, **_kw):
+                return _Exec(
+                    {
+                        "items": [
+                            {
+                                "snippet": {
+                                    "title": "FastAPI Full Course",
+                                    "description": "Learn FastAPI.\n\nSubscribe!",
+                                    "tags": ["fastapi", "python"],
+                                    "defaultLanguage": "en",
+                                },
+                                "statistics": {"viewCount": "4200"},
+                            }
+                        ]
+                    }
+                )
+
+        class _FakeService:
+            def channels(self):
+                return _ChannelsRes()
+
+            def playlistItems(self):
+                return _PlaylistItemsRes()
+
+            def videos(self):
+                return _VideosRes()
+
+        class _FakeUploaderOk:
+            def __init__(self):
+                self.service = None
+
+            def authenticate(self, silent_only=False):
+                assert silent_only is True
+                self.service = _FakeService()
+                return True, "YouTube Authentication successful!"
+
+        class _FakeUploaderNoToken:
+            def __init__(self):
+                self.service = None
+
+            def authenticate(self, silent_only=False):
+                return False, "No valid cached token found."
+
+        class _FakeUploaderExpired:
+            def __init__(self):
+                self.service = None
+
+            def authenticate(self, silent_only=False):
+                return False, "Cloud YouTube session expired. Reconnect with 1-Click Connect."
+
+        with patch("core.youtube_uploader.YouTubeUploader", _FakeUploaderOk):
+            snap = fetch_youtube_channel_snapshot(max_videos=15)
+        self.assertEqual(snap["title"], "CodeWithPritom")
+        self.assertEqual(snap["subscriber_count"], 12500)
+        self.assertIn("python", [k.lower() for k in snap["keywords"]])
+        self.assertEqual(len(snap["recent_videos"]), 1)
+        self.assertEqual(snap["recent_videos"][0]["title"], "FastAPI Full Course")
+
+        with patch("core.youtube_uploader.YouTubeUploader", _FakeUploaderNoToken):
+            with self.assertRaises(RuntimeError) as ctx_no_tok:
+                fetch_youtube_channel_snapshot()
+        self.assertIn("Connect a YouTube channel first", str(ctx_no_tok.exception))
+
+        with patch("core.youtube_uploader.YouTubeUploader", _FakeUploaderExpired):
+            with self.assertRaises(RuntimeError) as ctx_exp:
+                fetch_youtube_channel_snapshot()
+        self.assertIn("Cloud YouTube session expired", str(ctx_exp.exception))
+
+    def test_cloud_optimize_channel_profile_forwards_youtube_snapshot(self):
+        import httpx
+        from core.cloud_client import TubeDeskCloudClient
+
+        captured = {}
+
+        def _fake_request(method, path, **kwargs):
+            captured["method"] = method
+            captured["path"] = path
+            captured["json"] = kwargs.get("json")
+            return httpx.Response(
+                200,
+                json={"ok": True, "profile": {"positioning": "Clear tutorials"}, "credits_charged": 1},
+            )
+
+        client = TubeDeskCloudClient(api_key="td_live_test_123456", base_url="https://tubedesk-cloud.vercel.app")
+        with patch.object(client, "_request", side_effect=_fake_request):
+            client.optimize_channel_profile(
+                {
+                    "channel_name": "CodeWithPritom",
+                    "youtube_snapshot": {
+                        "channel_title": "CodeWithPritom",
+                        "description": "Coding channel",
+                        "country": "US",
+                        "language": "English (en)",
+                        "subscriber_count": 12500,
+                        "video_count": 64,
+                        "keywords": ["python", "web dev"],
+                        "recent_videos": [
+                            {"title": "FastAPI Full Course", "tags": ["fastapi", "python"], "views": 4200}
+                        ],
+                    },
+                },
+                job_title="CodeWithPritom",
+            )
+
+        self.assertEqual(captured["method"], "POST")
+        self.assertEqual(captured["path"], "/channel/optimize-profile")
+        sent_snap = captured["json"].get("youtube_snapshot")
+        self.assertIsInstance(sent_snap, dict)
+        self.assertEqual(sent_snap["channel_title"], "CodeWithPritom")
+        self.assertEqual(sent_snap["subscriber_count"], 12500)
+        self.assertEqual(sent_snap["recent_videos"][0]["title"], "FastAPI Full Course")
+
 
 if __name__ == "__main__":
     unittest.main()

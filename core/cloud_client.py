@@ -935,6 +935,52 @@ class TubeDeskCloudClient:
             "rough_notes": _plain_cap(payload.get("rough_notes"), 1500),
             "job_title": sanitize_job_title(job_title) or "Channel DNA",
         }
+        raw_snapshot = payload.get("youtube_snapshot")
+        if isinstance(raw_snapshot, dict) and raw_snapshot:
+            def _safe_nonneg_int(val: Any) -> int:
+                try:
+                    num = int(val)
+                    return num if num >= 0 else 0
+                except (TypeError, ValueError):
+                    return 0
+
+            recent_items: List[Dict[str, Any]] = []
+            raw_videos = raw_snapshot.get("recent_videos")
+            if isinstance(raw_videos, list):
+                for vid in raw_videos[:15]:
+                    if not isinstance(vid, dict):
+                        continue
+                    v_title = _plain_cap(vid.get("title"), 140).strip()
+                    if not v_title:
+                        continue
+                    v_tags = [
+                        _plain_cap(t, 40).strip()
+                        for t in (vid.get("tags") if isinstance(vid.get("tags"), list) else [])
+                        if _plain_cap(t, 40).strip()
+                    ][:8]
+                    recent_items.append(
+                        {
+                            "title": v_title,
+                            "tags": v_tags,
+                            "views": _safe_nonneg_int(vid.get("views")),
+                        }
+                    )
+
+            raw_kw = raw_snapshot.get("keywords")
+            clean_body["youtube_snapshot"] = {
+                "channel_title": _plain_cap(raw_snapshot.get("channel_title"), 120).strip(),
+                "description": _plain_cap(raw_snapshot.get("description"), 800).strip(),
+                "country": _plain_cap(raw_snapshot.get("country"), 16).strip(),
+                "language": _plain_cap(raw_snapshot.get("language"), 64).strip(),
+                "subscriber_count": _safe_nonneg_int(raw_snapshot.get("subscriber_count")),
+                "video_count": _safe_nonneg_int(raw_snapshot.get("video_count")),
+                "keywords": [
+                    _plain_cap(k, 48).strip()
+                    for k in (raw_kw if isinstance(raw_kw, list) else [])
+                    if _plain_cap(k, 48).strip()
+                ][:12],
+                "recent_videos": recent_items,
+            }
         resp = self._request(
             "POST",
             "/channel/optimize-profile",

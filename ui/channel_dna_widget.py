@@ -334,8 +334,9 @@ class ChannelDNAWidget(QWidget):
         self.combo_language.setCurrentText(lang)
         self._update_language_hint()
         tone = str(dna.get("voice_tone") or "Educational")
-        if self.combo_tone.findText(tone) >= 0:
-            self.combo_tone.setCurrentText(tone)
+        tone_idx = self.combo_tone.findText(tone, Qt.MatchFlag.MatchFixedString)
+        if tone_idx >= 0:
+            self.combo_tone.setCurrentIndex(tone_idx)
         self.txt_audience.setText(str(dna.get("target_audience") or ""))
         self.txt_thumbnail_style.setText(str(dna.get("thumbnail_style") or ""))
         self.txt_rough_notes.setPlainText(str(dna.get("rough_notes") or ""))
@@ -357,15 +358,19 @@ class ChannelDNAWidget(QWidget):
     def _update_language_hint(self, *_args) -> None:
         if not hasattr(self, "lbl_lang_compat"):
             return
+        from config import EXECUTION_MODE_CLOUD
         from core.language_support import evaluate_whisper_compatibility, evaluate_llm_compatibility
 
         lang = self.combo_language.currentText().strip() or "Auto-Detect"
         settings = load_user_settings()
         w_model = str(settings.get("whisper_model") or "medium")
         creds = get_active_byo_credentials()
-        llm_model = creds.get("model") or ("cloud" if settings.get("execution_mode") == "cloud" else creds.get("provider") or "groq")
+        if str(settings.get("execution_mode") or "").strip().lower() == EXECUTION_MODE_CLOUD:
+            llm_model = "TubeDesk Cloud"
+        else:
+            llm_model = str(creds.get("model") or creds.get("provider") or "groq")
         w = evaluate_whisper_compatibility(lang, w_model)
-        l = evaluate_llm_compatibility(lang, str(llm_model))
+        l = evaluate_llm_compatibility(lang, llm_model)
         self.lbl_lang_compat.setText(
             f"Language match — Whisper ({w_model}): {w['label']} · AI ({llm_model}): {l['label']}. {w['message']}"
         )
@@ -469,6 +474,8 @@ class ChannelDNAWidget(QWidget):
         self._show_banner(notice, show_sync=False, show_revert=self._revert_snapshot is not None)
         self.lbl_status.setText("Draft ready — review your auto-filled profile and click Save Channel Profile.")
         self.lbl_status.setStyleSheet("color: #2d9d78;")
+        if result.get("mode") == "ai" and self.host is not None and hasattr(self.host, "_refresh_cloud_status_bar"):
+            self.host._refresh_cloud_status_bar(force=True)
 
     def _on_youtube_analyze_failed(self, err: str) -> None:
         self.btn_sync_youtube.setEnabled(True)
@@ -532,8 +539,10 @@ class ChannelDNAWidget(QWidget):
         self.btn_optimize_profile.setText("✨ Optimize Profile with AI")
         if result.get("niche") and not self.txt_niche.text().strip():
             self.txt_niche.setText(result["niche"])
-        if result.get("voice_tone") and self.combo_tone.findText(result["voice_tone"]) >= 0:
-            self.combo_tone.setCurrentText(result["voice_tone"])
+        if result.get("voice_tone"):
+            tone_idx = self.combo_tone.findText(str(result["voice_tone"]), Qt.MatchFlag.MatchFixedString)
+            if tone_idx >= 0:
+                self.combo_tone.setCurrentIndex(tone_idx)
         if result.get("thumbnail_style") and not self.txt_thumbnail_style.text().strip():
             self.txt_thumbnail_style.setText(result["thumbnail_style"])
         if result.get("positioning"):
