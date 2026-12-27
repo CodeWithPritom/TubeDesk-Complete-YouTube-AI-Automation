@@ -2,7 +2,7 @@
 ; Version is injected by build_exe.ps1 as /DMyAppVersion=...
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.7.1"
+  #define MyAppVersion "0.7.2"
 #endif
 
 #define MyAppName "TubeDesk"
