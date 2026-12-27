@@ -1,7 +1,7 @@
 # Present State — TubeDesk / YouTube SEO Automation Studio
 
 > Living snapshot of what exists *now*. Update this file whenever a milestone lands.
-> Last updated: 2026-12-27 (v0.7.1: live-synced Insights Portal with AI/Thumbnails/DNA/CSRF, global 99+ language matrix, non-Latin transcriber fix, honest Gemini/ChatGPT sessions, SVG icons, Ollama Hub, 1-click Cloud login, 129/129 tests OK, installer 157.57 MB)
+> Last updated: 2026-12-27 (v0.7.1: interactive Studio Quick Start Launchpad, live-synced Insights Portal, global 99+ language matrix, honest Gemini/ChatGPT sessions, SVG icons, Ollama Hub, 1-click Cloud login, 132/132 tests OK, installer 157.57 MB)
 
 ---
 

@@ -1132,7 +1132,9 @@ class DesktopMainWindow(QMainWindow):
             return
         self.active_workspace = workspace_id
         self.workspace_stack.setCurrentIndex(mapping[workspace_id])
-        if workspace_id == "seo":
+        if workspace_id == "queue":
+            self._refresh_empty_state_checklist()
+        elif workspace_id == "seo":
             self._refresh_cloud_skills_panel()
         elif workspace_id == "models" and hasattr(self, "models_hub"):
             self.models_hub.refresh_all()
@@ -1648,14 +1650,23 @@ class DesktopMainWindow(QMainWindow):
         empty = getattr(self, "queue_empty_state", None)
         if empty is None:
             return
-        from core.ai_gate import get_ai_status
-        from core.channel_dna import channel_dna_is_configured
+        from ui.queue_empty_state import build_quick_start_snapshot
 
-        empty.refresh_checklist(
-            channel_ready=channel_dna_is_configured(),
-            ai_ready=bool(get_ai_status(cloud_status=self._cloud_account_status)["ready"]),
-            has_videos=bool(self.video_queue),
-        )
+        empty.refresh_status(build_quick_start_snapshot(cloud_status=self._cloud_account_status))
+
+    def _open_quick_start_media(self):
+        from core.model_manager import MODEL_CATALOG, model_is_installed
+
+        if not any(model_is_installed(item["id"]) for item in MODEL_CATALOG):
+            self._switch_workspace("models")
+            return
+        self._switch_workspace("settings")
+        if hasattr(self, "settings_tabs"):
+            self.settings_tabs.setCurrentIndex(1)
+        scroll = getattr(self, "settings_ai_scroll", None)
+        card = getattr(self, "thumbnail_engine_card", None)
+        if scroll is not None and card is not None:
+            scroll.ensureWidgetVisible(card)
 
     def _optimize_current_video(self):
         from ui.ai_connect_dialog import ensure_ai_ready
@@ -2043,9 +2054,21 @@ class DesktopMainWindow(QMainWindow):
     # Drag & Drop Handler
     def dragEnterEvent(self, event: QDragEnterEvent):
         if event.mimeData().hasUrls():
+            empty = getattr(self, "queue_empty_state", None)
+            if empty is not None and hasattr(empty, "set_drag_active"):
+                empty.set_drag_active(True)
             event.acceptProposedAction()
 
+    def dragLeaveEvent(self, event):
+        empty = getattr(self, "queue_empty_state", None)
+        if empty is not None and hasattr(empty, "set_drag_active"):
+            empty.set_drag_active(False)
+        super().dragLeaveEvent(event)
+
     def dropEvent(self, event: QDropEvent):
+        empty = getattr(self, "queue_empty_state", None)
+        if empty is not None and hasattr(empty, "set_drag_active"):
+            empty.set_drag_active(False)
         urls = event.mimeData().urls()
         paths = [url.toLocalFile() for url in urls if url.isLocalFile()]
         # Sort dropped root paths in natural order
@@ -3541,8 +3564,10 @@ class DesktopMainWindow(QMainWindow):
         if event.type() == QEvent.Type.WindowActivate:
             dna_w = getattr(self, "channel_dna_widget", None)
             if dna_w is not None and hasattr(dna_w, "reload_if_modified_externally"):
-                if dna_w.reload_if_modified_externally() and hasattr(self, "_refresh_channel_chip"):
-                    self._refresh_channel_chip()
+                if dna_w.reload_if_modified_externally():
+                    if hasattr(self, "_refresh_channel_chip"):
+                        self._refresh_channel_chip()
+                    self._refresh_empty_state_checklist()
 
     def closeEvent(self, event):
         """Clean up background timers and workers when window closes."""

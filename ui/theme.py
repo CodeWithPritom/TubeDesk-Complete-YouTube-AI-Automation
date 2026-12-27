@@ -542,11 +542,78 @@ QFrame#dropZoneCard {{
     border: 2px dashed {t['border_strong']};
     border-radius: 12px;
 }}
+QFrame#dropZoneCard[dragActive="true"] {{
+    background-color: rgba(20, 115, 230, 0.12);
+    border: 2px dashed {a.accent};
+}}
 
 QFrame#checklistCard {{
     background-color: {t['bg_elevated']};
     border: 1px solid {t['border']};
     border-radius: 8px;
+}}
+
+QFrame#quickStartPanel {{
+    background-color: {t['bg_elevated']};
+    border: 1px solid {t['border']};
+    border-radius: 10px;
+}}
+
+QFrame#quickStartCard {{
+    background-color: {t['bg_panel']};
+    border: 1px solid {t['border']};
+    border-radius: 8px;
+}}
+QFrame#quickStartCard:hover {{
+    border: 1px solid {a.accent};
+    background-color: {t['bg_hover']};
+}}
+QFrame#quickStartCard[nextStep="true"] {{
+    border: 1px solid {a.accent};
+    background-color: rgba(20, 115, 230, 0.10);
+}}
+QFrame#quickStartCard[ready="true"] {{
+    border: 1px solid rgba(45, 157, 120, 0.55);
+}}
+
+QProgressBar#quickStartBar {{
+    border: none;
+    border-radius: 2px;
+    background-color: {t['bg_input']};
+    max-height: 4px;
+    min-height: 4px;
+}}
+QProgressBar#quickStartBar::chunk {{
+    border-radius: 2px;
+    background-color: {a.accent};
+}}
+QProgressBar#quickStartBar[allReady="true"]::chunk {{
+    background-color: {a.success};
+}}
+
+QLabel#qsBadge {{
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 9px;
+    border: 1px solid {t['border']};
+    color: {t['text_secondary']};
+    background-color: {t['bg_input']};
+}}
+QLabel#qsBadge[state="ready"] {{
+    color: {a.success};
+    border-color: {a.success};
+    background-color: rgba(45, 157, 120, 0.12);
+}}
+QLabel#qsBadge[state="next"] {{
+    color: #ffffff;
+    border-color: {a.accent};
+    background-color: {a.accent};
+}}
+QLabel#qsBadge[state="optional"] {{
+    color: {t['text_muted']};
+    border-color: {t['border']};
+    background-color: transparent;
 }}
 
 QPushButton#activityLogToggle {{

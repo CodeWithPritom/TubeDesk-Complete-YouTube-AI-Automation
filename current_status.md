@@ -56,7 +56,7 @@
 - `views.py` — Empty-state Queue + collapsed Activity Log, SEO with `✨ Optimize Video`, Publish, Insights, 3-tab Settings (`Channel DNA` · `AI && Connections` · `Advanced`)
 - `channel_dna_widget.py` — Set-once Channel DNA form + `✨ Optimize Profile with AI` + `VideoOptimizeWorker`
 - `ai_connect_dialog.py` — "Connect AI in 30 Seconds" 2-card modal + `ensure_ai_ready()` gate
-- `queue_empty_state.py` — Centered Drag & Drop Video Card (DPI-safe unclipped headline + SVG icons) + live 3-step checklist + `CollapsibleActivityLog`
+- `queue_empty_state.py` — Centered Drag & Drop Video Card (cobalt drag-over highlight + DPI-safe unclipped headline + SVG icons) + interactive 2×2 **Studio Quick Start Launchpad** (4 live clickable cards, `X of 4 Ready` / `All Set — Ready to Create!`, `4px` progress bar, smart next-step highlight, persisted Hide/Show toggle) + `CollapsibleActivityLog`
 - `desktop_app.py` — Main window orchestration, QThread workers, thin signal wiring (**monolith pending Phase B extraction**)
 - `youtube_connect_dialog.py` — 3-choice YouTube connect modal (Work Offline · 1-Click Cloud · 4-Step Visual Google App Wizard with JSON drop zone & Private-only callout)
 - `ctr_preview_dialog.py` — Offline Dark/Light YouTube feed CTR previewer
@@ -80,7 +80,7 @@
 - `docs/CLOUD_API_CONTRACT.md` — Public HTTP contract for Cloud mode
 - `docs/GITHUB_SEO_GUIDE.md` — Repo name, About text, 18 topics, Release `v0.5.0` template, social preview checklist
 
-### `tests/` (129 unit tests across 14 files + `mock_cloud_server.py`)
+### `tests/` (132 unit tests across 15 files + `mock_cloud_server.py`)
 | Test File | Tests | Coverage |
 |-----------|-------|----------|
 | `tests/test_cloud_mode.py` | 12 | Hybrid mode routing, Cloud client, Creator Skills, usage attribution |
@@ -96,6 +96,7 @@
 | `tests/test_phase2_models_and_thumbnails.py` | 10 | Loopback-only Ollama HTTP client (tags/ps/pull/cancel/warm/unload/delete/chat), SEO & DNA Ollama integration, SystemDetector, Whisper runtime unload registry, Fal.ai redaction/DPAPI/Leak Guard, 3-mode thumbnail routing, Option A spec check, 6-item nav UI smoke |
 | `tests/test_phase3_cloud_auth_and_analytics.py` | 5 | Loopback 1-click browser login happy path + replay 410 + state mismatch + HTTPS guard, usage breakdown analytics, `AccountPlanCard` trial/paid states, brand icon assets |
 | `tests/test_portal_sync.py` | 7 | Portal live AI switching (unconfigured/Ollama/BYO/Cloud/`402`/`401`), 3-mode thumbnail gen + `409` lock + `401` sign-in + `safe_child` preview, two-way DNA v2 + offline preservation, zero secret leakage in `/api/status`, strict CSRF guard + `no-store`, brand icons & spec check, `hot_topics` |
+| `tests/test_quick_start_launchpad.py` | 3 | 0/4→4/4 status transitions, smart next-step highlight, Hide/Show toggle persistence, drag-over highlight, Dark/Light theme & zero jargon |
 | `tests/test_release_hygiene.py` | 8 | Leak Guard (incl. `browser_profiles/`), `.gitignore`, `--fresh-profile`, `nvidia-smi` parser, clean connect dialog labels |
 
 ---
@@ -151,6 +152,9 @@
     - Added `/brand/icon.png`, `/favicon.ico`, zero-secret `/api/status`, two-way `/api/dna` & `/api/dna/optimize`, `/api/workspaces` & `/api/workspaces/switch`, safe offline `_sync_channel_memory()`, live 3-mode `POST /api/thumbnails/generate` + `safe_child` preview, atomic `.tmp`→`fsync`→`os.replace` writes in `core/channel_memory.py` & `core/channel_dna.py`, and external-change reload on `WindowActivate` in `ui/channel_dna_widget.py` / `ui/desktop_app.py`.
     - Updated Portal HTML/CSS/JS with the new brand logo/favicon, topbar AI status pill & workspace switcher, editable `Channel DNA` tab, dynamic `GLOBAL_LANGUAGES`, fixed Trend Radar `hot_topics`, inline AI/credits/lock callout banner, and full jargon scrub.
 
+12. **Interactive Studio Quick Start Launchpad (`v0.7.1` Final Polish):**
+    - Replaced the static 3-step Queue strip in `ui/queue_empty_state.py` with a scroll-safe, Dark/Light-adaptive 2×2 **Quick Start Launchpad** featuring live status pills (`X of 4 Ready` / `All Set — Ready to Create!`), `4px` progress bar (cobalt → emerald), persisted Hide/Show toggle (`quick_start_hidden` in `core/user_settings.py`), smart next-step highlight (`Set up →`), tactile drag-over border highlight (`dragActive`), and live auto-refresh on boot, Queue switch, WindowActivate, and Whisper download completion.
+
 ---
 
 ## 4. Non-Negotiable Engineering, Security & UI Guardrails
@@ -173,11 +177,11 @@
 | Git Branch | `main` (`v0.7.1` committed & tagged locally — ready to test & push) |
 | Latest Base Commit | `38b646d` (`v0.6.0`, on remote) → superseded by local `v0.6.1`, `v0.7.0` & `v0.7.1` |
 | Git Remote / Tags | Public `origin` configured (`v0.5.0`, `v0.6.0` on remote); annotated tags `v0.7.0`, `v0.7.1` created locally (not yet pushed) |
-| Unit Tests | **129 / 129 passed** (`0` failures, `0` errors, `0` skipped, `0` warnings — 16.5s, incl. Portal Sync + Global Language/Browser + Phase 1/2/3 + AST `&` guard) |
-| Onedir Build | `dist\TubeDesk\TubeDesk.exe` **present** (`687.44 MB`, `1,698` files; portal templates/static & brand icons verified; lightweight Playwright driver `129` files, `0` Chromium/`ms-playwright`, `0` raw `assets/brand/` PNGs, `0` `browser_profiles/` files) |
+| Unit Tests | **132 / 132 passed** (`0` failures, `0` errors, `0` skipped, `0` warnings — 16.8s, incl. Quick Start Launchpad + Portal Sync + Global Language/Browser + Phase 1/2/3 + AST `&` guard) |
+| Onedir Build | `dist\TubeDesk\TubeDesk.exe` **present** (`687.45 MB`, `1,698` files; portal templates/static & brand icons verified; lightweight Playwright driver `129` files, `0` Chromium/`ms-playwright`, `0` raw `assets/brand/` PNGs, `0` `browser_profiles/` files) |
 | Leak Guard & Self-Checks | `LEAK GUARD OK` (`0` hits) · frozen `--self-check` OK (`QtSvg` + `playwright` + `core.browser_session` + `core.language_support` + `GUI_BOOT=OK`) · frozen `--fresh-profile` isolation OK (`GUI_BOOT=OK`) |
-| Installer (`TubeDesk-Setup-x64.exe`) | **COMPILED (`v0.7.1`)** — `dist\installer\TubeDesk-Setup-x64.exe` (**157.57 MB**, `165,225,264` bytes) |
-| Installer SHA256 | `EC5DAE18B658A754917A8F1910E940B82789FF718FB9C355D97501F7D7056A52` |
+| Installer (`TubeDesk-Setup-x64.exe`) | **COMPILED (`v0.7.1`)** — `dist\installer\TubeDesk-Setup-x64.exe` (**157.57 MB**, `165,228,073` bytes) |
+| Installer SHA256 | `592D5C069A8866D0CF2739070AEBF8BC9BC80BE0619F2776FA1E7AC3523DB68F` |
 | Inno Setup 6 (`ISCC.exe`) | Inno Setup 6.7.3 at `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe` (detected automatically by `build\build_exe.ps1`) |
 | `.env.example` Keys | `GROQ_API_KEY`, `GROQ_FALLBACK_KEY`, `GROQ_MODEL`, `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE_TYPE`, `TUBEDESK_API_KEY`, `TUBEDESK_CLOUD_URL`, `TUBEDESK_EXECUTION_MODE`, `TUBEDESK_TRIAL_URL` |
 
@@ -198,7 +202,7 @@
 3. [ ] **Test Locally & Publish Public GitHub Release `v0.7.1`:**
    - Install & launch `dist\installer\TubeDesk-Setup-x64.exe` (`v0.7.1`) locally to confirm global 99+ language hints, honest Gemini/ChatGPT session tracking + `Test Thumbnail`, crisp SVG icons, DWM titlebars, `Models` hub, brand icon, and 1-click Cloud browser login.
    - Push `main` and annotated tag `v0.7.1` to `origin`.
-   - Publish GitHub Release `v0.7.1` attaching `TubeDesk-Setup-x64.exe` (157.57 MB) and SHA256 `EC5DAE18B658A754917A8F1910E940B82789FF718FB9C355D97501F7D7056A52`.
+   - Publish GitHub Release `v0.7.1` attaching `TubeDesk-Setup-x64.exe` (157.57 MB) and SHA256 `592D5C069A8866D0CF2739070AEBF8BC9BC80BE0619F2776FA1E7AC3523DB68F`.
 4. **Post-Launch Backlog:**
    - Phase B: Extract `ProcessingWorker`, `YouTubeAuthWorker`, `YouTubeUploadWorker`, and dialogs out of `ui/desktop_app.py`.
    - Wire Auto-Pilot to Publish scheduler/playlist options.

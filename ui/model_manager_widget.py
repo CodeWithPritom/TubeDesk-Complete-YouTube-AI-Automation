@@ -189,6 +189,8 @@ class ModelManagerWidget(QWidget):
         self.refresh_table()
         if hasattr(self.win, "_log"):
             self.win._log(f"Whisper model '{model_id}' is downloaded and ready.", "success")
+        if hasattr(self.win, "_refresh_empty_state_checklist"):
+            self.win._refresh_empty_state_checklist()
 
     def _on_fail(self, err: str) -> None:
         self.btn_download.setEnabled(True)

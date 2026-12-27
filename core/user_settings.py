@@ -44,6 +44,7 @@ def _defaults() -> Dict[str, Any]:
         "thumbnail_headless": False,
         "thumbnail_api_provider": "cloud",
         "thumbnail_local_backend": "auto",
+        "quick_start_hidden": False,
     }
 
 
@@ -104,6 +105,12 @@ def load_user_settings() -> Dict[str, Any]:
     data["thumbnail_api_provider"] = tapi if tapi in ("cloud", "fal", "gemini", "openai") else "cloud"
     tloc = str(data.get("thumbnail_local_backend") or "auto").strip().lower()
     data["thumbnail_local_backend"] = tloc if tloc in ("auto", "comfyui", "sd_forge") else "auto"
+    raw_qs = data.get("quick_start_hidden")
+    data["quick_start_hidden"] = raw_qs is True or str(raw_qs).strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
 
     # Prefer live env overrides when set for this process
     env_mode = (
@@ -143,6 +150,7 @@ def save_user_settings(
     thumbnail_headless: bool | None = None,
     thumbnail_api_provider: str | None = None,
     thumbnail_local_backend: str | None = None,
+    quick_start_hidden: bool | None = None,
 ) -> Dict[str, Any]:
     data = load_user_settings()
     if execution_mode is not None:
@@ -186,6 +194,8 @@ def save_user_settings(
     if thumbnail_local_backend is not None:
         tl = str(thumbnail_local_backend).strip().lower()
         data["thumbnail_local_backend"] = tl if tl in ("auto", "comfyui", "sd_forge") else "auto"
+    if quick_start_hidden is not None:
+        data["quick_start_hidden"] = bool(quick_start_hidden)
 
     path = Path(USER_SETTINGS_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)

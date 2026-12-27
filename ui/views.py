@@ -68,6 +68,8 @@ def build_queue_workspace(win: Any) -> QWidget:
         on_add_folder=win._add_folder_dialog,
         on_step_channel=win._open_channel_dna_settings,
         on_step_ai=win._open_ai_connect_dialog,
+        on_step_media=win._open_quick_start_media,
+        on_step_youtube=win._add_youtube_channel,
     )
     win.queue_view_stack.addWidget(win.queue_empty_state)
 
@@ -762,6 +764,7 @@ def build_settings_workspace(win: Any) -> QWidget:
 
     # ── TAB 2: AI & Connections ──────────────────────────────────
     tab_ai_scroll = QScrollArea()
+    win.settings_ai_scroll = tab_ai_scroll
     tab_ai_scroll.setWidgetResizable(True)
     tab_ai_scroll.setFrameShape(QFrame.Shape.NoFrame)
     tab_ai_inner = QWidget()
