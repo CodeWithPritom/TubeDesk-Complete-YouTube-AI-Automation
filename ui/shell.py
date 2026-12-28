@@ -28,7 +28,7 @@ WORKSPACES: List[Tuple[str, str, str]] = [
     ("seo", "SEO", "Review titles, descriptions, tags & thumbnails"),
     ("publish", "Publish", "Upload and schedule to YouTube"),
     ("models", "Models", "Local AI models (Ollama & Whisper), GPU VRAM & system check"),
-    ("insights", "Insights", "Channel analytics and growth portal"),
+    ("insights", "Growth", "Free VidIQ Alternative — Outliers, SEO Audit, Competitor Spy, Ideas & Scripts"),
     ("settings", "Settings", "Channel DNA, AI & Connections, and Advanced tools"),
 ]
 
@@ -42,6 +42,7 @@ def build_top_bar(
     on_add_channel: Optional[Callable[[], None]] = None,
     on_ai_status: Optional[Callable[[], None]] = None,
     on_channel_menu: Optional[Callable[[], None]] = None,
+    on_feedback: Optional[Callable[[], None]] = None,
 ) -> Tuple[QFrame, Dict[str, QWidget]]:
     """Minimal top bar: Brand · Workspace · AI Status Pill · Channel Switcher · ? · Theme."""
     bar = QFrame()
@@ -137,6 +138,18 @@ def build_top_bar(
     btn_portal.setVisible(False)
     btn_portal.clicked.connect(on_portal)
 
+    btn_feedback = QPushButton("")
+    btn_feedback.setObjectName("ghostBtn")
+    btn_feedback.setIcon(svg_icon("feedback", theme_palette("dark")["text_secondary"], 16))
+    btn_feedback.setIconSize(QSize(16, 16))
+    btn_feedback.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn_feedback.setFixedWidth(34)
+    btn_feedback.setFixedHeight(30)
+    btn_feedback.setToolTip("Report Bug / Request Feature")
+    if on_feedback:
+        btn_feedback.clicked.connect(on_feedback)
+    layout.addWidget(btn_feedback)
+
     btn_help = QPushButton("")
     btn_help.setObjectName("ghostBtn")
     btn_help.setIcon(svg_icon("help", theme_palette("dark")["text_secondary"], 16))
@@ -169,6 +182,7 @@ def build_top_bar(
         "btn_add_channel": btn_add_channel,
         "btn_theme": btn_theme,
         "btn_portal": btn_portal,
+        "btn_feedback": btn_feedback,
         "btn_help": btn_help,
     }
     return bar, refs
@@ -182,7 +196,7 @@ def build_nav_rail(
     """Left crisp SVG icon + label rail for workspace switching."""
     rail = QFrame()
     rail.setObjectName("navRail")
-    rail.setFixedWidth(76)
+    rail.setFixedWidth(84)
 
     layout = QVBoxLayout(rail)
     layout.setContentsMargins(6, 10, 6, 10)
@@ -201,7 +215,15 @@ def build_nav_rail(
         btn.setToolTip(tip)
         btn.setProperty("ws_id", ws_id)
         btn.setProperty("active", "false")
-        btn.setFixedHeight(58)
+        if ws_id == "insights":
+            btn.setProperty("featured", "true")
+            badge = QLabel("FREE", btn)
+            badge.setObjectName("navFreeBadge")
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            badge.setGeometry(40, 3, 31, 13)
+            btn._free_badge = badge  # type: ignore[attr-defined]
+        btn.setFixedHeight(60)
         btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         btn.clicked.connect(lambda _=False, i=ws_id: on_select(i))
         layout.addWidget(btn)
@@ -234,6 +256,11 @@ def refresh_shell_icons(
     """Re-tint all shell SVG icons when switching between Dark and Light modes."""
     pal = theme_palette(theme_name)
     set_nav_active(nav_buttons, active_id, theme_name=theme_name)
+
+    btn_fb = top_refs.get("btn_feedback")
+    if isinstance(btn_fb, QAbstractButton):
+        btn_fb.setIcon(svg_icon("feedback", pal["text_secondary"], 16))
+        btn_fb.setIconSize(QSize(16, 16))
 
     btn_help = top_refs.get("btn_help")
     if isinstance(btn_help, QAbstractButton):

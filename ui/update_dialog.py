@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -32,7 +33,7 @@ from core.updater import (
     UpdateCancelledError,
     UpdateInfo,
     UpdateSecurityError,
-    check_for_update,
+    check_for_update_detailed,
     download_and_verify_installer,
     launch_installer,
     normalize_version,
@@ -45,23 +46,28 @@ class UpdateCheckWorker(QThread):
     """Background worker that checks for a newer TubeDesk release."""
 
     result_ready = pyqtSignal(object)  # Optional[UpdateInfo]
+    check_summary = pyqtSignal(dict)  # {"current", "latest", "source", "status"}
 
     def __init__(
         self,
         *,
         current_version: str = APP_VERSION,
         ignore_skipped: bool = False,
+        bust_cache: bool = False,
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
         self._current_version = current_version
         self._ignore_skipped = ignore_skipped
+        self._bust_cache = bust_cache
 
     def run(self) -> None:
-        info = check_for_update(
+        info, summary = check_for_update_detailed(
             current_version=self._current_version,
             ignore_skipped=self._ignore_skipped,
+            bust_cache=self._bust_cache,
         )
+        self.check_summary.emit(summary)
         self.result_ready.emit(info)
 
 
@@ -117,6 +123,8 @@ class UpdateBanner(QFrame):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setObjectName("updateBanner")
+        self.setMinimumHeight(40)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._update_info: Optional[UpdateInfo] = None
         self._theme = "dark"
 
@@ -160,6 +168,9 @@ class UpdateBanner(QFrame):
         ver = normalize_version(info.version)
         self._label.setText(f"Update available: TubeDesk v{ver}")
         self.setVisible(True)
+        self.show()
+        self.raise_()
+        self.adjustSize()
 
     def current_update(self) -> Optional[UpdateInfo]:
         return self._update_info

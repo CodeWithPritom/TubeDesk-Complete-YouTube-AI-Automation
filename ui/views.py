@@ -70,6 +70,7 @@ def build_queue_workspace(win: Any) -> QWidget:
         on_step_ai=win._open_ai_connect_dialog,
         on_step_media=win._open_quick_start_media,
         on_step_youtube=win._add_youtube_channel,
+        on_open_growth_studio=win._open_ai_portal,
     )
     win.queue_view_stack.addWidget(win.queue_empty_state)
 
@@ -272,6 +273,13 @@ def build_seo_workspace(win: Any) -> QWidget:
     win.btn_send_to_uploader.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_send_to_uploader.clicked.connect(win._send_current_to_uploader)
     inspect_header_layout.addWidget(win.btn_send_to_uploader)
+
+    win.btn_seo_growth_studio = QPushButton("Audit && Ideas ↗")
+    win.btn_seo_growth_studio.setObjectName("ghostBtn")
+    win.btn_seo_growth_studio.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_seo_growth_studio.setToolTip("Open TubeDesk Growth Studio (100-Pt Audit, Competitor Spy & Viral Ideas)")
+    win.btn_seo_growth_studio.clicked.connect(win._open_ai_portal)
+    inspect_header_layout.addWidget(win.btn_seo_growth_studio)
 
     inspect_header_layout.addStretch()
     win.lbl_inspect_status = QLabel("Select a processed video")
@@ -559,21 +567,22 @@ def build_insights_workspace(win: Any) -> QWidget:
     layout.setSpacing(12)
 
     header_row = QHBoxLayout()
-    title = QLabel("Channel Insights")
+    title = QLabel("AI Growth Studio")
     title.setStyleSheet("font-size: 18px; font-weight: 700;")
     header_row.addWidget(title)
     header_row.addStretch(1)
     win.btn_refresh_memory = QPushButton("Sync from YouTube")
-    win.btn_refresh_memory.setObjectName("primaryBtn")
+    win.btn_refresh_memory.setObjectName("actionBtn")
     win.btn_refresh_memory.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_refresh_memory.setToolTip(
         "Scan your connected channel videos, topics, and tags to enrich Channel DNA"
     )
     win.btn_refresh_memory.clicked.connect(win._refresh_channel_memory)
     header_row.addWidget(win.btn_refresh_memory)
-    win.btn_open_portal = QPushButton("Open Analytics Portal")
-    win.btn_open_portal.setObjectName("actionBtn")
+    win.btn_open_portal = QPushButton("Launch Growth Studio ↗")
+    win.btn_open_portal.setObjectName("primaryBtn")
     win.btn_open_portal.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_open_portal.setToolTip("Open Free VidIQ Alternative (100-Pt Audit, Competitor Spy, Ideas & Scripts)")
     win.btn_open_portal.clicked.connect(win._open_ai_portal)
     header_row.addWidget(win.btn_open_portal)
     layout.addLayout(header_row)
@@ -1002,6 +1011,37 @@ def build_settings_workspace(win: Any) -> QWidget:
     win.btn_check_updates.clicked.connect(win._check_for_updates_manual)
     up_lay.addWidget(win.btn_check_updates)
     adv_lay.addWidget(updates_box)
+
+    feedback_box = QGroupBox("Feedback && Community")
+    fb_lay = QHBoxLayout(feedback_box)
+    fb_lay.addWidget(
+        QLabel("Found a bug or have an idea? Send a report with optional anonymized diagnostics."),
+        1,
+    )
+    win.btn_open_feedback = QPushButton("Report Bug / Request Feature")
+    win.btn_open_feedback.setObjectName("actionBtn")
+    win.btn_open_feedback.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_open_feedback.clicked.connect(win._open_feedback_dialog)
+    fb_lay.addWidget(win.btn_open_feedback)
+    adv_lay.addWidget(feedback_box)
+
+    privacy_box = QGroupBox("Privacy && Anonymous Analytics")
+    pr_lay = QVBoxLayout(privacy_box)
+    win.chk_telemetry_enabled = QCheckBox(
+        "Share anonymous usage statistics to help improve TubeDesk"
+    )
+    win.chk_telemetry_enabled.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.chk_telemetry_enabled.setChecked(bool(_settings.get("telemetry_enabled", True)))
+    win.chk_telemetry_enabled.toggled.connect(win._on_telemetry_toggled)
+    pr_lay.addWidget(win.chk_telemetry_enabled)
+    pr_note = QLabel(
+        "Never collects video files, titles, transcripts, channel names, file paths, or personal data. "
+        "Uses a random local UUIDv4 install ID."
+    )
+    pr_note.setObjectName("statusLabel")
+    pr_note.setWordWrap(True)
+    pr_lay.addWidget(pr_note)
+    adv_lay.addWidget(privacy_box)
 
     adv_lay.addStretch(1)
     tab_adv_scroll.setWidget(tab_adv_inner)

@@ -633,6 +633,16 @@ class TubeDeskCloudClient:
         result = data.get("result")
         if not isinstance(result, dict):
             result = {"output": result} if result is not None else {}
+        if data.get("credits_charged") is not None:
+            try:
+                self._last_credits_charged = int(data["credits_charged"])
+            except (TypeError, ValueError):
+                pass
+        if data.get("credits_remaining") is not None:
+            try:
+                self._last_credits_remaining = int(data["credits_remaining"])
+            except (TypeError, ValueError):
+                pass
         return {
             "ok": bool(data.get("ok", True)),
             "skill_slug": data.get("skill_slug") or slug,

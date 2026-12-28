@@ -267,12 +267,14 @@ class QueueEmptyStateWidget(QFrame):
         on_step_ai: Callable[[], None],
         on_step_media: Optional[Callable[[], None]] = None,
         on_step_youtube: Optional[Callable[[], None]] = None,
+        on_open_growth_studio: Optional[Callable[[], None]] = None,
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
         self.setObjectName("workspaceChrome")
         self._theme = "dark"
         self._qs_hidden = False
+        self._spotlight_hidden = False
         self._last_snapshot: Dict[str, Any] = {}
 
         root = QVBoxLayout(self)
@@ -442,6 +444,64 @@ class QueueEmptyStateWidget(QFrame):
         play.addWidget(self.qs_grid_wrap)
 
         outer.addWidget(self.quick_start_panel, 0, Qt.AlignmentFlag.AlignHCenter)
+        outer.addSpacing(12)
+
+        # ── Sleek Collapsible AI Growth Studio Spotlight ─────────
+        self.growth_spotlight_card = QFrame()
+        self.growth_spotlight_card.setObjectName("growthSpotlightCard")
+        self.growth_spotlight_card.setMinimumWidth(520)
+        self.growth_spotlight_card.setMaximumWidth(740)
+        self.growth_spotlight_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        gslay = QVBoxLayout(self.growth_spotlight_card)
+        gslay.setContentsMargins(16, 12, 16, 12)
+        gslay.setSpacing(8)
+
+        gs_hdr = QHBoxLayout()
+        gs_hdr.setSpacing(8)
+        self._gs_icon = QLabel()
+        self._gs_icon.setPixmap(svg_pixmap("insights", Tokens.accent, 18))
+        gs_hdr.addWidget(self._gs_icon)
+
+        gs_title = QLabel("AI Growth Studio")
+        gs_title.setStyleSheet("font-size: 13.5px; font-weight: 700;")
+        gs_hdr.addWidget(gs_title)
+
+        gs_pill = QLabel("Free VidIQ Alternative")
+        gs_pill.setObjectName("spotlightPill")
+        gs_hdr.addWidget(gs_pill)
+
+        gs_hdr.addStretch(1)
+
+        self.btn_toggle_spotlight = QPushButton("Hide")
+        self.btn_toggle_spotlight.setObjectName("ghostBtn")
+        self.btn_toggle_spotlight.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_toggle_spotlight.setFixedHeight(26)
+        self.btn_toggle_spotlight.clicked.connect(self.toggle_growth_spotlight)
+        gs_hdr.addWidget(self.btn_toggle_spotlight)
+        gslay.addLayout(gs_hdr)
+
+        self.growth_spotlight_body = QWidget()
+        gs_body = QHBoxLayout(self.growth_spotlight_body)
+        gs_body.setContentsMargins(0, 0, 0, 0)
+        gs_body.setSpacing(12)
+
+        gs_desc = QLabel(
+            "100-Pt Video Audit · Competitor Outlier Spy · Viral Ideas & Scripts"
+        )
+        gs_desc.setObjectName("statusLabel")
+        gs_desc.setWordWrap(True)
+        gs_body.addWidget(gs_desc, 1)
+
+        self.btn_launch_growth_studio = QPushButton("Launch Growth Studio ↗")
+        self.btn_launch_growth_studio.setObjectName("primaryBtn")
+        self.btn_launch_growth_studio.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_launch_growth_studio.setMinimumWidth(178)
+        self.btn_launch_growth_studio.setFixedHeight(34)
+        self.btn_launch_growth_studio.clicked.connect(on_open_growth_studio or noop)
+        gs_body.addWidget(self.btn_launch_growth_studio, 0, Qt.AlignmentFlag.AlignVCenter)
+        gslay.addWidget(self.growth_spotlight_body)
+
+        outer.addWidget(self.growth_spotlight_card, 0, Qt.AlignmentFlag.AlignHCenter)
         outer.addStretch(2)
 
         scroll.setWidget(canvas)
@@ -451,16 +511,39 @@ class QueueEmptyStateWidget(QFrame):
         self.btn_step_channel = self.card_channel
         self.btn_step_ai = self.card_ai
 
-        # Hydrate initial hidden preference without triggering a write
+        # Hydrate initial hidden preferences without triggering writes
         try:
             from core.user_settings import load_user_settings
 
+            _cfg = load_user_settings()
             self.set_quick_start_hidden(
-                bool(load_user_settings().get("quick_start_hidden", False)),
+                bool(_cfg.get("quick_start_hidden", False)),
+                persist=False,
+            )
+            self.set_growth_spotlight_hidden(
+                bool(_cfg.get("growth_spotlight_hidden", False)),
                 persist=False,
             )
         except Exception:
             pass
+
+    def is_growth_spotlight_hidden(self) -> bool:
+        return self._spotlight_hidden
+
+    def set_growth_spotlight_hidden(self, hidden: bool, *, persist: bool = True) -> None:
+        self._spotlight_hidden = bool(hidden)
+        self.growth_spotlight_body.setVisible(not self._spotlight_hidden)
+        self.btn_toggle_spotlight.setText("Show" if self._spotlight_hidden else "Hide")
+        if persist:
+            try:
+                from core.user_settings import save_user_settings
+
+                save_user_settings(growth_spotlight_hidden=self._spotlight_hidden)
+            except Exception:
+                pass
+
+    def toggle_growth_spotlight(self) -> None:
+        self.set_growth_spotlight_hidden(not self._spotlight_hidden, persist=True)
 
     def set_drag_active(self, active: bool) -> None:
         val = "true" if active else "false"
@@ -494,10 +577,12 @@ class QueueEmptyStateWidget(QFrame):
         self.btn_add_video.setIcon(svg_icon("upload_video", "#ffffff", 16))
         self.btn_add_folder.setIcon(svg_icon("folder", pal["text_secondary"], 16))
         self._qs_icon.setPixmap(svg_pixmap("sparkles", Tokens.accent, 18))
+        self._gs_icon.setPixmap(svg_pixmap("insights", Tokens.accent, 18))
         for card in self.step_cards.values():
             card.apply_theme(theme_name)
         _repolish(self.drop_card)
         _repolish(self.quick_start_panel)
+        _repolish(self.growth_spotlight_card)
         _repolish(self.quick_start_progress)
         _repolish(self.lbl_qs_progress)
 

@@ -1121,6 +1121,10 @@ class DesktopMainWindow(QMainWindow):
 
     def _apply_theme(self, theme_name: str):
         self.current_theme = theme_name
+        try:
+            save_user_settings(ui_theme="light" if theme_name == "light" else "dark")
+        except Exception:
+            pass
         self.setStyleSheet(stylesheet_for(theme_name))
         from ui.shell import refresh_shell_icons
         from ui.theme import apply_windows_titlebar
@@ -1180,6 +1184,13 @@ class DesktopMainWindow(QMainWindow):
         titles = {ws_id: label for ws_id, label, _ in WORKSPACES}
         if hasattr(self, "lbl_workspace_title"):
             self.lbl_workspace_title.setText(titles.get(workspace_id, workspace_id.title()))
+        if os.environ.get("QT_QPA_PLATFORM", "").strip().lower() != "offscreen":
+            try:
+                from core.telemetry import track_event
+
+                track_event("tab_viewed", tab=workspace_id)
+            except Exception:
+                pass
         # Keep legacy tabs index in sync for any leftover references
         if hasattr(self, "tabs") and workspace_id in ("queue", "seo", "publish"):
             self.tabs.setCurrentIndex({"queue": 0, "seo": 1, "publish": 2}[workspace_id])
@@ -1201,6 +1212,7 @@ class DesktopMainWindow(QMainWindow):
             on_add_channel=self._add_youtube_channel,
             on_ai_status=self._open_ai_connect_dialog,
             on_channel_menu=self._show_channel_menu,
+            on_feedback=self._open_feedback_dialog,
         )
         self._top_bar_refs = top_refs
         self.lbl_workspace_title = top_refs["workspace_title"]
@@ -1272,6 +1284,13 @@ class DesktopMainWindow(QMainWindow):
         main_layout.addWidget(status_bar)
 
         self._log("TubeDesk ready. Add videos or drop a folder into Queue to begin.", "info")
+        if os.environ.get("QT_QPA_PLATFORM", "").strip().lower() != "offscreen":
+            try:
+                from core.telemetry import track_event
+
+                track_event("app_started")
+            except Exception:
+                pass
         QTimer.singleShot(400, self._refresh_insights_ui)
         QTimer.singleShot(500, self._refresh_ai_status_ui)
         QTimer.singleShot(800, self._refresh_cloud_status_bar)
@@ -1301,10 +1320,37 @@ class DesktopMainWindow(QMainWindow):
         from ui.update_dialog import UpdateCheckWorker
 
         self._manual_update_check = manual
-        worker = UpdateCheckWorker(ignore_skipped=ignore_skipped, parent=self)
+        worker = UpdateCheckWorker(
+            ignore_skipped=ignore_skipped,
+            bust_cache=manual,
+            parent=self,
+        )
+        worker.check_summary.connect(self._on_update_check_summary)
         worker.result_ready.connect(self._on_update_check_result)
         self._update_check_worker = worker
         worker.start()
+
+    def _on_update_check_summary(self, summary: dict):
+        curr = str((summary or {}).get("current") or "")
+        latest = str((summary or {}).get("latest") or curr)
+        source = str((summary or {}).get("source") or "none")
+        status = str((summary or {}).get("status") or "unknown")
+        if hasattr(self, "_log"):
+            if status == "update_available":
+                self._log(
+                    f"Update available: TubeDesk v{latest} (current v{curr}, source={source})",
+                    "info",
+                )
+            elif status == "offline":
+                self._log(
+                    f"Update check: offline/unreachable (current v{curr})",
+                    "info",
+                )
+            else:
+                self._log(
+                    f"Update check: current v{curr}, latest v{latest} (source={source}, status={status})",
+                    "info",
+                )
 
     def _on_update_check_result(self, info):
         manual = bool(getattr(self, "_manual_update_check", False))
@@ -1319,6 +1365,12 @@ class DesktopMainWindow(QMainWindow):
                 banner.show_update(info)
             if lbl is not None:
                 lbl.setText(f"Update available: v{info.version}")
+            try:
+                from core.telemetry import track_event
+
+                track_event("funnel_step", step="update_prompted")
+            except Exception:
+                pass
             if manual:
                 self._open_update_dialog(info)
         else:
@@ -1336,10 +1388,28 @@ class DesktopMainWindow(QMainWindow):
                 )
 
     def _open_update_dialog(self, info):
+        try:
+            from core.telemetry import track_event
+
+            track_event("funnel_step", step="update_started")
+        except Exception:
+            pass
         from ui.update_dialog import UpdateDialog
 
         dlg = UpdateDialog(info, parent=self)
         dlg.exec()
+
+    def _open_feedback_dialog(self):
+        from ui.feedback_dialog import FeedbackDialog
+
+        dlg = FeedbackDialog(self, parent=self)
+        dlg.exec()
+
+    def _on_telemetry_toggled(self, checked: bool):
+        save_user_settings(telemetry_enabled=bool(checked))
+        if hasattr(self, "_log"):
+            state = "enabled" if checked else "disabled"
+            self._log(f"Anonymous usage statistics {state}.", "info")
 
     def _skip_update_version(self, version: str):
         try:
@@ -1974,6 +2044,13 @@ class DesktopMainWindow(QMainWindow):
                     self.video_queue.append(v_info)
                     added_count += 1
 
+        if added_count > 0:
+            try:
+                from core.telemetry import track_event
+
+                track_event("funnel_step", step="video_added")
+            except Exception:
+                pass
         self._refresh_table()
         if added_count > 0:
             self._log(f"Added {added_count} video file(s) to queue.", "info")
@@ -3320,6 +3397,19 @@ class DesktopMainWindow(QMainWindow):
             status_text = result["seo_notice"]
         else:
             status_text = "Done" if raw_status in ("Success", "Captions ready") else "Error"
+        try:
+            from core.telemetry import track_event
+
+            if raw_status in ("Success", "Captions ready"):
+                track_event("funnel_step", step="process_completed")
+                if not result.get("ai_skipped") and result.get("title"):
+                    track_event("funnel_step", step="seo_generated")
+                if result.get("thumbnail_path"):
+                    track_event("funnel_step", step="thumbnail_generated")
+            else:
+                track_event("funnel_step", step="process_failed")
+        except Exception:
+            pass
         self.table.setItem(idx, 2, QTableWidgetItem(status_text))
         
         final_p = result.get("final_video_path", "")
@@ -3511,7 +3601,8 @@ class DesktopMainWindow(QMainWindow):
         mode = self.execution_mode_combo.currentData() or EXECUTION_MODE_LOCAL
         cloud = mode == EXECUTION_MODE_CLOUD
         if hasattr(self, "cloud_engine_panel"):
-            self.cloud_engine_panel.setVisible(cloud)
+            manual_open = bool(getattr(getattr(self, "account_plan_card", None), "_manual_open", False))
+            self.cloud_engine_panel.setVisible(manual_open)
         if hasattr(self, "local_byok_panel"):
             self.local_byok_panel.setEnabled(not cloud)
         if hasattr(self, "whisper_panel"):
@@ -3586,6 +3677,11 @@ class DesktopMainWindow(QMainWindow):
             self.lbl_cloud_pricing.setText(
                 "Credit pricing: " + format_pricing_reference(status if verified else None)
             )
+        if verified and isinstance(status, dict) and hasattr(self, "lbl_vidstudio_status"):
+            rem = status.get("credits_remaining")
+            if rem is not None:
+                self.lbl_vidstudio_status.setText(f"Cloud status: Verified ({rem} cr remaining)")
+                self.lbl_vidstudio_status.setStyleSheet("color: #2d9d78; font-weight: 600;")
 
     def _open_cloud_usage_dialog(self, *_args):
         if get_execution_mode() != EXECUTION_MODE_CLOUD:
@@ -3748,10 +3844,17 @@ class DesktopMainWindow(QMainWindow):
         self._launch_browser_provider_login("gemini")
 
     def _open_ai_portal(self):
-        """Launches the FastAPI YouTube Intelligence Portal and opens it in default browser."""
+        """Launches the FastAPI YouTube Growth Studio Portal and opens it in default browser."""
         import webbrowser
         import urllib.request
         from core.app_paths import bundle_root, is_frozen, user_data_root
+
+        try:
+            from core.telemetry import track_event
+
+            track_event("funnel_step", step="insights_opened")
+        except Exception:
+            pass
 
         host = "127.0.0.1"
         port = 8000
@@ -3834,6 +3937,12 @@ class DesktopMainWindow(QMainWindow):
                 worker = getattr(panel, worker_name, None)
                 if worker is not None and worker.isRunning():
                     worker.wait(2500)
+        try:
+            from core.telemetry import flush_telemetry
+
+            flush_telemetry(sync=False)
+        except Exception:
+            pass
         event.accept()
 
 

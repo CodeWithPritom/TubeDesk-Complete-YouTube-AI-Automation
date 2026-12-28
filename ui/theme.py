@@ -175,6 +175,43 @@ QPushButton#navBtn[active="true"], QToolButton#navBtn[active="true"] {{
     color: {a.accent};
     border-left: 2px solid {a.accent};
 }}
+QToolButton#navBtn[featured="true"] {{
+    background-color: rgba(45, 157, 120, 0.10);
+    border: 1px solid rgba(45, 157, 120, 0.35);
+    color: {t['text']};
+}}
+QToolButton#navBtn[featured="true"]:hover {{
+    background-color: rgba(45, 157, 120, 0.18);
+    border-color: {a.success};
+}}
+QToolButton#navBtn[featured="true"][active="true"] {{
+    background-color: {t['bg_selected']};
+    border: 1px solid {a.accent};
+    border-left: 2px solid {a.accent};
+    color: {a.accent};
+}}
+QLabel#navFreeBadge {{
+    background-color: {a.success};
+    color: #ffffff;
+    border-radius: 5px;
+    font-size: 7.5px;
+    font-weight: 800;
+    padding: 0px 2px;
+}}
+QFrame#growthSpotlightCard {{
+    background-color: {t['bg_elevated']};
+    border: 1px solid rgba(20, 115, 230, 0.45);
+    border-radius: 10px;
+}}
+QLabel#spotlightPill {{
+    background-color: rgba(45, 157, 120, 0.14);
+    color: {a.success};
+    border: 1px solid rgba(45, 157, 120, 0.45);
+    border-radius: 9px;
+    padding: 2px 8px;
+    font-size: 10.5px;
+    font-weight: 700;
+}}
 
 QScrollArea {{
     border: none;

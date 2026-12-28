@@ -34,6 +34,50 @@ except ImportError:
     HAS_GOOGLE_API = False
 
 
+from portal.growth_engine import (
+    compute_channel_health_score,
+    enrich_videos_with_intel,
+)
+
+def parse_competitor_identifier(raw: str) -> Tuple[str, str]:
+    """Safely parse a competitor YouTube @handle, URL, or UC... channel ID."""
+    value = str(raw or "").strip()
+    if not value:
+        raise ValueError("Enter a YouTube @handle or channel URL.")
+    if len(value) > 200:
+        raise ValueError("Channel handle or URL is too long.")
+
+    # Direct UC... channel ID
+    if re.fullmatch(r"UC[A-Za-z0-9_\-]{22}", value):
+        return "channel_id", value
+
+    # Full YouTube URL
+    if value.lower().startswith(("http://", "https://")):
+        from urllib.parse import urlparse
+
+        parsed = urlparse(value)
+        host = (parsed.hostname or "").lower()
+        if host not in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+            raise ValueError("Only youtube.com channel URLs are supported.")
+        path = (parsed.path or "").strip("/")
+        m_id = re.match(r"^channel/(UC[A-Za-z0-9_\-]{22})(?:/.*)?$", path)
+        if m_id:
+            return "channel_id", m_id.group(1)
+        m_handle = re.match(r"^@([A-Za-z0-9._\-]{3,40})(?:/.*)?$", path)
+        if m_handle:
+            return "handle", m_handle.group(1)
+        m_custom = re.match(r"^(?:c|user)/([A-Za-z0-9._\-]{3,40})(?:/.*)?$", path)
+        if m_custom:
+            return "handle", m_custom.group(1)
+        raise ValueError("Paste a valid YouTube @handle or https://www.youtube.com/@channel URL.")
+
+    # @handle or bare handle
+    cleaned = value.lstrip("@").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._\-]{3,40}", cleaned):
+        raise ValueError("Handle may only contain letters, numbers, dots, underscores, or hyphens.")
+    return "handle", cleaned
+
+
 def parse_iso8601_duration(duration_str: str) -> str:
     """Converts ISO 8601 duration (e.g. PT12M34S) into mm:ss or hh:mm:ss."""
     if not duration_str:
@@ -88,6 +132,8 @@ class YouTubeAnalytics:
         self.cached_videos: List[Dict[str, Any]] = []
         self.cache_timestamp: float = 0
         self.cache_ttl_seconds: int = 300  # 5 minutes
+        self._competitor_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self.competitor_cache_ttl: int = 900  # 15 minutes (quota-safe)
 
     def bind_active_workspace(self) -> str:
         """Re-read active_channel.json + token.dpapi so Desktop switches apply immediately."""
@@ -437,7 +483,7 @@ class YouTubeAnalytics:
                     videos.append({
                         "id": item.get("id", ""),
                         "title": snippet.get("title", ""),
-                        "description": (snippet.get("description") or "")[:500],
+                        "description": (snippet.get("description") or "")[:2500],
                         "published_at": snippet.get("publishedAt", ""),
                         "thumbnail": snippet.get("thumbnails", {}).get("medium", {}).get("url", ""),
                         "duration": parse_iso8601_duration(item.get("contentDetails", {}).get("duration", "")),
@@ -512,21 +558,25 @@ class YouTubeAnalytics:
         total_likes = sum(int(v.get("like_count") or 0) for v in videos)
         total_comments = sum(int(v.get("comment_count") or 0) for v in videos)
 
-        avg_views = round(total_views / total_vids) if total_vids else 0
-        avg_likes = round(total_likes / total_vids) if total_vids else 0
-        avg_eng = round(sum(float(v.get("engagement_rate") or 0) for v in videos) / total_vids, 2) if total_vids else 0.0
+        intel = enrich_videos_with_intel(videos)
+        enriched = intel["videos"]
+        health = compute_channel_health_score(channel, enriched)
 
-        sorted_by_views = sorted(videos, key=lambda x: int(x.get("view_count") or 0), reverse=True)
+        avg_views = intel["avg_views"]
+        avg_likes = round(total_likes / total_vids) if total_vids else 0
+        avg_eng = round(sum(float(v.get("engagement_rate") or 0) for v in enriched) / total_vids, 2) if total_vids else 0.0
+
+        sorted_by_views = sorted(enriched, key=lambda x: int(x.get("view_count") or 0), reverse=True)
         top_performing = sorted_by_views[:5]
         # Underperformers: bottom of videos that still have some views (optimization targets)
-        with_views = [v for v in sorted(videos, key=lambda x: int(x.get("view_count") or 0)) if int(v.get("view_count") or 0) > 0]
+        with_views = [v for v in sorted(enriched, key=lambda x: int(x.get("view_count") or 0)) if int(v.get("view_count") or 0) > 0]
         under_performing = with_views[:5] if with_views else sorted_by_views[-5:]
-        top_engaged = sorted(videos, key=lambda x: float(x.get("engagement_rate") or 0), reverse=True)[:5]
+        top_engaged = sorted(enriched, key=lambda x: float(x.get("engagement_rate") or 0), reverse=True)[:5]
 
-        best_days, best_hours = self._compute_upload_timing(videos)
+        best_days, best_hours = self._compute_upload_timing(enriched)
 
         all_tags = []
-        for v in videos:
+        for v in enriched:
             for t in v.get("tags", []) or []:
                 if isinstance(t, str) and t.strip():
                     all_tags.append(t.lower().strip())
@@ -559,8 +609,14 @@ class YouTubeAnalytics:
             "total_likes": total_likes,
             "total_comments": total_comments,
             "avg_views": avg_views,
+            "median_views": intel["median_views"],
             "avg_likes": avg_likes,
             "avg_engagement": avg_eng,
+            "avg_audit_score": intel["avg_audit_score"],
+            "channel_health": health,
+            "outliers": intel["outliers"][:6],
+            "worst_audit_video": intel["worst_audit_video"],
+            "optimal_length": intel["optimal_length"],
             "top_performing": top_performing,
             "under_performing": under_performing,
             "top_engaged": top_engaged,
@@ -617,3 +673,107 @@ class YouTubeAnalytics:
             best_hours.append({"hour": label, "count": count})
 
         return best_days, best_hours
+
+    def _scrape_public_channel_by_handle(self, handle: str, max_results: int = 20) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+        """Fallback public scrape strictly pinned to https://www.youtube.com/@<validated_handle>."""
+        saved_handle = self.channel_handle
+        try:
+            self.channel_handle = handle
+            info, vids = self._fetch_live_authentic_data()
+            return info, vids[:max_results]
+        finally:
+            self.channel_handle = saved_handle
+
+    def inspect_competitor_channel(
+        self,
+        query: str,
+        *,
+        max_results: int = 20,
+        force_refresh: bool = False,
+    ) -> Dict[str, Any]:
+        """Quota-safe competitor outlier spy (uses OAuth youtube.readonly first + 15m cache)."""
+        id_kind, id_val = parse_competitor_identifier(query)
+        max_results = max(5, min(25, int(max_results or 20)))
+        cache_key = f"{id_kind}:{id_val.lower()}:{max_results}"
+        now = time.time()
+
+        if not force_refresh and cache_key in self._competitor_cache:
+            ts, cached_payload = self._competitor_cache[cache_key]
+            if now - ts < self.competitor_cache_ttl:
+                out = dict(cached_payload)
+                out["cached"] = True
+                return out
+
+        channel_info: Dict[str, Any] = {}
+        raw_videos: List[Dict[str, Any]] = []
+        data_source = "youtube_api"
+        quota_units = 0
+
+        service, _ = self._get_authenticated_service()
+        if service:
+            try:
+                kwargs: Dict[str, Any] = {"part": "snippet,statistics,contentDetails"}
+                if id_kind == "channel_id":
+                    kwargs["id"] = id_val
+                else:
+                    kwargs["forHandle"] = f"@{id_val}"
+                resp = service.channels().list(**kwargs).execute()
+                quota_units += 1
+                items = resp.get("items") or []
+                if items:
+                    item = items[0]
+                    snippet = item.get("snippet", {})
+                    stats = item.get("statistics", {})
+                    uploads_id = (item.get("contentDetails", {}) or {}).get("relatedPlaylists", {}).get("uploads", "")
+                    handle = snippet.get("customUrl", "") or (f"@{id_val}" if id_kind == "handle" else "")
+                    if handle and not handle.startswith("@"):
+                        handle = f"@{handle}"
+                    channel_info = {
+                        "id": item.get("id", ""),
+                        "title": snippet.get("title", ""),
+                        "custom_url": handle,
+                        "avatar": (snippet.get("thumbnails", {}) or {}).get("medium", {}).get("url", ""),
+                        "subscriber_count": int(stats.get("subscriberCount", 0) or 0),
+                        "view_count": int(stats.get("viewCount", 0) or 0),
+                        "video_count": int(stats.get("videoCount", 0) or 0),
+                    }
+                    if uploads_id:
+                        raw_videos = self._fetch_uploads_playlist(service, uploads_id, max_results=max_results)
+                        quota_units += 2
+            except Exception as exc:
+                print(f"Competitor OAuth fetch fallback: {exc}")
+
+        if not raw_videos and id_kind == "handle":
+            data_source = "public_page"
+            scraped_info, scraped_vids = self._scrape_public_channel_by_handle(id_val, max_results=max_results)
+            if not channel_info:
+                channel_info = {
+                    "id": scraped_info.get("id", ""),
+                    "title": scraped_info.get("title") or f"@{id_val}",
+                    "custom_url": scraped_info.get("custom_url") or f"@{id_val}",
+                    "avatar": scraped_info.get("avatar", ""),
+                    "subscriber_count": int(scraped_info.get("subscriber_count") or 0),
+                    "view_count": int(scraped_info.get("view_count") or 0),
+                    "video_count": int(scraped_info.get("video_count") or 0),
+                }
+            raw_videos = scraped_vids
+
+        if not channel_info and not raw_videos:
+            raise ValueError(
+                "Could not find that YouTube channel. Check the @handle or connect YouTube OAuth for reliable API lookups."
+            )
+
+        intel = enrich_videos_with_intel(raw_videos)
+        payload = {
+            "channel": channel_info,
+            "videos": intel["videos"],
+            "outliers": intel["outliers"],
+            "median_views": intel["median_views"],
+            "avg_views": intel["avg_views"],
+            "outlier_count": len(intel["outliers"]),
+            "cached": False,
+            "data_source": data_source,
+            "quota_units_used": quota_units,
+        }
+        self._competitor_cache[cache_key] = (now, payload)
+        return payload

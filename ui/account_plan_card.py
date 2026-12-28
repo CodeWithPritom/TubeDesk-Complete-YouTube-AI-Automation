@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from PyQt6.QtCore import QSize, QThread, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -16,6 +17,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -174,33 +176,47 @@ class AccountPlanCard(QGroupBox):
         si_lay.setSpacing(10)
 
         top_row = QHBoxLayout()
+        top_row.setSpacing(8)
         self.lbl_account_email = QLabel("Signed in")
         self.lbl_account_email.setStyleSheet("font-weight: 700; font-size: 13px;")
-        top_row.addWidget(self.lbl_account_email)
+        self.lbl_account_email.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.lbl_account_email.setMinimumWidth(0)
+        top_row.addWidget(self.lbl_account_email, 1)
 
         self.lbl_plan_badge = QLabel("Free Trial")
         self.lbl_plan_badge.setObjectName("skillCreditPill")
+        self.lbl_plan_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_plan_badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         top_row.addWidget(self.lbl_plan_badge)
-        top_row.addStretch(1)
+        si_lay.addLayout(top_row)
 
+        action_row = QHBoxLayout()
+        action_row.setSpacing(8)
         self.btn_refresh_account = QPushButton("Refresh")
         self.btn_refresh_account.setObjectName("ghostBtn")
+        self.btn_refresh_account.setMinimumWidth(78)
+        self.btn_refresh_account.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_refresh_account.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_refresh_account.clicked.connect(self.refresh_account_async)
-        top_row.addWidget(self.btn_refresh_account)
+        action_row.addWidget(self.btn_refresh_account)
 
         self.btn_upgrade_plan = QPushButton("Upgrade Plan")
         self.btn_upgrade_plan.setObjectName("actionBtn")
+        self.btn_upgrade_plan.setMinimumWidth(110)
+        self.btn_upgrade_plan.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_upgrade_plan.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_upgrade_plan.clicked.connect(self._open_upgrade)
-        top_row.addWidget(self.btn_upgrade_plan)
+        action_row.addWidget(self.btn_upgrade_plan)
 
         self.btn_sign_out = QPushButton("Sign Out")
         self.btn_sign_out.setObjectName("ghostBtn")
+        self.btn_sign_out.setMinimumWidth(86)
+        self.btn_sign_out.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_sign_out.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_sign_out.clicked.connect(self._sign_out)
-        top_row.addWidget(self.btn_sign_out)
-        si_lay.addLayout(top_row)
+        action_row.addWidget(self.btn_sign_out)
+        action_row.addStretch(1)
+        si_lay.addLayout(action_row)
 
         # Trial Progress Box
         self.trial_box = QWidget()
@@ -228,18 +244,20 @@ class AccountPlanCard(QGroupBox):
         self.lbl_paid_summary.setStyleSheet("font-weight: 600;")
         ab_lay.addWidget(self.lbl_paid_summary)
 
-        breakdown_row = QHBoxLayout()
+        breakdown_grid = QGridLayout()
+        breakdown_grid.setHorizontalSpacing(6)
+        breakdown_grid.setVerticalSpacing(6)
         self._bucket_labels: Dict[str, QLabel] = {}
-        for bucket in ("SEO", "Thumbnails", "Transcription", "Skills", "Profile Optimize"):
+        for idx, bucket in enumerate(("SEO", "Thumbnails", "Transcription", "Skills", "Profile Optimize")):
             pill = QLabel(f"{bucket}: 0 cr")
             pill.setStyleSheet(
                 "background: rgba(20,115,230,0.12); border: 1px solid #3e3e3e; "
                 "border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 600;"
             )
-            breakdown_row.addWidget(pill)
+            breakdown_grid.addWidget(pill, idx // 3, idx % 3)
             self._bucket_labels[bucket] = pill
-        breakdown_row.addStretch(1)
-        ab_lay.addLayout(breakdown_row)
+        breakdown_grid.setColumnStretch(3, 1)
+        ab_lay.addLayout(breakdown_grid)
 
         self.tbl_recent_usage = QTableWidget(0, 4)
         self.tbl_recent_usage.setHorizontalHeaderLabels(["Time", "Feature", "Video / Job", "Credits"])
@@ -271,12 +289,16 @@ class AccountPlanCard(QGroupBox):
         cloud_layout.setSpacing(6)
         cloud_layout.addWidget(QLabel("TubeDesk Cloud Key"))
         key_row = QHBoxLayout()
+        key_row.setSpacing(8)
         win.vidstudio_key_input = QLineEdit()
         win.vidstudio_key_input.setEchoMode(QLineEdit.EchoMode.Password)
         win.vidstudio_key_input.setPlaceholderText("td_live_…")
+        win.vidstudio_key_input.setMinimumWidth(100)
         win.vidstudio_key_input.setText(settings.get("tubedesk_api_key") or "")
         key_row.addWidget(win.vidstudio_key_input, 1)
         win.btn_toggle_vidstudio_key = QPushButton("Show")
+        win.btn_toggle_vidstudio_key.setMinimumWidth(72)
+        win.btn_toggle_vidstudio_key.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         win.btn_toggle_vidstudio_key.setCursor(Qt.CursorShape.PointingHandCursor)
         win.btn_toggle_vidstudio_key.clicked.connect(win._toggle_vidstudio_key_visibility)
         key_row.addWidget(win.btn_toggle_vidstudio_key)
@@ -381,6 +403,9 @@ class AccountPlanCard(QGroupBox):
         if hasattr(self.win, "vidstudio_key_input"):
             self.win.vidstudio_key_input.setText("")
             self.win.lbl_vidstudio_key_masked.setText("No Cloud Key saved yet.")
+        if hasattr(self.win, "lbl_vidstudio_status"):
+            self.win.lbl_vidstudio_status.setText("Cloud status: not signed in")
+            self.win.lbl_vidstudio_status.setStyleSheet("")
         self._sync_signed_in_visibility()
         if hasattr(self.win, "_sync_ai_widgets_after_connect"):
             self.win._sync_ai_widgets_after_connect()
@@ -427,6 +452,9 @@ class AccountPlanCard(QGroupBox):
         used = max(0, limit - remaining)
 
         self.lbl_account_email.setText(email)
+        if hasattr(self.win, "lbl_vidstudio_status"):
+            self.win.lbl_vidstudio_status.setText(f"Cloud status: Verified ({remaining} cr remaining)")
+            self.win.lbl_vidstudio_status.setStyleSheet(f"color: {Tokens.success}; font-weight: 600;")
         is_trial = plan == "trial" or (trial_active and plan == "free")
         self.lbl_plan_badge.setText("Free Trial" if is_trial else f"Plan: {plan.title()}")
         self.trial_box.setVisible(is_trial)

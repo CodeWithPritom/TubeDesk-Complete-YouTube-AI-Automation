@@ -45,7 +45,11 @@ def _defaults() -> Dict[str, Any]:
         "thumbnail_api_provider": "cloud",
         "thumbnail_local_backend": "auto",
         "quick_start_hidden": False,
+        "growth_spotlight_hidden": False,
+        "ui_theme": "dark",
         "skipped_update_version": "",
+        "telemetry_enabled": True,
+        "install_id": "",
     }
 
 
@@ -112,7 +116,25 @@ def load_user_settings() -> Dict[str, Any]:
         "true",
         "yes",
     )
+    raw_gs = data.get("growth_spotlight_hidden")
+    data["growth_spotlight_hidden"] = raw_gs is True or str(raw_gs).strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    raw_theme = str(data.get("ui_theme") or "dark").strip().lower()
+    data["ui_theme"] = raw_theme if raw_theme in ("dark", "light") else "dark"
     data["skipped_update_version"] = str(data.get("skipped_update_version") or "").strip()
+    raw_tel = data.get("telemetry_enabled")
+    if raw_tel is None:
+        data["telemetry_enabled"] = True
+    else:
+        data["telemetry_enabled"] = raw_tel is True or str(raw_tel).strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+    data["install_id"] = str(data.get("install_id") or "").strip()
 
     # Prefer live env overrides when set for this process
     env_mode = (
@@ -153,7 +175,11 @@ def save_user_settings(
     thumbnail_api_provider: str | None = None,
     thumbnail_local_backend: str | None = None,
     quick_start_hidden: bool | None = None,
+    growth_spotlight_hidden: bool | None = None,
+    ui_theme: str | None = None,
     skipped_update_version: str | None = None,
+    telemetry_enabled: bool | None = None,
+    install_id: str | None = None,
 ) -> Dict[str, Any]:
     data = load_user_settings()
     if execution_mode is not None:
@@ -199,8 +225,17 @@ def save_user_settings(
         data["thumbnail_local_backend"] = tl if tl in ("auto", "comfyui", "sd_forge") else "auto"
     if quick_start_hidden is not None:
         data["quick_start_hidden"] = bool(quick_start_hidden)
+    if growth_spotlight_hidden is not None:
+        data["growth_spotlight_hidden"] = bool(growth_spotlight_hidden)
+    if ui_theme is not None:
+        ut = str(ui_theme).strip().lower()
+        data["ui_theme"] = ut if ut in ("dark", "light") else "dark"
     if skipped_update_version is not None:
         data["skipped_update_version"] = str(skipped_update_version).strip().lstrip("vV")
+    if telemetry_enabled is not None:
+        data["telemetry_enabled"] = bool(telemetry_enabled)
+    if install_id is not None:
+        data["install_id"] = str(install_id).strip()
 
     path = Path(USER_SETTINGS_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)

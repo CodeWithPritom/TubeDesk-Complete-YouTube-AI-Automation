@@ -17,6 +17,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -223,6 +224,7 @@ def _fetch_cloud_manifest(
     manifest_url: str,
     *,
     timeout: float,
+    bust_cache: bool = False,
     client: Optional[httpx.Client] = None,
 ) -> Optional[Dict[str, Any]]:
     try:
@@ -234,11 +236,18 @@ def _fetch_cloud_manifest(
             "localhost",
         ):
             return None
+        url = manifest_url
+        headers = _http_headers()
+        if bust_cache:
+            sep = "&" if "?" in url else "?"
+            url = f"{url}{sep}ts={int(time.time())}"
+            headers["Cache-Control"] = "no-cache"
+            headers["Pragma"] = "no-cache"
         if client is not None:
-            resp = client.get(manifest_url, headers=_http_headers(), timeout=timeout)
+            resp = client.get(url, headers=headers, timeout=timeout)
         else:
             with httpx.Client(follow_redirects=False) as c:
-                resp = c.get(manifest_url, headers=_http_headers(), timeout=timeout)
+                resp = c.get(url, headers=headers, timeout=timeout)
         if resp.status_code != 200:
             return None
         data = resp.json()
@@ -282,22 +291,22 @@ def _build_cloud_version_url(cloud_base: Optional[str]) -> str:
     return f"{base}/api/version"
 
 
-def check_for_update(
+def check_for_update_detailed(
     current_version: str = APP_VERSION,
     *,
     cloud_url: Optional[str] = None,
     skipped_version: Optional[str] = None,
     ignore_skipped: bool = False,
+    bust_cache: bool = False,
     timeout: float = CHECK_TIMEOUT_SECONDS,
     client: Optional[httpx.Client] = None,
-) -> Optional[UpdateInfo]:
+) -> Tuple[Optional[UpdateInfo], Dict[str, str]]:
     """
-    Check for a newer TubeDesk release.
+    Check for a newer TubeDesk release and return `(info_or_none, summary)`.
 
-    1. Primary: `<cloud_url>/api/version` (public, zero auth headers).
-    2. Enrich / fallback: GitHub Releases API `/releases/latest`.
-    3. Silently returns `None` when offline, up-to-date, skipped, or invalid.
+    `summary` contains safe diagnostic keys: `current`, `latest`, `source`, `status`.
     """
+    curr_norm = normalize_version(current_version)
     if cloud_url is None or skipped_version is None:
         try:
             settings = load_user_settings()
@@ -309,16 +318,26 @@ def check_for_update(
             skipped_version = str(settings.get("skipped_update_version") or "")
 
     manifest_url = _build_cloud_version_url(cloud_url)
-    cloud = _fetch_cloud_manifest(manifest_url, timeout=timeout, client=client)
+    cloud = _fetch_cloud_manifest(
+        manifest_url,
+        timeout=timeout,
+        bust_cache=bust_cache,
+        client=client,
+    )
 
     candidate: Optional[UpdateInfo] = None
     needs_github = cloud is None
+    latest_seen = ""
+    source_seen = "none"
 
     if cloud is not None:
         c_ver = normalize_version(str(cloud.get("version") or ""))
         c_url = str(cloud.get("download_url") or "").strip()
         c_sha = _valid_sha256(str(cloud.get("sha256") or ""))
         c_notes = str(cloud.get("release_notes") or "").strip()[:2000]
+        if c_ver:
+            latest_seen = c_ver
+            source_seen = "cloud"
         if is_allowed_update_url(c_url) and is_newer_version(c_ver, current_version):
             candidate = UpdateInfo(
                 version=c_ver,
@@ -330,7 +349,6 @@ def check_for_update(
             if not c_sha or not c_notes:
                 needs_github = True
         else:
-            # Cloud may return /releases/latest (non-.exe) or older version than GitHub
             needs_github = True
 
     if needs_github:
@@ -342,6 +360,9 @@ def check_for_update(
             if not gh_sha:
                 gh_sha = extract_sha256_from_text(gh_body)
             gh_html = str(gh.get("html_url") or "").strip()
+            if gh_ver and (not latest_seen or is_newer_version(gh_ver, latest_seen)):
+                latest_seen = gh_ver
+                source_seen = "github" if source_seen == "none" else "cloud+github"
 
             if candidate is not None and parse_semver(gh_ver) == parse_semver(candidate.version):
                 candidate = UpdateInfo(
@@ -366,17 +387,72 @@ def check_for_update(
                     )
 
     if candidate is None:
-        return None
+        status = "offline" if not latest_seen else "up_to_date"
+        return None, {
+            "current": curr_norm,
+            "latest": latest_seen or curr_norm,
+            "source": source_seen,
+            "status": status,
+        }
     if not is_allowed_update_url(candidate.download_url):
-        return None
+        return None, {
+            "current": curr_norm,
+            "latest": latest_seen or curr_norm,
+            "source": source_seen,
+            "status": "blocked_url",
+        }
     if not is_newer_version(candidate.version, current_version):
-        return None
+        return None, {
+            "current": curr_norm,
+            "latest": candidate.version,
+            "source": candidate.source,
+            "status": "up_to_date",
+        }
 
     norm_skip = normalize_version(skipped_version or "")
     if not ignore_skipped and norm_skip and parse_semver(norm_skip) == parse_semver(candidate.version):
-        return None
+        return None, {
+            "current": curr_norm,
+            "latest": candidate.version,
+            "source": candidate.source,
+            "status": "skipped",
+        }
 
-    return candidate
+    return candidate, {
+        "current": curr_norm,
+        "latest": candidate.version,
+        "source": candidate.source,
+        "status": "update_available",
+    }
+
+
+def check_for_update(
+    current_version: str = APP_VERSION,
+    *,
+    cloud_url: Optional[str] = None,
+    skipped_version: Optional[str] = None,
+    ignore_skipped: bool = False,
+    bust_cache: bool = False,
+    timeout: float = CHECK_TIMEOUT_SECONDS,
+    client: Optional[httpx.Client] = None,
+) -> Optional[UpdateInfo]:
+    """
+    Check for a newer TubeDesk release.
+
+    1. Primary: `<cloud_url>/api/version` (public, zero auth headers).
+    2. Enrich / fallback: GitHub Releases API `/releases/latest`.
+    3. Silently returns `None` when offline, up-to-date, skipped, or invalid.
+    """
+    info, _summary = check_for_update_detailed(
+        current_version=current_version,
+        cloud_url=cloud_url,
+        skipped_version=skipped_version,
+        ignore_skipped=ignore_skipped,
+        bust_cache=bust_cache,
+        timeout=timeout,
+        client=client,
+    )
+    return info
 
 
 def _safe_unlink(path: Path) -> None:

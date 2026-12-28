@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -43,23 +47,26 @@ from core.channel_workspace import (
     read_active_channel_id,
     set_active_channel,
     token_path,
+    workspace_dir,
     workspace_display_name,
 )
-from core.cloud_client import CloudAPIError
+from core.cloud_client import CloudAPIError, TubeDeskCloudClient
 from core.language_support import GLOBAL_LANGUAGES
 from core.log_redact import redact_secrets
 from core.path_guard import safe_child
 from core.provider_router import generate_thumbnail_for_mode
+from core.telemetry import track_event
 from core.user_settings import load_user_settings
 from core.youtube_oauth import revoke_active_token
 from core.youtube_uploader import YouTubeUploader
 from portal.ai_strategist import AINotConfiguredError, AIStrategist
+from portal.growth_engine import enrich_videos_with_intel
 from portal.youtube_analytics import YouTubeAnalytics
 
 app = FastAPI(
     title="TubeDesk Insights Portal",
     description="Local YouTube Channel Intelligence & Creator Studio synced with TubeDesk Desktop",
-    version="0.7.1",
+    version="0.7.5",
 )
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost"}
@@ -172,20 +179,145 @@ analytics_service = YouTubeAnalytics()
 ai_service = AIStrategist()
 
 
+_CLOUD_STATUS_CACHE: Dict[str, Any] = {"key_fp": "", "ts": 0.0, "data": None}
+_CLOUD_STATUS_TTL = 60.0
+_DEFAULT_CREDIT_COSTS: Dict[str, int] = {
+    "ideas": 2,
+    "strategy": 2,
+    "script": 4,
+    "title_lab": 2,
+    "fix_video": 2,
+    "adapt_outlier": 2,
+    "thumbnail": 5,
+    "prompts": 2,
+    "dna_optimize": 1,
+}
+
+
+def _cloud_key_fingerprint(api_key: str, base_url: str) -> str:
+    if not api_key:
+        return ""
+    return hashlib.sha256(f"{base_url}|{api_key}".encode("utf-8")).hexdigest()[:16]
+
+
+def _get_live_cloud_status(*, force_refresh: bool = False) -> Optional[Dict[str, Any]]:
+    settings = load_user_settings()
+    raw_mode = str(settings.get("execution_mode") or "local_byok").strip().lower()
+    if raw_mode not in (EXECUTION_MODE_CLOUD, EXECUTION_MODE_CLOUD_LEGACY):
+        return None
+    api_key = str(settings.get("tubedesk_api_key") or "").strip()
+    if not api_key:
+        return None
+    base_url = str(settings.get("tubedesk_cloud_url") or "https://tubedesk-cloud.vercel.app").rstrip("/")
+    fp = _cloud_key_fingerprint(api_key, base_url)
+    now = time.time()
+    if (
+        not force_refresh
+        and _CLOUD_STATUS_CACHE.get("key_fp") == fp
+        and _CLOUD_STATUS_CACHE.get("data") is not None
+        and (now - float(_CLOUD_STATUS_CACHE.get("ts") or 0.0)) < _CLOUD_STATUS_TTL
+    ):
+        return dict(_CLOUD_STATUS_CACHE["data"])
+    try:
+        client = TubeDeskCloudClient(api_key=api_key, base_url=base_url, timeout=8.0)
+        data = client.get_account_status()
+        if isinstance(data, dict):
+            _CLOUD_STATUS_CACHE["key_fp"] = fp
+            _CLOUD_STATUS_CACHE["ts"] = now
+            _CLOUD_STATUS_CACHE["data"] = dict(data)
+            return dict(data)
+    except Exception:
+        if _CLOUD_STATUS_CACHE.get("key_fp") == fp and isinstance(_CLOUD_STATUS_CACHE.get("data"), dict):
+            return dict(_CLOUD_STATUS_CACHE["data"])
+    return None
+
+
+def _update_cached_credits(credits_remaining: Any) -> Optional[int]:
+    if credits_remaining is None:
+        return None
+    try:
+        val = int(credits_remaining)
+    except (TypeError, ValueError):
+        return None
+    if isinstance(_CLOUD_STATUS_CACHE.get("data"), dict):
+        _CLOUD_STATUS_CACHE["data"]["credits_remaining"] = val
+        _CLOUD_STATUS_CACHE["ts"] = time.time()
+    else:
+        settings = load_user_settings()
+        api_key = str(settings.get("tubedesk_api_key") or "").strip()
+        base_url = str(settings.get("tubedesk_cloud_url") or "https://tubedesk-cloud.vercel.app").rstrip("/")
+        _CLOUD_STATUS_CACHE["key_fp"] = _cloud_key_fingerprint(api_key, base_url)
+        _CLOUD_STATUS_CACHE["ts"] = time.time()
+        _CLOUD_STATUS_CACHE["data"] = {"credits_remaining": val}
+    return val
+
+
+def _extract_credits_remaining(fallback: Any = None) -> Optional[int]:
+    receipt = getattr(ai_service, "last_cloud_receipt", None) or {}
+    val = receipt.get("credits_remaining") if receipt.get("credits_remaining") is not None else fallback
+    updated = _update_cached_credits(val)
+    if updated is not None:
+        return updated
+    if isinstance(_CLOUD_STATUS_CACHE.get("data"), dict):
+        cached = _CLOUD_STATUS_CACHE["data"].get("credits_remaining")
+        if cached is not None:
+            try:
+                return int(cached)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _saved_ideas_path() -> Path:
+    ensure_channel_workspaces()
+    cid = read_active_channel_id()
+    return safe_child(workspace_dir(cid), "saved_ideas.json")
+
+
+def _load_saved_ideas() -> List[Dict[str, Any]]:
+    path = _saved_ideas_path()
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _write_saved_ideas(items: List[Dict[str, Any]]) -> None:
+    path = _saved_ideas_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(items[:100], indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 # --------------------------------------------------------------------------
 # Safe status & structured error helpers (zero secret exposure)
 # --------------------------------------------------------------------------
-def _safe_ai_status() -> Dict[str, Any]:
+def _safe_ai_status(*, force_refresh: bool = False) -> Dict[str, Any]:
     raw = get_ai_status()
     creds = get_active_byo_credentials()
     mode = str(raw.get("mode") or "none")
     provider = str(raw.get("provider") or "")
     model = str(creds.get("model") or "") if mode in ("ollama", "byo") else ""
+    credits_remaining: Optional[int] = None
 
     if mode == "ollama":
         pill_text = f"AI: Ollama · {model}" if raw.get("ready") else "AI: Ollama Stopped"
     elif mode == "cloud":
-        pill_text = "AI: TubeDesk Cloud"
+        cloud_status = _get_live_cloud_status(force_refresh=force_refresh) if raw.get("ready") else None
+        if isinstance(cloud_status, dict) and cloud_status.get("credits_remaining") is not None:
+            try:
+                credits_remaining = int(cloud_status["credits_remaining"])
+            except (TypeError, ValueError):
+                credits_remaining = None
+        pill_text = (
+            f"AI: TubeDesk Cloud · {credits_remaining} cr"
+            if credits_remaining is not None
+            else "AI: TubeDesk Cloud"
+        )
     elif mode == "byo" and raw.get("ready"):
         short_label = {
             "groq": "Groq",
@@ -201,6 +333,7 @@ def _safe_ai_status() -> Dict[str, Any]:
         "mode": mode,
         "provider": provider,
         "model": model,
+        "credits_remaining": credits_remaining,
         "label": str(raw.get("label") or "Not connected"),
         "pill_text": pill_text,
         "tooltip": redact_secrets(str(raw.get("tooltip") or "")),
@@ -381,6 +514,40 @@ class WorkspaceSwitchRequest(BaseModel):
     channel_id: str
 
 
+class CompetitorSpyRequest(BaseModel):
+    query: str
+    max_results: Optional[int] = 20
+    force_refresh: Optional[bool] = False
+
+
+class AdaptOutlierRequest(BaseModel):
+    title: str
+    channel_title: Optional[str] = ""
+    outlier_multiplier: Optional[float] = 0.0
+    view_count: Optional[int] = 0
+
+
+class TitleLabRequest(BaseModel):
+    draft_title: str
+    topic_notes: Optional[str] = ""
+
+
+class FixVideoRequest(BaseModel):
+    video_id: Optional[str] = ""
+    title: str
+    description: Optional[str] = ""
+    tags: Optional[List[str]] = None
+    audit: Optional[Dict[str, Any]] = None
+
+
+class SaveIdeaRequest(BaseModel):
+    title: str
+    source: Optional[str] = "ideas"
+    hook: Optional[str] = ""
+    category: Optional[str] = ""
+    notes: Optional[str] = ""
+
+
 # --------------------------------------------------------------------------
 # Web, Brand Assets & Unified Status Routes
 # --------------------------------------------------------------------------
@@ -425,20 +592,28 @@ def serve_portal_home(request: Request):
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "online", "service": "TubeDesk Insights Portal", "version": "0.7.1"}
+    return {"status": "online", "service": "TubeDesk Insights Portal", "version": "0.7.5"}
 
 
 @app.get("/api/status")
-def portal_status_endpoint():
-    """Return live, zero-secret sync state for AI, Thumbnails, Workspace, and Languages."""
+def portal_status_endpoint(force_refresh: bool = False):
+    """Return live, zero-secret sync state for AI, Thumbnails, Workspace, Theme & Languages."""
+    settings = load_user_settings()
     dna_info = load_channel_dna()
     dna = dna_info.get("dna") or {}
+    channel = analytics_service.get_channel_info(force_refresh=False)
+    theme = str(settings.get("ui_theme") or "dark").strip().lower()
+    if theme not in ("dark", "light"):
+        theme = "dark"
     return {
         "success": True,
-        "version": "0.7.1",
-        "ai": _safe_ai_status(),
+        "version": "0.7.5",
+        "theme": theme,
+        "channel_connected": bool(channel.get("connected")),
+        "ai": _safe_ai_status(force_refresh=force_refresh),
         "thumbnail": _safe_thumbnail_status(),
         "workspace": _safe_workspaces_payload(),
+        "credit_costs": dict(_DEFAULT_CREDIT_COSTS),
         "languages": GLOBAL_LANGUAGES,
         "voice_tones": DEFAULT_VOICE_TONES,
         "active_language": str(dna.get("primary_language") or "Auto-Detect"),
@@ -483,7 +658,15 @@ def get_channel_endpoint(force_refresh: bool = False):
 def get_videos_endpoint(max_results: int = 30, force_refresh: bool = False):
     try:
         videos = analytics_service.get_channel_videos(max_results=max_results, force_refresh=force_refresh)
-        return {"success": True, "count": len(videos), "data": videos}
+        intel = enrich_videos_with_intel(videos)
+        return {
+            "success": True,
+            "count": len(intel["videos"]),
+            "median_views": intel["median_views"],
+            "avg_audit_score": intel["avg_audit_score"],
+            "outlier_count": len(intel["outliers"]),
+            "data": intel["videos"],
+        }
     except Exception as e:
         return _ai_error_response(e)
 
@@ -598,7 +781,7 @@ def generate_strategy_endpoint():
         channel_info = analytics_service.get_channel_info()
         summary = analytics_service.get_analytics_summary()
         result = ai_service.analyze_channel_strategy(channel_info, summary)
-        return {"success": True, "data": result}
+        return {"success": True, "data": result, "credits_remaining": _extract_credits_remaining()}
     except Exception as e:
         return _ai_error_response(e)
 
@@ -619,7 +802,7 @@ def auto_ideas_endpoint(payload: Optional[AutoResearchRequest] = None):
             top_performing=top_vids,
             custom_override=custom,
         )
-        return {"success": True, "data": result}
+        return {"success": True, "data": result, "credits_remaining": _extract_credits_remaining()}
     except Exception as e:
         return _ai_error_response(e)
 
@@ -639,7 +822,13 @@ def generate_ideas_endpoint(payload: IdeasRequest):
             custom_override=payload.niche,
         )
         ideas = result.get("viral_ideas", [])
-        return {"success": True, "count": len(ideas), "data": ideas, "full_research": result}
+        return {
+            "success": True,
+            "count": len(ideas),
+            "data": ideas,
+            "full_research": result,
+            "credits_remaining": _extract_credits_remaining(),
+        }
     except Exception as e:
         return _ai_error_response(e)
 
@@ -654,7 +843,7 @@ def generate_script_endpoint(payload: ScriptRequest):
             language=payload.language,
             target_minutes=payload.target_minutes or 8,
         )
-        return {"success": True, "data": script}
+        return {"success": True, "data": script, "credits_remaining": _extract_credits_remaining()}
     except Exception as e:
         return _ai_error_response(e)
 
@@ -665,7 +854,7 @@ def generate_prompts_endpoint(payload: PromptsRequest):
         raise HTTPException(status_code=400, detail="Topic is required.")
     try:
         prompts = ai_service.generate_prompts(topic_or_title=payload.topic.strip())
-        return {"success": True, "data": prompts}
+        return {"success": True, "data": prompts, "credits_remaining": _extract_credits_remaining()}
     except Exception as e:
         return _ai_error_response(e)
 
@@ -679,9 +868,133 @@ def get_trending_endpoint(niche: str = ""):
             pillars = dna.get("keyword_pillars") or []
             resolved_niche = str(pillars[0]) if pillars else "YouTube Content Creation"
         insights = ai_service.get_trending_insights(niche=resolved_niche)
-        return {"success": True, "data": insights, "niche_used": resolved_niche}
+        return {
+            "success": True,
+            "data": insights,
+            "niche_used": resolved_niche,
+            "credits_remaining": _extract_credits_remaining(),
+        }
     except Exception as e:
         return _ai_error_response(e)
+
+
+# --------------------------------------------------------------------------
+# Growth Studio: Competitor Spy, Title A/B Lab, 1-Click Audit Fix & Saved Ideas
+# --------------------------------------------------------------------------
+@app.post("/api/competitor/spy")
+def competitor_spy_endpoint(payload: CompetitorSpyRequest):
+    try:
+        result = analytics_service.inspect_competitor_channel(
+            payload.query,
+            max_results=payload.max_results or 20,
+            force_refresh=bool(payload.force_refresh),
+        )
+        try:
+            # Zero PII: never send competitor handles, URLs, or titles!
+            track_event("funnel_step", step="competitor_spy_used")
+        except Exception:
+            pass
+        return {"success": True, "data": result}
+    except ValueError as exc:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "code": "invalid_channel", "detail": str(exc)},
+        )
+    except Exception as exc:
+        return _ai_error_response(exc)
+
+
+@app.post("/api/ai/adapt-outlier")
+def adapt_outlier_endpoint(payload: AdaptOutlierRequest):
+    if not str(payload.title or "").strip():
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "code": "missing_title", "detail": "Outlier video title is required."},
+        )
+    try:
+        result = ai_service.adapt_competitor_outlier(payload.model_dump())
+        return {"success": True, "data": result, "credits_remaining": _extract_credits_remaining()}
+    except Exception as exc:
+        return _ai_error_response(exc)
+
+
+@app.post("/api/ai/title-lab")
+def title_lab_endpoint(payload: TitleLabRequest):
+    if not str(payload.draft_title or "").strip():
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "code": "missing_title", "detail": "Enter a draft title to score and rewrite."},
+        )
+    try:
+        result = ai_service.score_and_rewrite_title(
+            draft_title=payload.draft_title.strip(),
+            topic_notes=str(payload.topic_notes or "").strip(),
+        )
+        return {"success": True, "data": result, "credits_remaining": _extract_credits_remaining()}
+    except Exception as exc:
+        return _ai_error_response(exc)
+
+
+@app.post("/api/ai/fix-video")
+def fix_video_endpoint(payload: FixVideoRequest):
+    if not str(payload.title or "").strip():
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "code": "missing_title", "detail": "Video title is required."},
+        )
+    try:
+        result = ai_service.fix_video_seo(
+            video={
+                "id": payload.video_id or "",
+                "title": payload.title,
+                "description": payload.description or "",
+                "tags": payload.tags or [],
+            },
+            audit=payload.audit,
+        )
+        return {"success": True, "data": result, "credits_remaining": _extract_credits_remaining()}
+    except Exception as exc:
+        return _ai_error_response(exc)
+
+
+@app.get("/api/ideas/saved")
+def list_saved_ideas_endpoint():
+    items = _load_saved_ideas()
+    return {"success": True, "count": len(items), "data": items}
+
+
+@app.post("/api/ideas/saved")
+def save_idea_endpoint(payload: SaveIdeaRequest):
+    title = str(payload.title or "").strip()
+    if not title:
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "code": "missing_title", "detail": "Idea title is required."},
+        )
+    items = _load_saved_ideas()
+    idea = {
+        "id": uuid.uuid4().hex[:10],
+        "title": title[:160],
+        "source": str(payload.source or "ideas")[:40],
+        "hook": str(payload.hook or "")[:500],
+        "category": str(payload.category or "")[:60],
+        "notes": str(payload.notes or "")[:600],
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    items.insert(0, idea)
+    _write_saved_ideas(items)
+    return {"success": True, "data": idea, "count": len(items)}
+
+
+@app.delete("/api/ideas/saved/{idea_id}")
+def delete_saved_idea_endpoint(idea_id: str):
+    clean_id = str(idea_id or "").strip()
+    items = _load_saved_ideas()
+    kept = [item for item in items if str(item.get("id") or "") != clean_id]
+    if len(kept) == len(items):
+        raise HTTPException(status_code=404, detail="Saved idea not found.")
+    _write_saved_ideas(kept)
+    return {"success": True, "count": len(kept)}
 
 
 # --------------------------------------------------------------------------
@@ -745,12 +1058,15 @@ def generate_thumbnail_endpoint(payload: ThumbnailGenerateRequest):
             content={"success": False, "code": "thumbnail_failed", "detail": msg},
         )
 
+    thumb_receipt = getattr(generate_thumbnail_for_mode, "last_receipt", None) or {}
+    credits_rem = _update_cached_credits(thumb_receipt.get("credits_remaining"))
     return {
         "success": True,
         "filename": filename,
         "preview_url": f"/api/thumbnails/preview/{filename}",
         "engine_mode": t_mode,
         "provider": b_prov if t_mode == "browser" else (api_prov if t_mode == "api" else local_backend),
+        "credits_remaining": credits_rem,
     }
 
 

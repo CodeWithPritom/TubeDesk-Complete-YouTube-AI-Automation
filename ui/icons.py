@@ -70,6 +70,11 @@ _SVG_PATHS: Dict[str, str] = {
         '<path d="M9.4 9.2a2.6 2.6 0 1 1 4.2 2c-.9.7-1.6 1.2-1.6 2.5"/>'
         '<circle cx="12" cy="17.2" r="0.6" fill="{color}" stroke="none"/>'
     ),
+    "feedback": (
+        '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'
+        '<path d="M12 8v3.5"/>'
+        '<circle cx="12" cy="14" r="0.6" fill="{color}" stroke="none"/>'
+    ),
     "activity": '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
     # Actions & cards
     "upload_video": (
