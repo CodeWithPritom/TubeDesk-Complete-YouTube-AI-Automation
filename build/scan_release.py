@@ -36,7 +36,7 @@ ALLOWED_EXAMPLE_NAMES = {
 }
 
 PUBLIC_REPO_URLS = (
-    "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-",
+    "https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation",
 )
 
 FORBIDDEN_DIR_PARTS = {

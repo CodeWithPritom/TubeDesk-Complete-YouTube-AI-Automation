@@ -26,7 +26,7 @@ from core.updater import (
 )
 
 OFFICIAL_EXE_URL = (
-    "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-/"
+    "https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/"
     "releases/download/v0.7.2/TubeDesk-Setup-x64.exe"
 )
 FAKE_PE_BYTES = b"MZ" + b"\x90" * 1022
@@ -55,27 +55,32 @@ class UpdaterUnitTests(unittest.TestCase):
         self.assertFalse(is_allowed_update_url(OFFICIAL_EXE_URL.replace("https://", "http://")))
         self.assertFalse(
             is_allowed_update_url(
-                "https://evil.example.com/CodeWithPritom/tubedesk-Complete-Automation-/releases/download/v0.7.2/x.exe"
+                "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-/releases/download/v0.7.2/TubeDesk-Setup-x64.exe"
             )
         )
         self.assertFalse(
             is_allowed_update_url(
-                "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-/releases/latest"
+                "https://evil.example.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/download/v0.7.2/x.exe"
             )
         )
         self.assertFalse(
             is_allowed_update_url(
-                "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-/releases/download/v0.7.2/../evil.exe"
+                "https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/latest"
             )
         )
         self.assertFalse(
             is_allowed_update_url(
-                "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-/releases/download/v0.7.2/payload.zip"
+                "https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/download/v0.7.2/../evil.exe"
             )
         )
         self.assertFalse(
             is_allowed_update_url(
-                "https://user:pass@github.com/CodeWithPritom/tubedesk-Complete-Automation-/releases/download/v0.7.2/a.exe"
+                "https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/download/v0.7.2/payload.zip"
+            )
+        )
+        self.assertFalse(
+            is_allowed_update_url(
+                "https://user:pass@github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/download/v0.7.2/a.exe"
             )
         )
 

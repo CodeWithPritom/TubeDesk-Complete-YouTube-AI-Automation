@@ -39,7 +39,7 @@ class TestUpdaterFeedbackAndTelemetry(unittest.TestCase):
                 json={
                     "version": "0.7.5",
                     "download_url": (
-                        "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-/"
+                        "https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/"
                         "releases/download/v0.7.5/TubeDesk-Setup-x64.exe"
                     ),
                     "sha256": "A" * 64,
@@ -81,7 +81,7 @@ class TestUpdaterFeedbackAndTelemetry(unittest.TestCase):
             newer = UpdateInfo(
                 version="9.9.9",
                 download_url=(
-                    "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-/"
+                    "https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/"
                     "releases/download/v9.9.9/TubeDesk-Setup-x64.exe"
                 ),
             )

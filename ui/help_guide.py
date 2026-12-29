@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
 from config import APP_VERSION
 from ui.theme import APP_NAME, APP_SUBTITLE, DARK, LIGHT, apply_windows_titlebar, style_dialog
 
-GITHUB_REPO_URL = "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-"
+GITHUB_REPO_URL = "https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation"
 GITHUB_LICENSE_URL = f"{GITHUB_REPO_URL}/blob/main/LICENSE"
 GITHUB_ISSUES_URL = f"{GITHUB_REPO_URL}/issues"
 

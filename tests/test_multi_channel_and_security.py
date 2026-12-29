@@ -338,8 +338,8 @@ class MultiChannelAndSecurityTests(unittest.TestCase):
             self.assertEqual(settings.get("whisper_language") or "Auto-Detect", "Auto-Detect")
 
     def test_shipped_defaults_have_no_personal_founder_leaks(self):
-        public_repo_url = "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-"
-        public_badge_url = "https://img.shields.io/github/v/release/CodeWithPritom/tubedesk-Complete-Automation-"
+        public_repo_url = "https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation"
+        public_badge_url = "https://img.shields.io/github/v/release/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation"
         for path in SHIPPED_DEFAULT_FILES:
             text = path.read_text(encoding="utf-8")
             if path.name == "README.md":

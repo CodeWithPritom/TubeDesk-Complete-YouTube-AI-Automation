@@ -366,7 +366,7 @@ class TestGrowthStudioLoadAndGuards(unittest.TestCase):
         r = httpx.get(f"{self.base_url}/", timeout=5.0)
         self.assertEqual(r.status_code, 200)
         self.assertIn("Open Source (MIT)", r.text)
-        self.assertIn("https://github.com/CodeWithPritom/tubedesk-Complete-Automation-", r.text)
+        self.assertIn("https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation", r.text)
 
 
 class TestNonJsonOfflineUnicodeAndOpenSource(unittest.TestCase):

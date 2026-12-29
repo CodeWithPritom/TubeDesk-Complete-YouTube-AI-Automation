@@ -1,15 +1,24 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>TubeDesk Growth Studio</title>
-  <meta name="description" content="Free VidIQ & 1of10 alternative synced with TubeDesk Desktop — outliers, 100-point SEO audit, competitor spy, viral ideas, scripts, and thumbnails.">
-  <style>{{ portal_css | safe }}</style>
+  <meta name="description"
+    content="Free VidIQ & 1of10 alternative synced with TubeDesk Desktop — outliers, 100-point SEO audit, competitor spy, viral ideas, scripts, and thumbnails.">
+  <style>
+    {
+        {
+        portal_css | safe
+      }
+    }
+  </style>
   <link rel="stylesheet" href="/static/css/portal.css?v={{ asset_v }}">
   <link rel="icon" href="/favicon.ico">
   <link rel="apple-touch-icon" href="/brand/icon.png">
 </head>
+
 <body>
   <header class="topbar">
     <div class="brand">
@@ -22,7 +31,8 @@
 
     <div class="topbar-right">
       <span id="header-ai-pill" class="status-pill" title="Synced with TubeDesk Desktop AI Engine">AI: Checking…</span>
-      <select id="workspace-switcher" class="input workspace-select" aria-label="Active channel workspace" title="Switch channel workspace">
+      <select id="workspace-switcher" class="input workspace-select" aria-label="Active channel workspace"
+        title="Switch channel workspace">
         <option value="local_workspace">My Channel</option>
       </select>
       <div id="account-chip" class="account-chip disconnected">
@@ -34,7 +44,8 @@
       </div>
       <span id="header-status-badge" class="status-pill warn">Offline</span>
       <button id="btn-connect" class="btn btn-primary btn-sm">Connect</button>
-      <button id="btn-switch" class="btn btn-ghost btn-sm" title="Switch Google / YouTube account" hidden>Switch</button>
+      <button id="btn-switch" class="btn btn-ghost btn-sm" title="Switch Google / YouTube account"
+        hidden>Switch</button>
       <button id="btn-portal-theme" class="btn btn-ghost btn-sm" title="Toggle Light / Dark theme">Light</button>
       <button id="btn-refresh-data" class="btn btn-ghost btn-sm" title="Refresh live metrics & credits">Refresh</button>
     </div>
@@ -43,7 +54,8 @@
   <div id="ai-callout-banner" class="callout-banner" hidden>
     <div>
       <strong id="ai-callout-title">AI Setup Needed</strong>
-      <p id="ai-callout-body">Open TubeDesk Desktop → Settings → AI &amp; Connections to connect a free AI key, Local Ollama, or TubeDesk Cloud.</p>
+      <p id="ai-callout-body">Open TubeDesk Desktop → Settings → AI &amp; Connections to connect a free AI key, Local
+        Ollama, or TubeDesk Cloud.</p>
     </div>
     <div class="banner-actions">
       <button id="btn-dismiss-callout" class="btn btn-ghost btn-sm">Dismiss</button>
@@ -53,7 +65,8 @@
   <div id="connect-banner" class="connect-banner" hidden>
     <div>
       <strong>Work offline or connect your YouTube channel</strong>
-      <p>All AI Studio tools work right now using your saved Channel DNA. Connect YouTube anytime to pull live subscribers, views, outliers, and 100-point audits.</p>
+      <p>All AI Studio tools work right now using your saved Channel DNA. Connect YouTube anytime to pull live
+        subscribers, views, outliers, and 100-point audits.</p>
     </div>
     <div class="banner-actions">
       <button id="btn-banner-connect" class="btn btn-primary btn-sm">Connect YouTube</button>
@@ -78,7 +91,7 @@
       <button class="rail-item" data-tab="tab-settings">Account &amp; data</button>
 
       <div class="rail-footer">
-        <a href="https://github.com/CodeWithPritom/tubedesk-Complete-Automation-" target="_blank" rel="noopener noreferrer" class="rail-oss-link" title="Inspect TubeDesk source code on GitHub">
+        <a href="https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation" target="_blank" rel="noopener noreferrer" class="rail-oss-link" title="Inspect TubeDesk source code on GitHub">
           Open Source (MIT) &#8599;
         </a>
       </div>
@@ -103,7 +116,8 @@
             </div>
             <div class="health-body">
               <div class="health-title">Channel Health Score</div>
-              <p class="muted" id="health-score-summary">Connect YouTube or refresh uploads to compute your live score (0 AI credits).</p>
+              <p class="muted" id="health-score-summary">Connect YouTube or refresh uploads to compute your live score
+                (0 AI credits).</p>
               <div class="health-pills" id="health-breakdown-pills"></div>
             </div>
           </div>
@@ -128,10 +142,19 @@
         </div>
 
         <div class="kpi-grid">
-          <div class="kpi"><span class="kpi-label">Subscribers</span><div class="kpi-value" id="card-subscribers">—</div></div>
-          <div class="kpi"><span class="kpi-label">Lifetime views</span><div class="kpi-value" id="card-views">—</div></div>
-          <div class="kpi"><span class="kpi-label">Videos</span><div class="kpi-value" id="card-videos">—</div></div>
-          <div class="kpi"><span class="kpi-label">Avg engagement</span><div class="kpi-value" id="card-engagement">—</div><div class="kpi-sub" id="card-avg-views">Median views: —</div></div>
+          <div class="kpi"><span class="kpi-label">Subscribers</span>
+            <div class="kpi-value" id="card-subscribers">—</div>
+          </div>
+          <div class="kpi"><span class="kpi-label">Lifetime views</span>
+            <div class="kpi-value" id="card-views">—</div>
+          </div>
+          <div class="kpi"><span class="kpi-label">Videos</span>
+            <div class="kpi-value" id="card-videos">—</div>
+          </div>
+          <div class="kpi"><span class="kpi-label">Avg engagement</span>
+            <div class="kpi-value" id="card-engagement">—</div>
+            <div class="kpi-sub" id="card-avg-views">Median views: —</div>
+          </div>
         </div>
 
         <div class="hero-card" id="channel-hero">
@@ -141,7 +164,8 @@
               <h2 id="hero-title">Offline Workspace Ready</h2>
               <span id="hero-custom-url" class="handle"></span>
             </div>
-            <p id="hero-desc" class="hero-desc muted">Set your Channel DNA to power ideas, scripts, and thumbnails — or connect YouTube to load live performance metrics.</p>
+            <p id="hero-desc" class="hero-desc muted">Set your Channel DNA to power ideas, scripts, and thumbnails — or
+              connect YouTube to load live performance metrics.</p>
             <div class="tag-row" id="hero-tags"></div>
           </div>
         </div>
@@ -180,7 +204,8 @@
         <div class="page-head">
           <div>
             <h1>Video intelligence &amp; 100-pt audit</h1>
-            <p class="muted">Real YouTube metrics, Outlier multipliers, and deterministic packaging audits — click any video to inspect fixes</p>
+            <p class="muted">Real YouTube metrics, Outlier multipliers, and deterministic packaging audits — click any
+              video to inspect fixes</p>
           </div>
           <div class="quality-pill" id="audit-avg-pill">Avg Score: —</div>
         </div>
@@ -204,7 +229,10 @@
                 </tr>
               </thead>
               <tbody id="audit-videos-tbody">
-                <tr><td colspan="7" class="muted" style="text-align:center;padding:1.25rem;">Connect YouTube to audit your uploads.</td></tr>
+                <tr>
+                  <td colspan="7" class="muted" style="text-align:center;padding:1.25rem;">Connect YouTube to audit your
+                    uploads.</td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -228,7 +256,8 @@
           </div>
           <div class="panel">
             <h3 class="panel-title">Tag &amp; keyword explorer</h3>
-            <p class="hint" style="margin-top:0;margin-bottom:0.5rem;">Real tags &amp; recurring topics from your uploads (click to copy). Never fake search volumes.</p>
+            <p class="hint" style="margin-top:0;margin-bottom:0.5rem;">Real tags &amp; recurring topics from your
+              uploads (click to copy). Never fake search volumes.</p>
             <div id="top-tags-container" class="tag-row"></div>
           </div>
         </div>
@@ -239,16 +268,19 @@
         <div class="page-head">
           <div>
             <h1>Competitor &amp; outlier spy <span class="badge-free">DATA FREE</span></h1>
-            <p class="muted">Paste any YouTube @handle or channel URL to spot breakout ≥2.0x outlier videos (15-min quota-safe cache)</p>
+            <p class="muted">Paste any YouTube @handle or channel URL to spot breakout ≥2.0x outlier videos (15-min
+              quota-safe cache)</p>
           </div>
         </div>
 
         <div class="panel" style="margin-bottom:1rem;">
           <div class="inline-form">
-            <input id="competitor-query-input" class="input" placeholder="e.g. @mkbhd or https://www.youtube.com/@veritasium">
+            <input id="competitor-query-input" class="input"
+              placeholder="e.g. @mkbhd or https://www.youtube.com/@veritasium">
             <button id="btn-spy-competitor" class="btn btn-primary">Spy channel</button>
           </div>
-          <p id="competitor-status-line" class="hint">Uses your YouTube read-only connection (~3 quota units per uncached lookup).</p>
+          <p id="competitor-status-line" class="hint">Uses your YouTube read-only connection (~3 quota units per
+            uncached lookup).</p>
         </div>
 
         <div id="competitor-results" hidden>
@@ -261,10 +293,18 @@
                 <span id="comp-cache-pill" class="status-pill">—</span>
               </div>
               <div class="kpi-mini-row" style="margin-top:0.65rem;">
-                <div><span class="kpi-label">Subs</span><div class="kpi-mini-val" id="comp-subs">—</div></div>
-                <div><span class="kpi-label">Median views</span><div class="kpi-mini-val" id="comp-median">—</div></div>
-                <div><span class="kpi-label">Avg views</span><div class="kpi-mini-val" id="comp-avg">—</div></div>
-                <div><span class="kpi-label">Outliers (≥2x)</span><div class="kpi-mini-val" id="comp-outlier-count">0</div></div>
+                <div><span class="kpi-label">Subs</span>
+                  <div class="kpi-mini-val" id="comp-subs">—</div>
+                </div>
+                <div><span class="kpi-label">Median views</span>
+                  <div class="kpi-mini-val" id="comp-median">—</div>
+                </div>
+                <div><span class="kpi-label">Avg views</span>
+                  <div class="kpi-mini-val" id="comp-avg">—</div>
+                </div>
+                <div><span class="kpi-label">Outliers (≥2x)</span>
+                  <div class="kpi-mini-val" id="comp-outlier-count">0</div>
+                </div>
               </div>
             </div>
           </div>
@@ -284,10 +324,12 @@
         <div class="page-head">
           <div>
             <h1>Channel DNA</h1>
-            <p class="muted">Two-way synced with TubeDesk Desktop — set once, shared across SEO, scripts, ideas, and thumbnails</p>
+            <p class="muted">Two-way synced with TubeDesk Desktop — set once, shared across SEO, scripts, ideas, and
+              thumbnails</p>
           </div>
           <div class="banner-actions">
-            <button id="btn-optimize-dna" class="btn btn-primary">✨ Optimize with AI <span class="cost-pill" data-cost-key="dna_optimize"></span></button>
+            <button id="btn-optimize-dna" class="btn btn-primary">✨ Optimize with AI <span class="cost-pill"
+                data-cost-key="dna_optimize"></span></button>
             <button id="btn-save-dna" class="btn">Save Channel DNA</button>
             <button id="btn-refresh-memory" class="btn btn-ghost">Sync from YouTube</button>
           </div>
@@ -317,11 +359,13 @@
             </div>
             <div class="form-group">
               <label for="dna-thumbnail-style">Thumbnail Style</label>
-              <input id="dna-thumbnail-style" class="input" placeholder="e.g. Clean bold subject, high contrast, no text inside AI image">
+              <input id="dna-thumbnail-style" class="input"
+                placeholder="e.g. Clean bold subject, high contrast, no text inside AI image">
             </div>
             <div class="form-group span-2">
               <label for="dna-rough-notes">Rough Notes / Sample Idea</label>
-              <textarea id="dna-rough-notes" class="input" rows="2" placeholder="Jot rough notes about your channel, then click Optimize with AI."></textarea>
+              <textarea id="dna-rough-notes" class="input" rows="2"
+                placeholder="Jot rough notes about your channel, then click Optimize with AI."></textarea>
             </div>
             <div class="form-group span-2">
               <label for="dna-positioning">Channel Positioning</label>
@@ -329,7 +373,8 @@
             </div>
             <div class="form-group span-2">
               <label for="dna-hook-style">Hook Style</label>
-              <input id="dna-hook-style" class="input" placeholder="How your intros grab attention in the first 10 seconds">
+              <input id="dna-hook-style" class="input"
+                placeholder="How your intros grab attention in the first 10 seconds">
             </div>
             <div class="form-group span-2">
               <label for="dna-pillars">SEO Keyword Pillars (comma-separated)</label>
@@ -337,7 +382,8 @@
             </div>
             <div class="form-group span-2">
               <label for="dna-footer">Default Description Footer</label>
-              <textarea id="dna-footer" class="input" rows="3" placeholder="Optional social links, sponsor blurb, or subscribe CTA."></textarea>
+              <textarea id="dna-footer" class="input" rows="3"
+                placeholder="Optional social links, sponsor blurb, or subscribe CTA."></textarea>
             </div>
           </div>
           <p id="dna-status-line" class="hint" style="margin-top:0.65rem;"></p>
@@ -355,7 +401,8 @@
         </div>
         <div class="panel" style="margin-top:1rem;">
           <h3 class="panel-title">AI Context Brief</h3>
-          <pre id="memory-brief" class="code-block">Save your Channel DNA or sync from YouTube to generate your brief.</pre>
+          <pre id="memory-brief"
+            class="code-block">Save your Channel DNA or sync from YouTube to generate your brief.</pre>
         </div>
       </section>
 
@@ -364,9 +411,11 @@
         <div class="page-head">
           <div>
             <h1>Viral ideas &amp; title lab</h1>
-            <p class="muted">Generate outlier-backed ideas, rewrite titles with 5 psychological hooks, and save favorites to your active channel</p>
+            <p class="muted">Generate outlier-backed ideas, rewrite titles with 5 psychological hooks, and save
+              favorites to your active channel</p>
           </div>
-          <button id="btn-auto-research" class="btn btn-primary">Generate ideas <span class="cost-pill" data-cost-key="ideas"></span></button>
+          <button id="btn-auto-research" class="btn btn-primary">Generate ideas <span class="cost-pill"
+              data-cost-key="ideas"></span></button>
         </div>
 
         <!-- Title & Hook A/B Scorer / Rewriter -->
@@ -384,7 +433,8 @@
               <label for="title-lab-notes">Optional notes (what happens in the video)</label>
               <div class="inline-form" style="margin-top:0;">
                 <input id="title-lab-notes" class="input" placeholder="Optional context, target viewer, or main payoff">
-                <button id="btn-run-title-lab" class="btn btn-primary">Score &amp; rewrite <span class="cost-pill" data-cost-key="title_lab"></span></button>
+                <button id="btn-run-title-lab" class="btn btn-primary">Score &amp; rewrite <span class="cost-pill"
+                    data-cost-key="title_lab"></span></button>
               </div>
             </div>
           </div>
@@ -394,16 +444,21 @@
         <details class="override-box">
           <summary>Optional focus override for Ideas &amp; Series</summary>
           <div class="inline-form">
-            <input type="text" id="input-niche" class="input" placeholder="e.g. Beginner-friendly videos to grow watch time this month">
+            <input type="text" id="input-niche" class="input"
+              placeholder="e.g. Beginner-friendly videos to grow watch time this month">
             <button id="btn-custom-research" class="btn btn-ghost">Generate focused</button>
           </div>
         </details>
 
         <div id="autonomous-results-container" hidden>
           <div id="competitor-gaps-section" class="panel"></div>
-          <div class="section-head"><h3>Recommended series</h3></div>
+          <div class="section-head">
+            <h3>Recommended series</h3>
+          </div>
           <div id="series-blueprints-grid" class="card-grid"></div>
-          <div class="section-head"><h3>Standalone ideas</h3></div>
+          <div class="section-head">
+            <h3>Standalone ideas</h3>
+          </div>
           <div id="ideas-container" class="card-grid"></div>
         </div>
 
@@ -423,14 +478,17 @@
         <div class="page-head">
           <div>
             <h1>Growth strategy</h1>
-            <p class="muted">30-day upload cadence &amp; content-pillar blueprint grounded in your live metrics and Channel DNA</p>
+            <p class="muted">30-day upload cadence &amp; content-pillar blueprint grounded in your live metrics and
+              Channel DNA</p>
           </div>
-          <button id="btn-run-strategy" class="btn btn-primary">Run 30-day audit <span class="cost-pill" data-cost-key="strategy"></span></button>
+          <button id="btn-run-strategy" class="btn btn-primary">Run 30-day audit <span class="cost-pill"
+              data-cost-key="strategy"></span></button>
         </div>
         <div id="strategy-results-box" hidden></div>
         <div class="section-head">
           <h3>Trend radar</h3>
-          <button id="btn-refresh-trends" class="btn btn-ghost btn-sm">Refresh trends <span class="cost-pill" data-cost-key="ideas"></span></button>
+          <button id="btn-refresh-trends" class="btn btn-ghost btn-sm">Refresh trends <span class="cost-pill"
+              data-cost-key="ideas"></span></button>
         </div>
         <div id="trending-topics-grid" class="card-grid">
           <div class="empty-state">Click Refresh trends to generate opportunities for your Channel DNA niche.</div>
@@ -443,7 +501,8 @@
           <div class="page-head" style="margin-bottom:1rem;">
             <div>
               <h1>Script studio</h1>
-              <p class="muted">Retention-engineered scripts (0–10s Hook, Pattern Interrupts, Value Sections, CTA) in any of 17+ languages</p>
+              <p class="muted">Retention-engineered scripts (0–10s Hook, Pattern Interrupts, Value Sections, CTA) in any
+                of 17+ languages</p>
             </div>
             <div class="banner-actions" id="script-export-actions" hidden>
               <button id="btn-copy-script-md" class="btn btn-ghost btn-sm">Copy Markdown</button>
@@ -465,7 +524,8 @@
             </div>
             <div class="form-group">
               <label>&nbsp;</label>
-              <button id="btn-generate-script" class="btn btn-primary">Generate script <span class="cost-pill" data-cost-key="script"></span></button>
+              <button id="btn-generate-script" class="btn btn-primary">Generate script <span class="cost-pill"
+                  data-cost-key="script"></span></button>
             </div>
           </div>
         </div>
@@ -478,7 +538,8 @@
           <div class="page-head" style="margin-bottom:0.85rem;">
             <div>
               <h1>Thumbnails &amp; visual prompts</h1>
-              <p class="muted">Routes through your exact Desktop Thumbnail Engine (Cloud FLUX 16:9 no-text, Visible Browser, or Local Engine)</p>
+              <p class="muted">Routes through your exact Desktop Thumbnail Engine (Cloud FLUX 16:9 no-text, Visible
+                Browser, or Local Engine)</p>
             </div>
             <span id="thumb-engine-pill" class="status-pill">Engine: Checking…</span>
           </div>
@@ -490,8 +551,10 @@
             <div class="form-group">
               <label>&nbsp;</label>
               <div class="banner-actions">
-                <button id="btn-generate-thumbnail" class="btn btn-primary">Generate thumbnail <span class="cost-pill" data-cost-key="thumbnail"></span></button>
-                <button id="btn-generate-prompts" class="btn btn-ghost">Visual prompts <span class="cost-pill" data-cost-key="prompts"></span></button>
+                <button id="btn-generate-thumbnail" class="btn btn-primary">Generate thumbnail <span class="cost-pill"
+                    data-cost-key="thumbnail"></span></button>
+                <button id="btn-generate-prompts" class="btn btn-ghost">Visual prompts <span class="cost-pill"
+                    data-cost-key="prompts"></span></button>
               </div>
             </div>
           </div>
@@ -509,13 +572,28 @@
         </div>
 
         <div id="prompts-display-box" hidden style="margin-top:1rem;">
-          <div class="panel"><div class="panel-title">Flux / Gemini (no-text visual prompt)</div><div id="flux-prompt-text" class="code-block"></div></div>
-          <div class="panel" style="margin-top:0.75rem;"><div class="panel-title">SDXL / Local</div><div id="sdxl-prompt-text" class="code-block"></div></div>
-          <div class="split-2" style="margin-top:0.75rem;">
-            <div class="panel"><div class="panel-title">Suggested text overlay</div><div id="text-overlay-content"></div></div>
-            <div class="panel"><div class="panel-title">Palette</div><div id="palette-content"></div></div>
+          <div class="panel">
+            <div class="panel-title">Flux / Gemini (no-text visual prompt)</div>
+            <div id="flux-prompt-text" class="code-block"></div>
           </div>
-          <div class="panel" style="margin-top:0.75rem;"><div class="panel-title">B-roll cues</div><div id="broll-prompts-list"></div></div>
+          <div class="panel" style="margin-top:0.75rem;">
+            <div class="panel-title">SDXL / Local</div>
+            <div id="sdxl-prompt-text" class="code-block"></div>
+          </div>
+          <div class="split-2" style="margin-top:0.75rem;">
+            <div class="panel">
+              <div class="panel-title">Suggested text overlay</div>
+              <div id="text-overlay-content"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-title">Palette</div>
+              <div id="palette-content"></div>
+            </div>
+          </div>
+          <div class="panel" style="margin-top:0.75rem;">
+            <div class="panel-title">B-roll cues</div>
+            <div id="broll-prompts-list"></div>
+          </div>
         </div>
       </section>
 
@@ -537,7 +615,8 @@
               <button id="btn-switch-settings" class="btn btn-ghost">Switch account</button>
               <button id="btn-disconnect" class="btn btn-danger">Disconnect</button>
             </div>
-            <p class="hint">Switch account clears the active sign-in token and opens Google sign-in for another channel.</p>
+            <p class="hint">Switch account clears the active sign-in token and opens Google sign-in for another channel.
+            </p>
           </div>
           <div class="panel">
             <h3 class="panel-title">Synced Desktop engines</h3>
@@ -547,7 +626,8 @@
               <li>Active Workspace: <strong id="settings-workspace-label">—</strong></li>
               <li>All API keys stay encrypted locally on your PC and are never sent to this browser page.</li>
             </ul>
-            <p class="hint">Change AI providers, Ollama models, or Thumbnail modes anytime inside TubeDesk Desktop → Settings or Models.</p>
+            <p class="hint">Change AI providers, Ollama models, or Thumbnail modes anytime inside TubeDesk Desktop →
+              Settings or Models.</p>
           </div>
         </div>
       </section>
@@ -570,4 +650,5 @@
   <div id="app-toast" class="toast"></div>
   <script src="/static/js/portal.js?v={{ asset_v }}"></script>
 </body>
+
 </html>

@@ -30,10 +30,10 @@ from core.user_settings import load_user_settings
 
 DEFAULT_CLOUD_VERSION_URL = "https://tubedesk-cloud.vercel.app/api/version"
 GITHUB_RELEASES_LATEST_URL = (
-    "https://api.github.com/repos/CodeWithPritom/tubedesk-Complete-Automation-/releases/latest"
+    "https://api.github.com/repos/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/latest"
 )
 ALLOWED_DOWNLOAD_HOST = "github.com"
-ALLOWED_RELEASE_DOWNLOAD_PREFIX = "/CodeWithPritom/tubedesk-Complete-Automation-/releases/download/"
+ALLOWED_RELEASE_DOWNLOAD_PREFIX = "/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/download/"
 ALLOWED_REDIRECT_HOSTS = frozenset(
     {
         "github.com",

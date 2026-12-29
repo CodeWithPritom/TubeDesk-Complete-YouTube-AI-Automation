@@ -6,27 +6,27 @@
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4.svg)](build/BUILD_WINDOWS.md)
 [![Python 3.11+ · PyQt6](https://img.shields.io/badge/Python%203.11%2B-PyQt6-3776AB.svg)](requirements.txt)
 [![Tests Passing](https://img.shields.io/badge/Tests-Passing-2d9d78.svg)](tests/)
-[![Latest Release](https://img.shields.io/github/v/release/CodeWithPritom/tubedesk-Complete-Automation-?color=1473e6&label=Release)](https://github.com/CodeWithPritom/tubedesk-Complete-Automation-/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation?color=1473e6&label=Release)](https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/latest)
 
-**TubeDesk** is a 100% open-source Windows desktop studio and **free local-first alternative to VidIQ & 1of10**. Transcribe with **faster-whisper** (GPU or CPU), generate high-CTR **AI YouTube SEO** packages, create 16:9 thumbnails, cut 9:16 Shorts, audit uploads with a **100-point packaging scorer**, spy on competitor **outlier videos (≥2.0x)**, and batch upload/schedule to YouTube — all while keeping your data and keys under your control.
+**TubeDesk** is an open-source **YouTube automation studio** built as a **PyQt6 desktop app** for Windows — and a **free 1of10 alternative** and **open-source VidIQ alternative** with a built-in **local AI Growth Studio**. Run local **faster-whisper transcription** (GPU or CPU) paired with **Audio-First video intelligence**, generate high-CTR AI YouTube SEO packages, create 16:9 thumbnails, cut 9:16 Shorts, audit uploads with a **100-point packaging scorer**, spy on competitor **outlier videos (≥2.0x)**, and batch upload/schedule to YouTube while keeping your files and API keys under your control.
 
 ---
 
 ## Visual Tour & Screenshots
 
-![TubeDesk Open-Source YouTube Automation and Free AI Growth Studio Hero Preview](docs/screenshots/tubedesk-hero-preview.png)
+![TubeDesk YouTube Automation Studio — PyQt6 Desktop App, Open-Source VidIQ Alternative, and Free 1of10 Alternative Hero Preview](docs/screenshots/tubedesk-hero-preview.png)
 
 <table>
   <tr>
     <td width="50%" align="center">
       <a href="docs/screenshots/01-desktop-queue-home.png">
-        <img src="docs/screenshots/01-desktop-queue-home.png" alt="TubeDesk Desktop Queue home screen with Quick Start Launchpad and AI Growth Studio card" width="100%" />
+        <img src="docs/screenshots/01-desktop-queue-home.png" alt="TubeDesk PyQt6 desktop app Queue home screen with Quick Start Launchpad and local AI Growth Studio launcher" width="100%" />
       </a>
       <br /><sub><strong>Desktop Queue &amp; Quick Start Launchpad</strong> — Drop videos, track readiness &amp; launch Growth Studio.</sub>
     </td>
     <td width="50%" align="center">
       <a href="docs/screenshots/08-growth-studio-overview.png">
-        <img src="docs/screenshots/08-growth-studio-overview.png" alt="TubeDesk AI Growth Studio overview showing Channel Health Score 88 Grade A and outlier videos" width="100%" />
+        <img src="docs/screenshots/08-growth-studio-overview.png" alt="TubeDesk local AI Growth Studio overview showing Channel Health Score 88 Grade A and outlier videos as an open-source VidIQ alternative" width="100%" />
       </a>
       <br /><sub><strong>AI Growth Studio Overview (Free)</strong> — Health Score, outliers, KPIs &amp; best publish length.</sub>
     </td>
@@ -40,7 +40,7 @@
     </td>
     <td width="50%" align="center">
       <a href="docs/screenshots/10-growth-competitor-spy.png">
-        <img src="docs/screenshots/10-growth-competitor-spy.png" alt="TubeDesk Competitor and Outlier Spy interface for discovering breakout YouTube formats" width="100%" />
+        <img src="docs/screenshots/10-growth-competitor-spy.png" alt="TubeDesk free 1of10 alternative Competitor and Outlier Spy interface for discovering breakout YouTube formats" width="100%" />
       </a>
       <br /><sub><strong>Competitor &amp; Outlier Spy</strong> — Spot ≥2.0x breakout formats with 15-min quota-safe caching.</sub>
     </td>
@@ -125,14 +125,14 @@ Choose the exact balance of privacy, cost, and hardware convenience you want —
 
 ---
 
-## Key Features
+## Key Features — PyQt6 Desktop App & Local AI Growth Studio
 
-- **TubeDesk Growth Studio (Free VidIQ & 1of10 Alternative)** — local FastAPI web studio at `http://127.0.0.1:8000` with Light/Dark theme sync:
+- **Local AI Growth Studio (Open-Source VidIQ Alternative & Free 1of10 Alternative)** — loopback-only FastAPI web studio at `http://127.0.0.1:8000` with Light/Dark theme sync:
   - **100-Point Packaging & SEO Audit** (0 AI credits) + slide-over Audit Drawer & 1-click AI Fix
   - **Competitor & Outlier Spy** — paste any `@handle` or URL to find `≥2.0x` breakout videos (15-min quota-safe cache)
   - **Title & Hook A/B Lab**, **Channel Health Score**, **Optimal Video Length**, **Growth Strategy**, **Script Studio** (`.md` export), and **Saved Ideas**
 - **Batch YouTube Uploader & Scheduler** — queue, drag-drop, privacy, playlists, recurring Auto-Scheduler, and Ready Folder export
-- **Local Whisper GPU / CPU** — faster-whisper with CUDA acceleration, CPU fallback, and 99+ global languages (Auto-Detect, English, Spanish, French, German, Hindi, Bengali, Arabic, Japanese, Korean, Chinese, and more)
+- **Local faster-whisper Transcription (GPU / CPU)** — CUDA acceleration, CPU fallback, and 99+ global languages (Auto-Detect, English, Spanish, French, German, Hindi, Bengali, Arabic, Japanese, Korean, Chinese, and more)
 - **AI YouTube SEO & Channel DNA** — set-once channel positioning, tone, language, and keyword pillars shared across Desktop and Growth Studio
 - **3-Mode Thumbnail Engine** — Visible Browser (Chrome/Edge Gemini or ChatGPT), Fast Image API (Cloud FLUX 16:9 / Fal.ai / Gemini / OpenAI), or Local Engine (ComfyUI / SD Forge)
 - **Captions, CTR Preview & 9:16 Shorts Cutter** — automatic `.srt`/`.vtt` export, offline Dark/Light YouTube feed preview, and FFmpeg 9:16 Shorts cutter
@@ -170,12 +170,12 @@ TubeDesk dynamically detects each video's spoken language by default — so a cr
 
 ---
 
-## Quick Install (Windows)
+## Quick Install — Windows YouTube Automation Studio
 
 ### Option 1: Release Installer (Recommended)
 
-1. Download **`TubeDesk-Setup-x64.exe`** from [GitHub Releases](https://github.com/CodeWithPritom/tubedesk-Complete-Automation-/releases/latest).
-2. Run the per-user installer (no admin rights required).
+1. Download **`TubeDesk-Setup-x64.exe`** from [GitHub Releases](https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/latest).
+2. Run the per-user Windows x64 installer (no admin rights required) to launch the PyQt6 desktop app and local AI Growth Studio.
 3. User data lives cleanly in `%LOCALAPPDATA%\TubeDesk`.
 
 #### Windows "Unknown Publisher" SmartScreen & SHA-256 Verification
