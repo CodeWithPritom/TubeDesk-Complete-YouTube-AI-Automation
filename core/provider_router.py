@@ -141,6 +141,7 @@ def generate_seo_for_mode(
         timestamped_transcript=timestamped_transcript,
         video_duration_seconds=video_duration_seconds,
         extra_instructions=extra_instructions,
+        language=language,
     )
     return result, gen
 
@@ -161,11 +162,16 @@ def generate_thumbnail_for_mode(
     thumbnail_local_backend: Optional[str] = None,
     progress_callback: ProgressCb = None,
 ) -> Tuple[bool, str]:
+    # Clear stale Cloud receipt before every run so Browser/Local runs never report old charges.
+    generate_thumbnail_for_mode.last_receipt = None
     resolved = resolve_mode(mode)
     settings = load_user_settings() if (thumbnail_mode is None or thumbnail_api_provider is None) else {}
     t_mode = str(thumbnail_mode or "").strip().lower()
     if not t_mode:
-        t_mode = "api" if resolved == EXECUTION_MODE_CLOUD else str(settings.get("thumbnail_mode") or "browser").lower()
+        t_mode = str(
+            settings.get("thumbnail_mode")
+            or ("api" if resolved == EXECUTION_MODE_CLOUD else "browser")
+        ).strip().lower()
 
     if t_mode == "local":
         backend = str(thumbnail_local_backend or settings.get("thumbnail_local_backend") or "auto").lower()
@@ -178,12 +184,32 @@ def generate_thumbnail_for_mode(
             progress_callback=progress_callback,
         )
 
+    if t_mode == "browser":
+        # Respect explicit Mode 1 Visible Browser Automation even when EXECUTION_MODE_CLOUD is active.
+        from core.browser_session import get_session_status
+
+        browser_prov = "chatgpt" if "chatgpt" in str(engine_choice or "").lower() else "gemini"
+        prov_label = "ChatGPT" if browser_prov == "chatgpt" else "Google Gemini"
+        sess = get_session_status(browser_prov)
+        if not sess.get("signed_in"):
+            return False, (
+                f"{prov_label} browser session is not verified yet. "
+                "Open Settings → AI & Connections to Sign in & Verify Session, "
+                "or switch to Mode 2: Fast Image API (TubeDesk Cloud)."
+            )
+        return generate_ai_thumbnail(
+            seo_title=seo_title,
+            thumbnail_prompt=thumbnail_prompt,
+            output_path=output_path,
+            engine_choice=engine_choice,
+            headless=headless,
+            character_image_path=character_image_path,
+            progress_callback=progress_callback,
+            allow_fallback=False,
+        )
+
     api_prov = str(thumbnail_api_provider or settings.get("thumbnail_api_provider") or "cloud").lower()
-    use_cloud_thumbnail = (
-        (resolved == EXECUTION_MODE_CLOUD and not (t_mode == "api" and api_prov not in ("", "cloud")))
-        or (t_mode == "api" and api_prov == "cloud")
-    )
-    if use_cloud_thumbnail:
+    if t_mode == "api" and api_prov in ("", "cloud"):
         client = TubeDeskCloudClient(api_key=tubedesk_api_key, base_url=cloud_url)
         ok, path = client.generate_thumbnail(
             prompt=thumbnail_prompt or seo_title,
@@ -208,7 +234,7 @@ def generate_thumbnail_for_mode(
             progress_callback=progress_callback,
         )
 
-    # Default: Visible Browser Automation (free — Chrome/Edge + Gemini/ChatGPT)
+    # Fallback default: Visible Browser Automation (free — Chrome/Edge + Gemini/ChatGPT)
     return generate_ai_thumbnail(
         seo_title=seo_title,
         thumbnail_prompt=thumbnail_prompt,
@@ -217,6 +243,7 @@ def generate_thumbnail_for_mode(
         headless=headless,
         character_image_path=character_image_path,
         progress_callback=progress_callback,
+        allow_fallback=False,
     )
 
 

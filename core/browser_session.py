@@ -16,10 +16,14 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+
+_LOGIN_PROCS_LOCK = threading.Lock()
+_ACTIVE_LOGIN_PROCS: Dict[str, subprocess.Popen] = {}
 
 from core.app_paths import user_data_root
 from core.system_detector import find_system_browsers
@@ -186,10 +190,83 @@ def launch_native_login_browser(
         target_url,
     ]
     try:
-        subprocess.Popen(cmd, **windows_no_window_kwargs())
+        proc = subprocess.Popen(cmd, **windows_no_window_kwargs())
+        with _LOGIN_PROCS_LOCK:
+            _ACTIVE_LOGIN_PROCS[prov] = proc
         return True, f"Opened {browser_label} for {prov.title()} sign-in."
     except Exception as exc:
         return False, f"Could not launch {browser_label}: {exc}"
+
+
+def close_login_browser(provider: str, timeout: float = 3.0) -> bool:
+    """Gracefully close a tracked TubeDesk sign-in browser window so cookies flush and lock clears."""
+    prov = _normalize_provider(provider)
+    profile_dir = browser_profile_dir(prov)
+    target = str(profile_dir.resolve()).lower()
+
+    with _LOGIN_PROCS_LOCK:
+        proc = _ACTIVE_LOGIN_PROCS.pop(prov, None)
+
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+
+    def _matching_psutil_procs():
+        try:
+            import psutil
+        except Exception:
+            return []
+        matches = []
+        for p in psutil.process_iter(["pid", "name", "cmdline"]):
+            try:
+                name = (p.info.get("name") or "").lower()
+                if not any(tok in name for tok in ("chrome", "msedge", "chromium")):
+                    continue
+                cmdline = " ".join(p.info.get("cmdline") or []).lower()
+                if target in cmdline:
+                    matches.append(p)
+            except Exception:
+                continue
+        return matches
+
+    for p in _matching_psutil_procs():
+        try:
+            p.terminate()
+        except Exception:
+            pass
+
+    deadline = time.monotonic() + max(0.3, float(timeout))
+    while time.monotonic() < deadline:
+        if not is_profile_in_use(profile_dir):
+            break
+        time.sleep(0.15)
+
+    # Fallback kill if a background renderer refused graceful terminate
+    if is_profile_in_use(profile_dir):
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        for p in _matching_psutil_procs():
+            try:
+                p.kill()
+            except Exception:
+                pass
+        time.sleep(0.5)
+
+    unlocked = not is_profile_in_use(profile_dir)
+    if unlocked:
+        for lf in LOCK_FILES:
+            lock_path = profile_dir / lf
+            try:
+                if lock_path.exists():
+                    lock_path.unlink()
+            except OSError:
+                pass
+    return unlocked
 
 
 def stealth_launch_kwargs(profile_dir: str, headless: bool = False) -> Dict[str, Any]:
@@ -236,7 +313,10 @@ def check_gemini_authenticated(page: Any) -> bool:
         acct = page.query_selector(
             'a[aria-label*="Google Account"], '
             'button[aria-label*="Google Account"], '
-            'img[src*="googleusercontent.com/ogw"]'
+            'img[src*="googleusercontent.com/ogw"], '
+            'img[src*="lh3.googleusercontent.com"], '
+            'a[href*="SignOutOptions"], '
+            'div[data-ogsr-up]'
         )
         return bool(acct and acct.is_visible())
     except Exception:
@@ -274,10 +354,13 @@ def verify_session_live(
     *,
     headless: bool = False,
     wait_seconds: int = 8,
+    auto_close_login: bool = True,
 ) -> Tuple[bool, str]:
     """Open the persistent profile via Playwright, verify real login DOM, and persist result."""
     prov = _normalize_provider(provider)
     profile_dir = browser_profile_dir(prov)
+    if auto_close_login and is_profile_in_use(profile_dir):
+        close_login_browser(prov, timeout=3.0)
     ensure_profile_unlocked(profile_dir)
 
     try:

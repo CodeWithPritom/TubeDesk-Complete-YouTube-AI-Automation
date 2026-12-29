@@ -36,6 +36,8 @@ def _defaults() -> Dict[str, Any]:
         "whisper_device": DEFAULT_WHISPER_DEVICE or "cuda",
         "whisper_compute_type": DEFAULT_WHISPER_COMPUTE_TYPE or "float16",
         "whisper_language": "Auto-Detect",
+        "video_language_mode": "auto_dynamic",
+        "pin_seo_language_to_dna": False,
         "auto_upload_captions": False,
         "ai_provider": "groq",
         "ai_model": "",
@@ -92,6 +94,14 @@ def load_user_settings() -> Dict[str, Any]:
         data.get("whisper_compute_type") or DEFAULT_WHISPER_COMPUTE_TYPE
     )
     data["whisper_language"] = str(data.get("whisper_language") or "Auto-Detect")
+    v_lang_mode = str(data.get("video_language_mode") or "auto_dynamic").strip().lower()
+    data["video_language_mode"] = v_lang_mode if v_lang_mode in ("auto_dynamic", "override") else "auto_dynamic"
+    raw_pin = data.get("pin_seo_language_to_dna")
+    data["pin_seo_language_to_dna"] = raw_pin is True or str(raw_pin).strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
     raw_caps = data.get("auto_upload_captions")
     data["auto_upload_captions"] = raw_caps is True or str(raw_caps).strip().lower() in (
         "1",
@@ -166,6 +176,8 @@ def save_user_settings(
     whisper_device: str | None = None,
     whisper_compute_type: str | None = None,
     whisper_language: str | None = None,
+    video_language_mode: str | None = None,
+    pin_seo_language_to_dna: bool | None = None,
     auto_upload_captions: bool | None = None,
     ai_provider: str | None = None,
     ai_model: str | None = None,
@@ -203,6 +215,11 @@ def save_user_settings(
         data["whisper_compute_type"] = str(whisper_compute_type).strip()
     if whisper_language is not None:
         data["whisper_language"] = str(whisper_language).strip() or "Auto-Detect"
+    if video_language_mode is not None:
+        vlm = str(video_language_mode).strip().lower()
+        data["video_language_mode"] = vlm if vlm in ("auto_dynamic", "override") else "auto_dynamic"
+    if pin_seo_language_to_dna is not None:
+        data["pin_seo_language_to_dna"] = bool(pin_seo_language_to_dna)
     if auto_upload_captions is not None:
         data["auto_upload_captions"] = bool(auto_upload_captions)
     if ai_provider is not None:

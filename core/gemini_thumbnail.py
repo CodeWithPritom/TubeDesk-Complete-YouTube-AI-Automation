@@ -84,6 +84,34 @@ def _find_character_image() -> Optional[str]:
     return None
 
 
+def _ensure_1280x720_jpeg(path: Path) -> None:
+    """Normalize downloaded browser thumbnails to crisp 16:9 1280x720 JPEG."""
+    try:
+        from PIL import Image
+
+        with Image.open(path) as img:
+            w, h = img.size
+            if w <= 0 or h <= 0:
+                return
+            target_ratio = 16.0 / 9.0
+            rgb = img.convert("RGB")
+            cur_ratio = w / h
+            if abs(cur_ratio - target_ratio) > 0.02:
+                if cur_ratio < target_ratio:
+                    crop_h = max(1, int(round(w / target_ratio)))
+                    top = max(0, (h - crop_h) // 2)
+                    rgb = rgb.crop((0, top, w, top + crop_h))
+                else:
+                    crop_w = max(1, int(round(h * target_ratio)))
+                    left = max(0, (w - crop_w) // 2)
+                    rgb = rgb.crop((left, 0, left + crop_w, h))
+            if rgb.size != (1280, 720):
+                rgb = rgb.resize((1280, 720), Image.Resampling.LANCZOS)
+            rgb.save(str(path), format="JPEG", quality=95)
+    except Exception:
+        pass
+
+
 def _cleanup_profile_locks(profile_dir: str):
     """Ensure the persistent profile is not held by an open sign-in window, then clear stale locks."""
     ensure_profile_unlocked(profile_dir)
@@ -213,6 +241,9 @@ class GeminiThumbnailGenerator:
         try:
             plus_btn = self._page.locator(
                 'button.uploader-button, '
+                'button.upload-card-button, '
+                'button[aria-label*="Open upload file menu"], '
+                'button[aria-label*="Add files"], '
                 'button[aria-label*="Add"], '
                 'button[aria-label*="Upload"], '
                 'button[aria-label*="attach"], '
@@ -254,7 +285,13 @@ class GeminiThumbnailGenerator:
         return self._is_image_attached_in_gemini()
 
     def _type_message(self, text: str):
-        editor = self._page.locator('div.ql-editor, rich-textarea div[contenteditable="true"]').first
+        editor = self._page.locator(
+            'div.ql-editor, '
+            'rich-textarea div[contenteditable="true"], '
+            'rich-textarea [contenteditable="true"], '
+            '[aria-label*="Ask Gemini"], '
+            '[aria-label*="Enter a prompt"]'
+        ).first
         if editor.is_visible():
             editor.click()
             time.sleep(0.3)
@@ -687,6 +724,7 @@ class GeminiThumbnailGenerator:
             )
 
             if success:
+                _ensure_1280x720_jpeg(Path(output_path))
                 if progress_callback:
                     progress_callback(1.0, f"[STEP:4/4] Saving Thumbnail — saved {Path(output_path).name}")
                 return True, str(Path(output_path).resolve())

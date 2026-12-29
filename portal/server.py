@@ -399,10 +399,7 @@ def _safe_ai_status(*, force_refresh: bool = False) -> Dict[str, Any]:
 
 def _safe_thumbnail_status() -> Dict[str, Any]:
     settings = load_user_settings()
-    raw_exec = str(settings.get("execution_mode") or "local_byok").strip().lower()
     t_mode = str(settings.get("thumbnail_mode") or "browser").strip().lower()
-    if raw_exec in (EXECUTION_MODE_CLOUD, EXECUTION_MODE_CLOUD_LEGACY):
-        t_mode = "api"
     b_prov = str(settings.get("thumbnail_browser_provider") or "gemini").strip().lower()
     api_prov = str(settings.get("thumbnail_api_provider") or "cloud").strip().lower()
     local_backend = str(settings.get("thumbnail_local_backend") or "auto").strip().lower()
@@ -1086,11 +1083,9 @@ def generate_thumbnail_endpoint(payload: ThumbnailGenerateRequest):
     filename = f"thumb_{uuid.uuid4().hex[:12]}.jpg"
     out_path = safe_child(_portal_thumbs_dir(), filename)
 
-    effective_mode = "api" if exec_mode in (EXECUTION_MODE_CLOUD, EXECUTION_MODE_CLOUD_LEGACY) else t_mode
+    effective_mode = t_mode
     effective_provider = (
-        "cloud"
-        if exec_mode in (EXECUTION_MODE_CLOUD, EXECUTION_MODE_CLOUD_LEGACY)
-        else (b_prov if effective_mode == "browser" else (api_prov if effective_mode == "api" else local_backend))
+        b_prov if effective_mode == "browser" else (api_prov if effective_mode == "api" else local_backend)
     )
 
     try:
@@ -1129,8 +1124,10 @@ def generate_thumbnail_endpoint(payload: ThumbnailGenerateRequest):
             content={"success": False, "code": "thumbnail_failed", "detail": msg},
         )
 
-    thumb_receipt = getattr(generate_thumbnail_for_mode, "last_receipt", None) or {}
-    credits_rem = _update_cached_credits(thumb_receipt.get("credits_remaining"))
+    credits_rem = None
+    if effective_mode == "api" and api_prov in ("", "cloud"):
+        thumb_receipt = getattr(generate_thumbnail_for_mode, "last_receipt", None) or {}
+        credits_rem = _update_cached_credits(thumb_receipt.get("credits_remaining"))
     return {
         "success": True,
         "filename": filename,

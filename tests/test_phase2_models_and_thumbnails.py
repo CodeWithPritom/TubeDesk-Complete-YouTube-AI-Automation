@@ -283,7 +283,10 @@ class ThumbnailRoutingAndSecurityTests(unittest.TestCase):
             self.assertEqual(get_image_api_key("fal", root=Path(tmp)), fal_tok)
 
     def test_provider_router_3_modes(self):
-        with patch("core.provider_router.generate_ai_thumbnail", return_value=(True, "b.jpg")) as m_b:
+        with (
+            patch("core.browser_session.get_session_status", return_value={"signed_in": True}),
+            patch("core.provider_router.generate_ai_thumbnail", return_value=(True, "b.jpg")) as m_b,
+        ):
             ok, path = generate_thumbnail_for_mode(
                 mode="local_byok",
                 seo_title="T",

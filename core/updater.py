@@ -603,6 +603,7 @@ def launch_installer(installer_path: Path) -> subprocess.Popen:
         str(path),
         "/SILENT",
         "/CLOSEAPPLICATIONS",
+        "/FORCECLOSEAPPLICATIONS",
         "/RESTARTAPPLICATIONS",
         "/NORESTART",
     ]

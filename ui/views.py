@@ -51,6 +51,19 @@ def _toolbar_strip() -> QFrame:
     return frame
 
 
+def _apply_multilingual_font(widget: Any, pt_size: int = 10) -> None:
+    """Apply Windows Indic/Bengali fallback font stack so scripts never render as tofu boxes."""
+    if widget is None:
+        return
+    try:
+        font = widget.font()
+        font.setFamilies(["Segoe UI", "Nirmala UI", "Noto Sans Bengali"])
+        font.setPointSize(pt_size)
+        widget.setFont(font)
+    except Exception:
+        pass
+
+
 def build_queue_workspace(win: Any) -> QWidget:
     from ui.queue_empty_state import CollapsibleActivityLog, QueueEmptyStateWidget
 
@@ -306,6 +319,7 @@ def build_seo_workspace(win: Any) -> QWidget:
     title_row.addWidget(btn_copy_title)
     insp_left_layout.addLayout(title_row)
     win.insp_title = QLineEdit()
+    _apply_multilingual_font(win.insp_title, 10)
     insp_left_layout.addWidget(win.insp_title)
 
     desc_row = QHBoxLayout()
@@ -318,6 +332,7 @@ def build_seo_workspace(win: Any) -> QWidget:
     insp_left_layout.addLayout(desc_row)
     win.insp_desc = QTextEdit()
     win.insp_desc.setMinimumHeight(160)
+    _apply_multilingual_font(win.insp_desc, 10)
     insp_left_layout.addWidget(win.insp_desc)
 
     tags_row = QHBoxLayout()
@@ -330,6 +345,7 @@ def build_seo_workspace(win: Any) -> QWidget:
     insp_left_layout.addLayout(tags_row)
     win.insp_tags = QTextEdit()
     win.insp_tags.setMaximumHeight(65)
+    _apply_multilingual_font(win.insp_tags, 10)
     insp_left_layout.addWidget(win.insp_tags)
 
     thumb_prompt_row = QHBoxLayout()
@@ -364,6 +380,11 @@ def build_seo_workspace(win: Any) -> QWidget:
     trans_row = QHBoxLayout()
     trans_row.addWidget(QLabel("Transcript"))
     trans_row.addStretch()
+    btn_import_srt = QPushButton("Import .srt / .txt")
+    btn_import_srt.setObjectName("copyBtn")
+    btn_import_srt.setToolTip("Load a manual transcript or .srt subtitle file (great fallback for rare languages)")
+    btn_import_srt.clicked.connect(win._import_manual_transcript_dialog)
+    trans_row.addWidget(btn_import_srt)
     btn_copy_trans = QPushButton("Copy transcript")
     btn_copy_trans.setObjectName("copyBtn")
     btn_copy_trans.clicked.connect(
@@ -372,7 +393,11 @@ def build_seo_workspace(win: Any) -> QWidget:
     trans_row.addWidget(btn_copy_trans)
     insp_right_layout.addLayout(trans_row)
     win.insp_transcript = QTextEdit()
-    win.insp_transcript.setReadOnly(True)
+    win.insp_transcript.setReadOnly(False)
+    win.insp_transcript.setPlaceholderText(
+        "Transcript appears here after processing — or paste / import your own .srt / summary and click Optimize Video."
+    )
+    _apply_multilingual_font(win.insp_transcript, 10)
     insp_right_layout.addWidget(win.insp_transcript)
     inspector_splitter.addWidget(insp_right)
     inspector_splitter.setSizes([560, 440])
@@ -946,15 +971,30 @@ def build_settings_workspace(win: Any) -> QWidget:
     _cmp_idx = win.compute_combo.findData(_saved_cmp)
     win.compute_combo.setCurrentIndex(max(0, _cmp_idx))
     wgrid.addWidget(win.compute_combo, 1, 1)
-    wgrid.addWidget(QLabel("Language"), 1, 2)
+    wgrid.addWidget(QLabel("Video Language"), 1, 2)
     from core.language_support import GLOBAL_LANGUAGES
     win.lang_combo = QComboBox()
-    win.lang_combo.addItems(GLOBAL_LANGUAGES)
+    for _lang in GLOBAL_LANGUAGES:
+        if _lang == "Auto-Detect":
+            win.lang_combo.addItem("Auto-Detect (Dynamic per video)", "auto_dynamic")
+        else:
+            win.lang_combo.addItem(_lang, "override")
     saved_lang = _settings.get("whisper_language") or "Auto-Detect"
-    if win.lang_combo.findText(saved_lang) >= 0:
+    if saved_lang.lower().startswith("auto-detect"):
+        win.lang_combo.setCurrentIndex(0)
+    elif win.lang_combo.findText(saved_lang) >= 0:
         win.lang_combo.setCurrentText(saved_lang)
     wgrid.addWidget(win.lang_combo, 1, 3)
     whisper_layout.addLayout(wgrid)
+
+    win.chk_pin_seo_language = QCheckBox(
+        "Pin SEO output language to Channel DNA (instead of each video's detected language)"
+    )
+    win.chk_pin_seo_language.setChecked(bool(_settings.get("pin_seo_language_to_dna", False)))
+    win.chk_pin_seo_language.toggled.connect(
+        lambda checked: win._persist_whisper_settings()
+    )
+    whisper_layout.addWidget(win.chk_pin_seo_language)
 
     whisper_btns = QHBoxLayout()
     win.btn_auto_whisper = QPushButton("Auto-configure for this PC")

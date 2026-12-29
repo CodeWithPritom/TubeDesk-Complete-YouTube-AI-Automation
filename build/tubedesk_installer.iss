@@ -2,7 +2,7 @@
 ; Version is injected by build_exe.ps1 as /DMyAppVersion=...
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.7.6"
+  #define MyAppVersion "0.7.7"
 #endif
 
 #define MyAppName "TubeDesk"
@@ -55,6 +55,17 @@ Filename: "{app}\{#MyAppExeName}"; Flags: nowait postinstall skipifnotsilent
 [Code]
 procedure SHChangeNotify(wEventId: Longint; uFlags: Cardinal; dwItem1, dwItem2: Longint);
   external 'SHChangeNotify@shell32.dll stdcall';
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  { Cleanly terminate any lingering TubeDesk.exe and child processes (uvicorn/ffmpeg)
+    without ever targeting TubeDesk-Setup-x64.exe itself. }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(500);
+  Result := '';
+end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin

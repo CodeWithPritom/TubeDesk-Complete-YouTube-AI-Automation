@@ -244,6 +244,8 @@ class ProcessingWorker(QThread):
         thumbnail_mode: str = "browser",
         thumbnail_api_provider: str = "cloud",
         thumbnail_local_backend: str = "auto",
+        video_language_mode: str = "auto_dynamic",
+        pin_seo_language_to_dna: bool = False,
     ):
         super().__init__()
         self.video_queue = video_queue
@@ -274,6 +276,8 @@ class ProcessingWorker(QThread):
         self.thumbnail_mode = thumbnail_mode or "browser"
         self.thumbnail_api_provider = thumbnail_api_provider or "cloud"
         self.thumbnail_local_backend = thumbnail_local_backend or "auto"
+        self.video_language_mode = video_language_mode or "auto_dynamic"
+        self.pin_seo_language_to_dna = bool(pin_seo_language_to_dna)
         self._is_cancelled = False
         self._last_cloud_error: Optional[Exception] = None
 
@@ -305,23 +309,32 @@ class ProcessingWorker(QThread):
             orig_idx = video.get("queue_index", idx)
             raw_title = Path(video_path).stem.replace("_", " ").replace("-", " ")
 
-            from core.language_support import resolve_transcription_language
+            from core.language_support import (
+                get_channel_dna_language,
+                normalize_language_code,
+                resolve_transcription_language,
+                should_retry_bengali_disambiguation,
+            )
 
-            norm_lang = resolve_transcription_language(self.language_choice)
-            lang_arg = norm_lang
+            explicit_lang = resolve_transcription_language(
+                self.language_choice,
+                video_language_mode=self.video_language_mode,
+            )
+            dna_lang = get_channel_dna_language()
+            lang_arg = explicit_lang
             prompt_arg = None
 
-            if norm_lang == "bn":
+            if explicit_lang == "bn":
                 prompt_arg = f"{DEFAULT_BANGLA_ENGLISH_PROMPT} Topic: {raw_title}."
-            elif norm_lang == "en":
+            elif explicit_lang == "en":
                 prompt_arg = f"Clear spoken tutorial or commentary. Topic: {raw_title}."
-            elif norm_lang is not None:
+            elif explicit_lang is not None:
                 prompt_arg = f"Clear spoken video. Topic: {raw_title}."
 
             self.log_signal.emit(f"\n==================================================", "info")
             self.log_signal.emit(f"📹 Processing [{idx+1}/{total_videos}]: {file_name}", "info")
             self.log_signal.emit(
-                f"🌐 Transcription language: {norm_lang or 'Auto-Detect'}",
+                f"🌐 Transcription language: {explicit_lang or 'Auto-Detect (Dynamic)'}",
                 "info",
             )
             self.progress_signal.emit((idx / total_videos), f"Processing {file_name}...")
@@ -366,6 +379,47 @@ class ProcessingWorker(QThread):
                     stream_callback=_live_stream if not cloud_mode else None,
                     transcriber=transcriber,
                 )
+
+                detected_lang = normalize_language_code(transcript_result.get("language")) or explicit_lang
+
+                # Smart Bengali/Hindi Devanagari disambiguation guard (auto-detect only)
+                if explicit_lang is None and should_retry_bengali_disambiguation(
+                    detected_lang,
+                    str(transcript_result.get("text") or ""),
+                    dna_lang,
+                ):
+                    self.log_signal.emit(
+                        "ℹ️ Detected Devanagari text matching phonetic Bangla on a Bengali channel — retrying once with Bengali (bn)...",
+                        "info",
+                    )
+                    if cloud_mode:
+                        self._emit_credits(transcript_result.get("credits_remaining"))
+                    retry_res, transcriber = transcribe_for_mode(
+                        mode=self.execution_mode,
+                        video_path=video_path,
+                        whisper_model=self.whisper_model,
+                        whisper_device=self.whisper_device,
+                        whisper_compute_type=self.whisper_compute_type,
+                        language="bn",
+                        initial_prompt=f"{DEFAULT_BANGLA_ENGLISH_PROMPT} Topic: {raw_title}.",
+                        tubedesk_api_key=self.tubedesk_api_key,
+                        cloud_url=self.cloud_url,
+                        progress_callback=_step_progress,
+                        check_cancel=lambda: self._is_cancelled,
+                        stream_callback=_live_stream if not cloud_mode else None,
+                        transcriber=transcriber,
+                    )
+                    if retry_res and str(retry_res.get("text") or "").strip():
+                        transcript_result = retry_res
+                        detected_lang = "bn"
+
+                transcript_result["detected_language"] = detected_lang or "auto"
+                transcript_result["language"] = detected_lang or transcript_result.get("language") or "auto"
+                self.log_signal.emit(
+                    f"🌐 Detected video language: {detected_lang or 'auto'}",
+                    "info",
+                )
+                seo_lang = dna_lang if (self.pin_seo_language_to_dna and dna_lang) else detected_lang
 
                 t_dur = time.time() - t0
                 self.log_signal.emit(f"✅ Transcription completed in {t_dur:.1f}s!", "success")
@@ -477,7 +531,7 @@ class ProcessingWorker(QThread):
                         groq_keys=self.groq_keys,
                         groq_model=self.groq_model,
                         byo_provider=self.byo_provider,
-                        language=lang_arg,
+                        language=seo_lang,
                         tubedesk_api_key=self.tubedesk_api_key,
                         cloud_url=self.cloud_url,
                         seo_gen=seo_gen,
@@ -536,7 +590,17 @@ class ProcessingWorker(QThread):
                 if self.auto_thumbnail and not (self.skip_ai and not cloud_mode):
                     prompt = seo_result.get("thumbnail_prompt", "")
                     if prompt:
-                        thumb_engine_label = "TubeDesk Cloud" if cloud_mode else self.thumbnail_engine
+                        t_mode_norm = str(self.thumbnail_mode or "browser").strip().lower()
+                        t_api_norm = str(self.thumbnail_api_provider or "cloud").strip().lower()
+                        using_cloud_thumb = (t_mode_norm == "api" and t_api_norm in ("", "cloud"))
+                        if t_mode_norm == "browser":
+                            thumb_engine_label = f"{self.thumbnail_engine} (Visible Browser)"
+                        elif using_cloud_thumb:
+                            thumb_engine_label = "TubeDesk Cloud"
+                        elif t_mode_norm == "local":
+                            thumb_engine_label = f"Local Image Engine ({self.thumbnail_local_backend})"
+                        else:
+                            thumb_engine_label = f"Fast Image API ({t_api_norm})"
                         self.log_signal.emit(f"🎨 Generating AI Thumbnail via {thumb_engine_label}...", "info")
                         
                         def _thumb_progress(pct, msg):
@@ -546,6 +610,7 @@ class ProcessingWorker(QThread):
 
                         thumb_dest = str(Path(target_folder) / f"{Path(final_video_path).stem}_thumbnail.jpg")
 
+                        self._last_cloud_error = None
                         try:
                             thumb_ok, thumb_msg = generate_thumbnail_for_mode(
                                 mode=self.execution_mode,
@@ -557,8 +622,8 @@ class ProcessingWorker(QThread):
                                 character_image_path=self.character_image_path,
                                 tubedesk_api_key=self.tubedesk_api_key,
                                 cloud_url=self.cloud_url,
-                                thumbnail_mode=self.thumbnail_mode,
-                                thumbnail_api_provider=self.thumbnail_api_provider,
+                                thumbnail_mode=t_mode_norm,
+                                thumbnail_api_provider=t_api_norm,
                                 thumbnail_local_backend=self.thumbnail_local_backend,
                                 progress_callback=_thumb_progress,
                             )
@@ -570,7 +635,7 @@ class ProcessingWorker(QThread):
                             thumbnail_image_path = thumb_dest
                             size_kb = os.path.getsize(thumb_dest) // 1024
                             self.log_signal.emit(f"🖼️ Thumbnail saved: {Path(thumb_dest).name} ({size_kb} KB)", "success")
-                            if cloud_mode:
+                            if using_cloud_thumb:
                                 receipt = getattr(generate_thumbnail_for_mode, "last_receipt", None) or {}
                                 self._emit_credits(receipt.get("credits_remaining"))
                                 self.log_signal.emit(
@@ -583,8 +648,8 @@ class ProcessingWorker(QThread):
                                     "info",
                                 )
                         else:
-                            # Cloud mode must NEVER silently swap in a watermarked pollinations.ai image.
-                            if cloud_mode:
+                            # Cloud API & explicit Browser mode must NEVER silently swap in Pollinations.
+                            if using_cloud_thumb:
                                 if self._last_cloud_error and getattr(
                                     self._last_cloud_error, "status_code", 0
                                 ) in (401, 402, 429):
@@ -592,6 +657,11 @@ class ProcessingWorker(QThread):
                                 self.log_signal.emit(
                                     f"⚠️ TubeDesk Cloud thumbnail failed: {thumb_msg}. "
                                     "Skipped watermarked fallback — retry or switch thumbnail engine in Settings.",
+                                    "warning",
+                                )
+                            elif t_mode_norm == "browser":
+                                self.log_signal.emit(
+                                    f"⚠️ Browser thumbnail failed: {thumb_msg}",
                                     "warning",
                                 )
                             else:
@@ -1567,6 +1637,32 @@ class DesktopMainWindow(QMainWindow):
             if hasattr(self, "lbl_status_job"):
                 self.lbl_status_job.setText("Ready")
 
+    def _import_manual_transcript_dialog(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import Transcript or Subtitle File",
+            "",
+            "Subtitles & Text (*.srt *.vtt *.txt *.md);;All Files (*)",
+        )
+        if not file_path:
+            return
+        try:
+            content = Path(file_path).read_text(encoding="utf-8", errors="replace").strip()
+        except Exception as exc:
+            QMessageBox.warning(self, "Import Failed", f"Could not read file:\n{exc}")
+            return
+        if not content:
+            QMessageBox.information(self, "Empty File", "The selected file has no text.")
+            return
+        if hasattr(self, "insp_transcript"):
+            self.insp_transcript.setPlainText(content)
+        idx = self.combo_inspect_video.currentIndex() if hasattr(self, "combo_inspect_video") else -1
+        if idx in self.processed_results:
+            tr = self.processed_results[idx].setdefault("transcript", {})
+            tr["text"] = content
+            tr["timestamped_text"] = content
+        self._log(f"Imported manual transcript from '{Path(file_path).name}'.", "success")
+
     def _copy_to_clipboard(self, text: str, field_name: str):
         if not text:
             return
@@ -1899,21 +1995,43 @@ class DesktopMainWindow(QMainWindow):
             return
         res = self.processed_results[idx]
         tr = res.get("transcript") or {}
-        transcript_text = tr.get("timestamped_text") or tr.get("text") or ""
+        editor_text = self.insp_transcript.toPlainText().strip() if hasattr(self, "insp_transcript") else ""
+        transcript_text = editor_text or tr.get("timestamped_text") or tr.get("text") or ""
+        if editor_text and editor_text != (tr.get("timestamped_text") or tr.get("text") or "").strip():
+            tr["text"] = editor_text
+            tr["timestamped_text"] = editor_text
+            res["transcript"] = tr
         if not transcript_text.strip():
-            QMessageBox.information(self, "No transcript yet", "Transcribe this video first before running AI SEO.")
+            QMessageBox.information(
+                self,
+                "No transcript yet",
+                "Transcribe this video first, or paste/import a manual .srt / summary in the Transcript box.",
+            )
             return
         if hasattr(self, "btn_optimize_video"):
             self.btn_optimize_video.setEnabled(False)
             self.btn_optimize_video.setText("Optimizing…")
         if hasattr(self, "btn_queue_optimize"):
             self.btn_queue_optimize.setEnabled(False)
+        from core.language_support import get_channel_dna_language, normalize_language_code
+
+        settings = load_user_settings()
+        detected_lang = normalize_language_code(tr.get("detected_language") or tr.get("language"))
+        pin_to_dna = bool(
+            self.chk_pin_seo_language.isChecked()
+            if hasattr(self, "chk_pin_seo_language")
+            else settings.get("pin_seo_language_to_dna", False)
+        )
+        dna_lang = get_channel_dna_language() if pin_to_dna else None
+        seo_lang = dna_lang if (pin_to_dna and dna_lang) else detected_lang
+
         self._video_optimize_worker = VideoOptimizeWorker(
             video_index=idx,
             filename=str(res.get("filename") or ""),
             transcript=transcript_text,
             duration_seconds=float(tr.get("duration") or 0.0),
             custom_instructions=self.txt_custom_instructions.text().strip() if hasattr(self, "txt_custom_instructions") else "",
+            language=seo_lang,
             parent=self,
         )
         self._video_optimize_worker.finished_ok.connect(self._on_video_optimized)
@@ -3212,6 +3330,14 @@ class DesktopMainWindow(QMainWindow):
             thumbnail_mode=t_mode,
             thumbnail_api_provider=t_api_prov,
             thumbnail_local_backend=t_local_backend,
+            video_language_mode=str(
+                self.lang_combo.currentData() or settings.get("video_language_mode") or "auto_dynamic"
+            ) if hasattr(self, "lang_combo") else str(settings.get("video_language_mode") or "auto_dynamic"),
+            pin_seo_language_to_dna=bool(
+                self.chk_pin_seo_language.isChecked()
+                if hasattr(self, "chk_pin_seo_language")
+                else settings.get("pin_seo_language_to_dna", False)
+            ),
         )
 
         self.worker.progress_signal.connect(self._on_progress_update)
@@ -3382,7 +3508,32 @@ class DesktopMainWindow(QMainWindow):
         if self.character_image_path and os.path.exists(self.character_image_path):
             name = Path(self.character_image_path).name
             size_kb = os.path.getsize(self.character_image_path) / 1024
-            self.lbl_char_name.setText(f"<b>{name}</b><br><span style='color: #16a34a; font-size: 10px;'>✅ Ready for Browser Upload ({size_kb:.0f} KB)</span>")
+            t_card = getattr(self, "thumbnail_engine_card", None)
+            if t_card is not None:
+                t_mode = str(t_card.current_mode() or "browser").lower()
+                api_prov = str(t_card.current_api_provider() or "cloud").lower()
+            else:
+                st = load_user_settings()
+                t_mode = str(st.get("thumbnail_mode") or "browser").lower()
+                api_prov = str(st.get("thumbnail_api_provider") or "cloud").lower()
+
+            if t_mode == "browser":
+                status_html = (
+                    f"<span style='color: #2d9d78; font-size: 10.5px;'>"
+                    f"✅ Used automatically in Gemini / ChatGPT Browser Automation ({size_kb:.0f} KB)</span>"
+                )
+            elif t_mode == "api" and api_prov in ("", "cloud"):
+                status_html = (
+                    "<span style='color: #e68619; font-size: 10.5px;'>"
+                    "ℹ️ Cloud FLUX is text-to-image only (does not inject faces). "
+                    "Switch to Browser Automation in AI &amp; Connections to include your avatar.</span>"
+                )
+            else:
+                status_html = (
+                    f"<span style='color: #8e8e8e; font-size: 10.5px;'>"
+                    f"ℹ️ Saved ({size_kb:.0f} KB) — used automatically when Browser Automation is selected.</span>"
+                )
+            self.lbl_char_name.setText(f"<b>{name}</b><br>{status_html}")
             try:
                 pix = QPixmap(self.character_image_path)
                 if not pix.isNull():
@@ -3544,11 +3695,26 @@ class DesktopMainWindow(QMainWindow):
     def _persist_whisper_settings(self, *_args):
         if not hasattr(self, "model_combo"):
             return
+        lang_text = self.lang_combo.currentText() if hasattr(self, "lang_combo") else "Auto-Detect"
+        lang_mode = (
+            str(self.lang_combo.currentData() or "auto_dynamic")
+            if hasattr(self, "lang_combo")
+            else "auto_dynamic"
+        )
+        if lang_text.lower().startswith("auto-detect"):
+            lang_text = "Auto-Detect"
+            lang_mode = "auto_dynamic"
         save_user_settings(
             whisper_model=self.model_combo.currentText(),
             whisper_device=str(self.device_combo.currentData() or self.device_combo.currentText()),
             whisper_compute_type=str(self.compute_combo.currentData() or self.compute_combo.currentText()),
-            whisper_language=self.lang_combo.currentText() if hasattr(self, "lang_combo") else "Auto-Detect",
+            whisper_language=lang_text,
+            video_language_mode=lang_mode,
+            pin_seo_language_to_dna=bool(
+                self.chk_pin_seo_language.isChecked()
+                if hasattr(self, "chk_pin_seo_language")
+                else False
+            ),
         )
 
     def _apply_saved_whisper_settings(self):
@@ -3571,8 +3737,15 @@ class DesktopMainWindow(QMainWindow):
         if cmp_idx >= 0:
             self.compute_combo.setCurrentIndex(cmp_idx)
         language = settings.get("whisper_language") or "Auto-Detect"
-        if hasattr(self, "lang_combo") and self.lang_combo.findText(language) >= 0:
-            self.lang_combo.setCurrentText(language)
+        if hasattr(self, "lang_combo"):
+            if language.lower().startswith("auto-detect"):
+                self.lang_combo.setCurrentIndex(0)
+            elif self.lang_combo.findText(language) >= 0:
+                self.lang_combo.setCurrentText(language)
+        if hasattr(self, "chk_pin_seo_language"):
+            self.chk_pin_seo_language.blockSignals(True)
+            self.chk_pin_seo_language.setChecked(bool(settings.get("pin_seo_language_to_dna", False)))
+            self.chk_pin_seo_language.blockSignals(False)
 
     def _wire_whisper_persist(self):
         if not hasattr(self, "model_combo"):
@@ -3798,11 +3971,20 @@ class DesktopMainWindow(QMainWindow):
         do_thumb = True
         if hasattr(self, "chk_auto_thumbnail"):
             do_thumb = self.chk_auto_thumbnail.isChecked()
+        t_card = getattr(self, "thumbnail_engine_card", None)
+        if t_card is not None:
+            t_mode = str(t_card.current_mode() or "browser").lower()
+            t_api_prov = str(t_card.current_api_provider() or "cloud").lower()
+        else:
+            st = load_user_settings()
+            t_mode = str(st.get("thumbnail_mode") or "browser").lower()
+            t_api_prov = str(st.get("thumbnail_api_provider") or "cloud").lower()
+        uses_cloud_thumb = do_thumb and t_mode == "api" and t_api_prov in ("", "cloud")
         est = estimate_queue_credits(
             selected,
             do_transcribe=True,
             do_seo=True,
-            do_thumbnail=do_thumb,
+            do_thumbnail=uses_cloud_thumb,
             status=self._cloud_account_status,
         )
         remaining = None
@@ -3921,8 +4103,8 @@ class DesktopMainWindow(QMainWindow):
         box.setText(
             f"A clean browser window has opened for {label}.\n\n"
             f"1. Sign in to your {label} account normally.\n"
-            f"2. Close that browser window when you finish signing in.\n"
-            f"3. Click 'Verify Session' in Settings → AI & Connections (or click below)."
+            f"2. Click 'Verify Session Now' below — TubeDesk will automatically close the sign-in window, "
+            f"save your cookies, and verify your session."
         )
         btn_verify = box.addButton("Verify Session Now", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
@@ -4034,8 +4216,11 @@ class DesktopMainWindow(QMainWindow):
             if hasattr(self, "account_plan_card"):
                 self.account_plan_card.maybe_refresh_on_focus()
 
-    def closeEvent(self, event):
-        """Clean up background timers and workers when window closes."""
+    def prepare_for_update_exit(self) -> None:
+        """Stop portal server, timers, and background workers cleanly before installer runs."""
+        if getattr(self, "_shutdown_prepared", False):
+            return
+        self._shutdown_prepared = True
         if hasattr(self, "portal_process") and self.portal_process:
             proc = self.portal_process
             try:
@@ -4094,6 +4279,10 @@ class DesktopMainWindow(QMainWindow):
             flush_telemetry(sync=False)
         except Exception:
             pass
+
+    def closeEvent(self, event):
+        """Clean up background timers and workers when window closes."""
+        self.prepare_for_update_exit()
         event.accept()
 
 
@@ -4105,6 +4294,7 @@ def launch_pyqt(app=None, splash=None):
     app.setStyle(QStyleFactory.create("Fusion"))
 
     font = QFont("Segoe UI", 10)
+    font.setFamilies(["Segoe UI", "Nirmala UI", "Noto Sans Bengali"])
     app.setFont(font)
 
     try:

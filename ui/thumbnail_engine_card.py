@@ -449,6 +449,11 @@ class ThumbnailEngineCard(QGroupBox):
             thumbnail_api_provider=self.current_api_provider(),
             thumbnail_local_backend=self.current_local_backend(),
         )
+        if self.win is not None:
+            if hasattr(self.win, "_update_character_ui"):
+                self.win._update_character_ui()
+            if hasattr(self.win, "_refresh_queue_cost_estimate"):
+                self.win._refresh_queue_cost_estimate()
 
     def set_live_step(self, message: str) -> None:
         """Highlight live 4-step badge progress from [STEP:N/4] log lines."""

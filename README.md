@@ -12,6 +12,105 @@
 
 ---
 
+## Visual Tour & Screenshots
+
+![TubeDesk Open-Source YouTube Automation and Free AI Growth Studio Hero Preview](docs/screenshots/tubedesk-hero-preview.png)
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/01-desktop-queue-home.png">
+        <img src="docs/screenshots/01-desktop-queue-home.png" alt="TubeDesk Desktop Queue home screen with Quick Start Launchpad and AI Growth Studio card" width="100%" />
+      </a>
+      <br /><sub><strong>Desktop Queue &amp; Quick Start Launchpad</strong> — Drop videos, track readiness &amp; launch Growth Studio.</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/08-growth-studio-overview.png">
+        <img src="docs/screenshots/08-growth-studio-overview.png" alt="TubeDesk AI Growth Studio overview showing Channel Health Score 88 Grade A and outlier videos" width="100%" />
+      </a>
+      <br /><sub><strong>AI Growth Studio Overview (Free)</strong> — Health Score, outliers, KPIs &amp; best publish length.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/09-growth-video-seo-audit.png">
+        <img src="docs/screenshots/09-growth-video-seo-audit.png" alt="TubeDesk 100-point video packaging and YouTube SEO audit table with outlier multipliers" width="100%" />
+      </a>
+      <br /><sub><strong>100-Point Video SEO Audit</strong> — Deterministic packaging scores &amp; outlier multipliers (0 AI credits).</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/10-growth-competitor-spy.png">
+        <img src="docs/screenshots/10-growth-competitor-spy.png" alt="TubeDesk Competitor and Outlier Spy interface for discovering breakout YouTube formats" width="100%" />
+      </a>
+      <br /><sub><strong>Competitor &amp; Outlier Spy</strong> — Spot ≥2.0x breakout formats with 15-min quota-safe caching.</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>View all screenshots (Desktop, AI Growth Studio &amp; Cloud)</strong></summary>
+
+<br />
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/02-desktop-queue-processing.png" alt="TubeDesk live queue processing with RTX NVENC intro merge progress" width="100%" />
+      <br /><sub><strong>Live RTX NVENC Intro Merge</strong> — Progress HUD &amp; Activity Log</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/03-desktop-dark-auto-updater.png" alt="TubeDesk Dark Mode with SHA-256 verified in-app auto-updater dialog" width="100%" />
+      <br /><sub><strong>Dark Mode &amp; SHA-256 Auto-Updater</strong> — Verified GitHub releases</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/04-desktop-models-hub.png" alt="TubeDesk Local AI Hub with VRAM RAM bars and Ollama 8B+ models" width="100%" />
+      <br /><sub><strong>Local AI Hub (Models Tab)</strong> — Ollama 8B+ &amp; Whisper manager</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/05-desktop-channel-dna.png" alt="TubeDesk Channel DNA profile editor with AI blueprint and intro clip" width="100%" />
+      <br /><sub><strong>Channel DNA</strong> — Set-once positioning, language, tone &amp; intro clip</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/06-desktop-connect-ai-modes.png" alt="TubeDesk Connect AI modal showing BYO key, Cloud, and Local Ollama" width="100%" />
+      <br /><sub><strong>Connect AI (3 Modes)</strong> — BYO Key, TubeDesk Cloud, or Local Ollama</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/07-desktop-thumbnail-engine.png" alt="TubeDesk 3-mode thumbnail engine settings panel" width="100%" />
+      <br /><sub><strong>3-Mode Thumbnail Engine</strong> — Browser, Fast API, or Local ComfyUI/SD</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/11-growth-viral-ideas.png" alt="TubeDesk AI Growth Studio viral ideas, competitor gaps, and series blueprints" width="100%" />
+      <br /><sub><strong>Viral Ideas &amp; Series Blueprints</strong> — Competitor gaps &amp; hooks</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/12-growth-strategy-30day.png" alt="TubeDesk 30-day YouTube growth strategy blueprint" width="100%" />
+      <br /><sub><strong>30-Day Growth Strategy</strong> — Weekly cadence &amp; action blueprint</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/13-cloud-dashboard-connect.png" alt="TubeDesk Cloud dashboard with 2-step desktop connect and API keys" width="100%" />
+      <br /><sub><strong>TubeDesk Cloud Dashboard (Optional)</strong> — 2-step connect &amp; keys</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/14-cloud-usage-breakdown.png" alt="TubeDesk Cloud per-key credit usage and feature breakdown" width="100%" />
+      <br /><sub><strong>Cloud Usage Breakdown</strong> — Transparent per-key ledger</sub>
+    </td>
+  </tr>
+</table>
+
+See [`docs/screenshots/README.md`](docs/screenshots/README.md) for the complete gallery index.
+
+</details>
+
+---
+
 ## Why TubeDesk? (3-Mode AI Comparison)
 
 Choose the exact balance of privacy, cost, and hardware convenience you want — switch anytime inside **Settings → AI & Connections**:
@@ -39,6 +138,22 @@ Choose the exact balance of privacy, cost, and hardware convenience you want —
 - **Captions, CTR Preview & 9:16 Shorts Cutter** — automatic `.srt`/`.vtt` export, offline Dark/Light YouTube feed preview, and FFmpeg 9:16 Shorts cutter
 - **Intro Merger** — trigger-phrase detection + FFmpeg/NVENC intro attachment
 - **In-App Auto-Updater** — SHA-256 verified downloads from official GitHub Releases only
+
+---
+
+## Supported Languages & Unsupported-Language Fallback
+
+TubeDesk dynamically detects each video's spoken language by default — so a creator publishing English, Bengali, and Spanish videos on the same channel gets matching captions and SEO automatically.
+
+| Capability | Coverage | Notes |
+|------------|----------|-------|
+| **Transcription (Whisper)** | **99+ languages** (`faster-whisper` / Cloud Whisper) | **Tier-1 (highest accuracy):** English, Spanish, French, German, Portuguese, Italian, Dutch, Polish, Russian, Turkish, Indonesian, Japanese, Korean, Chinese, Hindi, Arabic. **Tier-2 (regional):** Bengali, Urdu, Tamil, Telugu, Marathi, Gujarati, Punjabi, Nepali, Sinhala, Thai, Vietnamese, Swahili, and 70+ more. |
+| **AI SEO, Packaging & Growth Studio** | **50+ languages + mixed styles** | Supports natural regional creator phrasing including Banglish, Hinglish, and Spanglish. |
+
+**What to do if your language is misdetected or unsupported:**
+1. Upgrade the local Whisper model to **`large-v3-turbo`** (or switch to **TubeDesk Cloud Whisper**).
+2. Set a manual **Video Language** override in **Settings → Advanced** for heavy accents or script confusion.
+3. For rare or unsupported languages, **paste or import your own `.srt` / manual transcript** (or a 2–3 line video summary) directly in the **SEO** tab — AI SEO, Thumbnails, Growth Studio, and Batch Upload still work 100%.
 
 ---
 

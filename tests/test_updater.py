@@ -331,6 +331,44 @@ class UpdaterUnitTests(unittest.TestCase):
         self.assertIn("CloseApplications=yes", text)
         self.assertIn("skipifnotsilent", text)
         self.assertIn("skipifsilent", text)
+        self.assertIn("PrepareToInstall", text)
+        self.assertIn("taskkill.exe", text)
+        self.assertIn("/F /T /IM {#MyAppExeName}", text)
+
+    def test_launch_installer_uses_force_close_and_dialog_prepares_exit(self) -> None:
+        import os
+        from core import updater
+        from ui.update_dialog import UpdateDialog
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_exe = Path(tmp) / "TubeDesk-Setup-x64.exe"
+            fake_exe.write_bytes(FAKE_PE_BYTES)
+            with mock.patch("core.updater.subprocess.Popen") as mock_popen:
+                updater.launch_installer(fake_exe)
+                args = mock_popen.call_args.args[0]
+                self.assertIn("/CLOSEAPPLICATIONS", args)
+                self.assertIn("/FORCECLOSEAPPLICATIONS", args)
+                self.assertIn("/RESTARTAPPLICATIONS", args)
+
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+            from PyQt6.QtWidgets import QApplication, QWidget
+
+            app = QApplication.instance() or QApplication([])
+            _ = app
+            fake_parent = QWidget()
+            prep_called = {"count": 0}
+            fake_parent.prepare_for_update_exit = lambda: prep_called.__setitem__(
+                "count", prep_called["count"] + 1
+            )
+            dlg = UpdateDialog(UpdateInfo(version="0.7.7", download_url=OFFICIAL_EXE_URL), parent=fake_parent)
+            call_order: list[str] = []
+            fake_parent.prepare_for_update_exit = lambda: call_order.append("prepare")
+            with (
+                mock.patch("ui.update_dialog.launch_installer", side_effect=lambda _p: call_order.append("launch")),
+                mock.patch("ui.update_dialog.QApplication.quit"),
+            ):
+                dlg._on_finished_ok(str(fake_exe))
+            self.assertEqual(call_order, ["prepare", "launch"])
 
     def test_user_settings_persists_skipped_update_version(self) -> None:
         from core import user_settings

@@ -117,7 +117,8 @@ class SEOGenerator:
         filename: str,
         timestamped_transcript: str,
         video_duration_seconds: float = 0,
-        extra_instructions: Optional[str] = None
+        extra_instructions: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Calls Groq API to generate complete YouTube SEO metadata.
@@ -140,8 +141,27 @@ class SEOGenerator:
             except Exception:
                 pass
 
+        video_lang_rule = ""
+        try:
+            from core.language_support import _display_name, normalize_language_code
+
+            norm_v_lang = normalize_language_code(language)
+            if norm_v_lang:
+                lang_disp = _display_name(norm_v_lang)
+                video_lang_rule = (
+                    f"VIDEO SPOKEN LANGUAGE: {lang_disp} ({norm_v_lang}). Write title, summary, description, "
+                    f"and tags naturally in {lang_disp} matching THIS video's spoken language (unless creator "
+                    f"extra instructions explicitly request another language). Do NOT override this video's "
+                    f"language with Channel DNA's primary language. Always keep thumbnail_prompt in English "
+                    f"with NO text, NO letters, and NO equations."
+                )
+        except Exception:
+            video_lang_rule = ""
+
         def _build_extra_context() -> str:
             creator_bits = []
+            if video_lang_rule:
+                creator_bits.append(video_lang_rule)
             if channel_seo_extra:
                 creator_bits.append(channel_seo_extra)
             if extra_instructions:
@@ -160,7 +180,7 @@ VIDEO DURATION: {duration_str}
 ADDITIONAL CREATOR INSTRUCTIONS:
 {' '.join(creator_bits)}
 
-Titles, tags, and description language MUST match the channel entity, flavour, and index terms in <channel_profile>.
+Match the channel entity, flavour, and index terms in <channel_profile> while respecting this video's detected spoken language for title, tags, and description.
 GENERATE THE JSON RESPONSE STRICTLY FOLLOWING THE SPECIFIED PROFESSIONAL FORMULAS.
 """
 
@@ -186,8 +206,10 @@ GENERATE THE JSON RESPONSE STRICTLY FOLLOWING THE SPECIFIED PROFESSIONAL FORMULA
             system_prompt = (
                 system_prompt
                 + "\n\nPERSONALIZATION OVERRIDE: Prefer the channel memory entity, flavour, "
-                "language, topics, and indexing terms over generic niche assumptions."
+                "topics, and indexing terms over generic niche assumptions."
             )
+        if video_lang_rule:
+            system_prompt = system_prompt + "\n\n" + video_lang_rule
 
         last_exception = None
         raw_response = None

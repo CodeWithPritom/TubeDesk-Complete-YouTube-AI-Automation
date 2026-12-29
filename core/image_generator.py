@@ -191,22 +191,19 @@ def generate_branded_fallback_thumbnail(
 
 def clean_prompt_for_image_api(prompt: str) -> str:
     """
-    Cleans Midjourney/DALL-E prompt flags (like --ar 16:9, --v 6.0)
-    for direct web image generation APIs.
+    Cleans Midjourney/DALL-E prompt flags and conflicting text-overlay phrases
+    for direct web diffusion image generation APIs.
     """
     if not prompt or not isinstance(prompt, str):
         return "Educational YouTube thumbnail, professional studio lighting, 16:9 widescreen"
 
-    cleaned = re.sub(r'--\w+\s+[^\s]+', '', prompt)
-    cleaned = re.sub(r'--\w+', '', cleaned)
-    cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+    from core.cloud_client import sanitize_diffusion_prompt
 
-    if not cleaned:
-        return "Educational YouTube thumbnail, professional studio lighting, 16:9 widescreen"
+    cleaned = sanitize_diffusion_prompt(prompt)
 
-    # Limit to 300 characters to prevent URL 414 URI Too Long errors on image APIs
-    if len(cleaned) > 300:
-        cleaned = cleaned[:300].rsplit(' ', 1)[0]
+    # Limit to 360 characters to prevent URL 414 URI Too Long errors on GET image APIs
+    if len(cleaned) > 360:
+        cleaned = cleaned[:360].rsplit(' ', 1)[0]
 
     return cleaned
 
@@ -471,6 +468,7 @@ def generate_ai_thumbnail(
     headless: bool = False,
     character_image_path: Optional[str] = None,
     progress_callback: Optional[Callable[[float, str], None]] = None,
+    allow_fallback: bool = True,
 ) -> Tuple[bool, str]:
     """
     Generates a high-quality 16:9 YouTube thumbnail with multi-tier retries and automatic fallbacks.
@@ -543,6 +541,9 @@ def generate_ai_thumbnail(
         else:
             last_msg = _chatgpt_playwright_msg()
 
+        if not allow_fallback:
+            return False, last_msg
+
         # AUTOMATIC FALLBACK: Pollinations AI
         if progress_callback:
             progress_callback(0.15, f"🔄 ChatGPT unavailable ({last_msg}). Automatically falling back to online AI / branded generator to guarantee thumbnail...")
@@ -609,6 +610,9 @@ def generate_ai_thumbnail(
             last_msg = result2
         else:
             last_msg = _gemini_playwright_msg()
+
+        if not allow_fallback:
+            return False, last_msg
 
         # AUTOMATIC FALLBACK: Pollinations AI
         if progress_callback:

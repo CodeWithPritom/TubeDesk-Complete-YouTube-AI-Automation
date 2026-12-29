@@ -90,6 +90,7 @@ class VideoOptimizeWorker(QThread):
         transcript: str,
         duration_seconds: float = 0.0,
         custom_instructions: str = "",
+        language: Optional[str] = None,
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
@@ -98,6 +99,7 @@ class VideoOptimizeWorker(QThread):
         self.transcript = transcript
         self.duration_seconds = duration_seconds
         self.custom_instructions = custom_instructions
+        self.language = language
 
     def run(self) -> None:
         try:
@@ -114,6 +116,7 @@ class VideoOptimizeWorker(QThread):
                 groq_keys=keys,
                 groq_model=creds.get("model") or "",
                 byo_provider=creds.get("provider") or "groq",
+                language=self.language,
                 tubedesk_api_key=settings.get("tubedesk_api_key") or "",
                 cloud_url=settings.get("tubedesk_cloud_url"),
             )
@@ -248,15 +251,25 @@ class ChannelDNAWidget(QWidget):
         grid.addWidget(QLabel("Rough Notes / Sample Idea"), 3, 0, Qt.AlignmentFlag.AlignTop)
         self.txt_rough_notes = QTextEdit()
         self.txt_rough_notes.setMaximumHeight(74)
+        _ml_font = self.txt_rough_notes.font()
+        _ml_font.setFamilies(["Segoe UI", "Nirmala UI", "Noto Sans Bengali"])
+        self.txt_rough_notes.setFont(_ml_font)
         self.txt_rough_notes.setPlaceholderText(
             "Jot rough notes about your channel, style, or a sample video — then click ✨ Optimize Profile with AI."
         )
         grid.addWidget(self.txt_rough_notes, 3, 1, 1, 3)
 
+        lang_hint_row = QHBoxLayout()
         self.lbl_lang_compat = QLabel("")
         self.lbl_lang_compat.setObjectName("statusLabel")
         self.lbl_lang_compat.setWordWrap(True)
-        grid.addWidget(self.lbl_lang_compat, 4, 0, 1, 4)
+        lang_hint_row.addWidget(self.lbl_lang_compat, 1)
+        self.btn_lang_guide = QPushButton("Supported languages && help")
+        self.btn_lang_guide.setObjectName("ghostBtn")
+        self.btn_lang_guide.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_lang_guide.clicked.connect(self._open_language_guide)
+        lang_hint_row.addWidget(self.btn_lang_guide)
+        grid.addLayout(lang_hint_row, 4, 0, 1, 4)
         self._update_language_hint()
 
         root.addWidget(form_card)
@@ -290,6 +303,9 @@ class ChannelDNAWidget(QWidget):
         rgrid.addWidget(QLabel("Default Description Footer"), 4, 0, Qt.AlignmentFlag.AlignTop)
         self.txt_footer = QTextEdit()
         self.txt_footer.setMaximumHeight(82)
+        _ml_footer_font = self.txt_footer.font()
+        _ml_footer_font.setFamilies(["Segoe UI", "Nirmala UI", "Noto Sans Bengali"])
+        self.txt_footer.setFont(_ml_footer_font)
         self.txt_footer.setPlaceholderText("Optional social links, sponsor blurb, or subscribe CTA appended to descriptions.")
         rgrid.addWidget(self.txt_footer, 4, 1)
 
@@ -354,6 +370,11 @@ class ChannelDNAWidget(QWidget):
         self.btn_banner_sync.setVisible(show_sync)
         self.btn_banner_revert.setVisible(show_revert)
         self.sync_banner.setVisible(True)
+
+    def _open_language_guide(self) -> None:
+        from ui.help_guide import show_language_guide_dialog
+
+        show_language_guide_dialog(self)
 
     def _update_language_hint(self, *_args) -> None:
         if not hasattr(self, "lbl_lang_compat"):

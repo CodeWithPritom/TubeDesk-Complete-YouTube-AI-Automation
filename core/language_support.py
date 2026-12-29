@@ -133,27 +133,145 @@ def normalize_language_code(label_or_code: Optional[str]) -> Optional[str]:
     return None
 
 
+def get_channel_dna_language(root=None) -> Optional[str]:
+    """Read normalized ISO-639-1 language from the active Channel DNA workspace."""
+    try:
+        from core.channel_dna import load_channel_dna
+
+        dna = (load_channel_dna(root=root) or {}).get("dna") or {}
+        return normalize_language_code(str(dna.get("primary_language") or ""))
+    except Exception:
+        return None
+
+
 def resolve_transcription_language(
     explicit_choice: Optional[str] = None,
     *,
+    video_language_mode: str = "auto_dynamic",
     channel_dna_language: Optional[str] = None,
     root=None,
 ) -> Optional[str]:
-    """Resolve Whisper ISO-639-1 code: explicit UI choice > Channel DNA primary_language > None."""
-    explicit_code = normalize_language_code(explicit_choice)
-    if explicit_code is not None:
-        return explicit_code
+    """Resolve Whisper ISO-639-1 code for a video.
 
-    dna_lang = channel_dna_language
-    if dna_lang is None:
-        try:
-            from core.channel_dna import load_channel_dna
+    - Default (``auto_dynamic``): returns ``None`` for ``Auto-Detect`` so Whisper
+      dynamically detects each video's actual spoken language (instead of forcing
+      Channel DNA's primary language onto English/Spanish/Arabic videos).
+    - When the creator selects an explicit override (e.g. ``"Hindi (hi)"`` or
+      ``"Bengali (bn)"``), returns that ISO code so Whisper locks to it.
+    - ``channel_dna_language`` is reserved for the Bengali/Hindi script
+      disambiguation guard, not forced transcription.
+    """
+    _ = channel_dna_language
+    _ = root
+    raw = str(explicit_choice or "").strip().lower()
+    if not raw or raw.startswith("auto-detect") or raw == "auto":
+        return None
+    if str(video_language_mode or "auto_dynamic").strip().lower() == "auto_dynamic":
+        return normalize_language_code(explicit_choice)
+    return normalize_language_code(explicit_choice)
 
-            dna = (load_channel_dna(root=root) or {}).get("dna") or {}
-            dna_lang = str(dna.get("primary_language") or "")
-        except Exception:
-            dna_lang = ""
-    return normalize_language_code(dna_lang)
+
+_BANGLA_IN_DEVANAGARI_MARKERS = (
+    "आमि",
+    "तुमि",
+    "आपना",
+    "आपने",
+    "आपनादेर",
+    "कोरे",
+    "कोरेछि",
+    "होच्चे",
+    "होये",
+    "एखाने",
+    "तोमादेर",
+    "आजके",
+    "किछु",
+    "बोले",
+    "थाके",
+    "जोन्यो",
+    "देखन",
+    "देख्ते",
+    "पारेन",
+    "गुलो",
+    "एटा",
+    "ओटा",
+    "सेटा",
+    "केमन",
+    "काजे",
+    "भलो",
+    "भालो",
+)
+
+_HINDI_GRAMMAR_MARKERS = (
+    "है",
+    "हैं",
+    "नहीं",
+    "क्योंकि",
+    "इसलिए",
+    "लेकिन",
+    "तुम्हारा",
+    "हमारा",
+    "कैसे",
+    "क्या",
+    "दोस्तों",
+    "करेंगे",
+    "सकते",
+)
+
+
+def should_retry_bengali_disambiguation(
+    detected_lang: Optional[str],
+    transcript_text: str,
+    channel_dna_lang: Optional[str],
+) -> bool:
+    """Return True ONLY when Auto-Detect mis-transcribed Bangla audio as Hindi Devanagari.
+
+    Keeps genuine Hindi videos (even on a Bengali channel) as Hindi, and never
+    touches English, Spanish, Arabic, Japanese, or other languages.
+    """
+    if normalize_language_code(detected_lang) != "hi":
+        return False
+    if normalize_language_code(channel_dna_lang) != "bn":
+        return False
+    text = str(transcript_text or "")
+    if not text.strip():
+        return False
+
+    devanagari_chars = sum(1 for ch in text if "\u0900" <= ch <= "\u097F")
+    if devanagari_chars == 0:
+        return False
+
+    # Phonetic Bangla-in-Devanagari words strongly indicate a mis-detection.
+    has_bangla_marker = any(marker in text for marker in _BANGLA_IN_DEVANAGARI_MARKERS)
+    if has_bangla_marker:
+        return True
+
+    # Otherwise check Devanagari ratio + absence of unmistakable Hindi grammar.
+    alpha_chars = sum(1 for ch in text if ch.isalpha())
+    dev_ratio = devanagari_chars / max(1, alpha_chars)
+    has_hindi_grammar = any(marker in text for marker in _HINDI_GRAMMAR_MARKERS)
+    return dev_ratio >= 0.25 and not has_hindi_grammar
+
+
+SUPPORTED_LANGUAGES_GUIDE_DATA: Dict[str, object] = {
+    "whisper_summary": "99+ languages supported via faster-whisper / Cloud Whisper.",
+    "tier1": (
+        "English, Spanish, French, German, Portuguese, Italian, Dutch, Polish, "
+        "Russian, Turkish, Indonesian, Japanese, Korean, Chinese, Hindi, Arabic"
+    ),
+    "tier2": (
+        "Bengali, Urdu, Tamil, Telugu, Marathi, Gujarati, Punjabi, Nepali, "
+        "Sinhala, Thai, Vietnamese, Swahili, and 70+ regional languages"
+    ),
+    "seo_summary": (
+        "50+ languages plus mixed creator styles (Banglish, Hinglish, Spanglish) "
+        "across AI SEO, Packaging Audits, and Growth Studio."
+    ),
+    "fallback_steps": [
+        "Upgrade local Whisper model to large-v3-turbo (or switch to TubeDesk Cloud Whisper).",
+        "Set a manual Video Language override in Settings → Advanced for heavy accents or script confusion.",
+        "For rare or unsupported languages, paste or import your own .srt / manual transcript (or a 2–3 line video summary) directly in the SEO tab — AI SEO, Thumbnails, Growth Studio, and Batch Upload still work 100%.",
+    ],
+}
 
 
 def _display_name(code: Optional[str]) -> str:

@@ -339,8 +339,14 @@ class UpdateDialog(QDialog):
         self._launching = True
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
-        self.lbl_stage.setText("Launching installer and restarting TubeDesk…")
+        self.lbl_stage.setText("Closing TubeDesk and launching installer…")
         self.btn_cancel.setEnabled(False)
+        parent = self.parent()
+        if parent is not None and hasattr(parent, "prepare_for_update_exit"):
+            try:
+                parent.prepare_for_update_exit()
+            except Exception:
+                pass
         try:
             launch_installer(Path(installer_path))
         except Exception as exc:

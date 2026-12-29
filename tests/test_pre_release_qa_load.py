@@ -342,7 +342,12 @@ class TestGrowthStudioLoadAndGuards(unittest.TestCase):
         with (
             patch(
                 "portal.server.load_user_settings",
-                return_value={"execution_mode": "tubedesk_cloud", "thumbnail_mode": "browser", "tubedesk_api_key": "td_live_test"},
+                return_value={
+                    "execution_mode": "tubedesk_cloud",
+                    "thumbnail_mode": "api",
+                    "thumbnail_api_provider": "cloud",
+                    "tubedesk_api_key": "td_live_test",
+                },
             ),
             patch("portal.server.generate_thumbnail_for_mode", fake_thumb_gen),
         ):

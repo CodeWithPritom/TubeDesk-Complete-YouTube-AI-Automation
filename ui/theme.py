@@ -71,7 +71,7 @@ def _build_qss(t: dict) -> str:
 QMainWindow, QWidget#centralWidget {{
     background-color: {t['bg_app']};
     color: {t['text']};
-    font-family: 'Segoe UI', 'Segoe UI Variable', sans-serif;
+    font-family: 'Segoe UI', 'Nirmala UI', 'Noto Sans Bengali', 'Segoe UI Variable', sans-serif;
     font-size: 13px;
 }}
 
@@ -365,6 +365,7 @@ QPushButton#ghostBtn:hover {{
 }}
 
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QDateTimeEdit, QDateEdit, QTimeEdit, QSpinBox {{
+    font-family: 'Segoe UI', 'Nirmala UI', 'Noto Sans Bengali', sans-serif;
     background-color: {t['bg_input']};
     border: 1px solid {t['border']};
     border-radius: 3px;

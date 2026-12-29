@@ -97,6 +97,58 @@ def sanitize_job_title(name: Optional[str]) -> str:
     return cleaned.strip()[:200]
 
 
+_DIFFUSION_NO_TEXT_SUFFIX = (
+    "cinematic 16:9 YouTube thumbnail visual, high contrast, clean empty negative space "
+    "for title placement, no text, no letters, no words, no numbers, no equations, no watermark"
+)
+
+_DIFFUSION_TEXT_PHRASES_RE = re.compile(
+    r"""(?ix)
+    \b(?:
+        (?:bold|large|minimal|clean|big|huge)\s+text\s+overlay
+        | minimal\s+overlay\s+text
+        | text\s+overlay
+        | overlay\s+text
+        | math(?:ematics)?\s+equations?\s+on\s+(?:a\s+)?whiteboard
+        | equations?\s+on\s+(?:a\s+)?whiteboard
+        | whiteboard\s+(?:with\s+)?equations?
+        | written\s+text
+        | caption\s+text
+        | title\s+text
+        | headline\s+text
+        | bold\s+minimal\s+text
+        | with\s+(?:bold\s+|large\s+)?text
+        | readable\s+text
+        | bold\s+typography
+        | typography
+        | text\s+(?:saying|reading)\s+["'][^"']*["']
+    )\b
+    """
+)
+
+
+def sanitize_diffusion_prompt(raw_prompt: Optional[str]) -> str:
+    """Strip Midjourney flags and conflicting text/whiteboard overlay phrases for diffusion models."""
+    clean = str(raw_prompt or "")
+    clean = re.sub(r"--\w+\s+\S+", "", clean)
+    clean = re.sub(r"--\w+", "", clean)
+    clean = _DIFFUSION_TEXT_PHRASES_RE.sub("", clean)
+    clean = re.sub(r"\s*,\s*(?:,\s*)+", ", ", clean)
+    clean = re.sub(r"\s{2,}", " ", clean)
+    clean = clean.strip(" ,;:-.")
+    if not clean:
+        return f"Bold high-contrast YouTube thumbnail background, {_DIFFUSION_NO_TEXT_SUFFIX}"
+    lower = clean.lower()
+    if "no text" not in lower and "without text" not in lower:
+        budget = max(80, 480 - len(_DIFFUSION_NO_TEXT_SUFFIX) - 2)
+        if len(clean) > budget:
+            clean = clean[:budget].rsplit(" ", 1)[0].strip(" ,;:-.")
+        return f"{clean}, {_DIFFUSION_NO_TEXT_SUFFIX}"
+    if "no equations" not in lower and len(clean) + 14 <= 480:
+        clean = f"{clean}, no equations"
+    return clean[:480].strip()
+
+
 _UNICODE_PUNCT_TRANS = str.maketrans(
     {
         "\u2010": "-",  # hyphen
@@ -954,8 +1006,9 @@ class TubeDeskCloudClient:
             progress_callback(0.2, "Generating thumbnail via TubeDesk Cloud…")
 
         title = sanitize_job_title(job_title or Path(output_path).stem)
+        safe_prompt = sanitize_diffusion_prompt(prompt)
         files: Dict[str, Any] = {}
-        data = {"prompt": prompt, "job_title": title}
+        data = {"prompt": safe_prompt, "job_title": title}
         try:
             if character_image_path and os.path.exists(character_image_path):
                 files["character"] = (

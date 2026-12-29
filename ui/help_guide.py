@@ -144,9 +144,87 @@ def _build_guide_html(theme: str) -> str:
 <li>From Insights, open the local analytics portal for deeper strategy and video ideas.</li>
 <li>Runs strictly locally on <code>http://127.0.0.1:8000</code>.</li>
 </ol>
+
+<h3 style="color:#1473e6;">8. Supported Languages &amp; Fallback</h3>
+<ul>
+<li><b>Transcription (Whisper):</b> 99+ languages (auto-detected per video by default).</li>
+<li><b>AI SEO &amp; Growth Studio:</b> 50+ languages plus mixed styles (Banglish, Hinglish, Spanglish).</li>
+<li><b>If misdetected or unsupported:</b> Upgrade local Whisper to <code>large-v3-turbo</code> (or Cloud Whisper), pick a manual Video Language override in <b>Settings → Advanced</b>, or paste/import your own <code>.srt</code> / summary directly in the <b>SEO</b> tab.</li>
+</ul>
 </body>
 </html>
 """
+
+
+def _build_language_guide_html(theme: str) -> str:
+    from core.language_support import SUPPORTED_LANGUAGES_GUIDE_DATA as G
+
+    pal = LIGHT if theme == "light" else DARK
+    heading = "#1d1d1d" if theme == "light" else "#ffffff"
+    steps_html = "".join(f"<li>{step}</li>" for step in G["fallback_steps"])
+    return f"""
+<html>
+<body style="font-family: 'Segoe UI', 'Nirmala UI', 'Noto Sans Bengali', sans-serif; color: {pal['text']}; font-size: 13px; line-height: 1.55; background-color: {pal['bg_input']};">
+<h2 style="color:{heading};">Supported Languages &amp; Fallback Guide</h2>
+<p style="color:{pal['text_secondary']};">
+  TubeDesk detects each video's spoken language dynamically by default so multilingual channels
+  (e.g. English + Bengali + Spanish) work automatically without forcing one language on every video.
+</p>
+
+<h3 style="color:#1473e6;">Transcription (Whisper)</h3>
+<p>{G['whisper_summary']}</p>
+<ul>
+  <li><b>Tier 1 (Highest Accuracy):</b> {G['tier1']}</li>
+  <li><b>Tier 2 (Regional / Supported):</b> {G['tier2']}</li>
+</ul>
+
+<h3 style="color:#1473e6;">AI SEO, Packaging &amp; Growth Studio</h3>
+<p>{G['seo_summary']}</p>
+
+<h3 style="color:#1473e6;">What to do if your language is misdetected or unsupported</h3>
+<ol>
+  {steps_html}
+</ol>
+<p style="color:{pal['text_secondary']}; font-size: 12px;">
+  Tip: For Bengali channels, TubeDesk includes a smart Devanagari/Bangla disambiguation guard that
+  automatically retries once with Bengali when phonetic Bangla is misdetected as Hindi.
+</p>
+</body>
+</html>
+"""
+
+
+def show_language_guide_dialog(parent=None) -> None:
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(f"{APP_NAME} — Supported Languages & Fallback Guide")
+    dialog.resize(660, 480)
+    dialog.setMinimumSize(480, 360)
+    theme = style_dialog(dialog, parent)
+
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(16, 16, 16, 16)
+    layout.setSpacing(12)
+
+    title = QLabel("Supported Languages & Fallback Guide")
+    title.setStyleSheet("font-size: 16px; font-weight: 700;")
+    layout.addWidget(title)
+
+    browser = QTextBrowser()
+    browser.setOpenExternalLinks(True)
+    browser.setHtml(_build_language_guide_html(theme))
+    layout.addWidget(browser, 1)
+
+    row = QHBoxLayout()
+    row.addStretch(1)
+    close_btn = QPushButton("Close")
+    close_btn.setObjectName("primaryBtn")
+    close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    close_btn.clicked.connect(dialog.accept)
+    row.addWidget(close_btn)
+    layout.addLayout(row)
+
+    apply_windows_titlebar(dialog, theme != "light")
+    dialog.exec()
 
 
 GUIDE_HTML = _build_guide_html("dark")

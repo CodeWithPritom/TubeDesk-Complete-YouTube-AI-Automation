@@ -18,36 +18,79 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 class TestThumbnailAndLanguageFixes(unittest.TestCase):
-    def test_resolve_transcription_language_uses_channel_dna_fallback(self) -> None:
+    def test_resolve_transcription_language_is_dynamic_by_default(self) -> None:
         from core.language_support import resolve_transcription_language
 
-        # Explicit UI selection wins over Channel DNA
+        # Explicit UI selection locks Whisper to that ISO code
         self.assertEqual(
             resolve_transcription_language("Hindi (hi)", channel_dna_language="Bengali (bn)"),
             "hi",
         )
-        # Auto-Detect falls back cleanly to Channel DNA primary_language
         self.assertEqual(
-            resolve_transcription_language("Auto-Detect", channel_dna_language="Bengali (bn)"),
+            resolve_transcription_language("Bengali (bn)", channel_dna_language="English (en)"),
             "bn",
         )
-        self.assertEqual(
-            resolve_transcription_language("Auto-Detect", channel_dna_language="Bangla + English (Banglish)"),
-            "bn",
-        )
-        self.assertEqual(
-            resolve_transcription_language("Auto-Detect", channel_dna_language="English (en)"),
-            "en",
+        # Auto-Detect MUST return None so Whisper detects each video's spoken language dynamically
+        # (even when Channel DNA primary_language is Bengali!)
+        self.assertIsNone(
+            resolve_transcription_language("Auto-Detect", channel_dna_language="Bengali (bn)")
         )
         self.assertIsNone(
-            resolve_transcription_language("Auto-Detect", channel_dna_language="Auto-Detect")
+            resolve_transcription_language(
+                "Auto-Detect (Dynamic per video)",
+                channel_dna_language="Bangla + English (Banglish)",
+            )
         )
-        # Reads active Channel DNA store when channel_dna_language is omitted
+        self.assertIsNone(
+            resolve_transcription_language("Auto-Detect", channel_dna_language="English (en)")
+        )
         with patch(
             "core.channel_dna.load_channel_dna",
             return_value={"dna": {"primary_language": "Bengali (bn)"}},
         ):
-            self.assertEqual(resolve_transcription_language("Auto-Detect"), "bn")
+            self.assertIsNone(resolve_transcription_language("Auto-Detect"))
+
+    def test_bengali_hindi_disambiguation_guard(self) -> None:
+        from core.language_support import should_retry_bengali_disambiguation
+
+        # Phonetic Bangla transcribed in Devanagari on a Bengali channel -> retry with bn!
+        self.assertTrue(
+            should_retry_bengali_disambiguation(
+                "hi",
+                "आजके आमि आपनादेर देखाबो किछु गुरुत्वपूर्ण टिप्स",
+                "bn",
+            )
+        )
+        # High Devanagari ratio with zero Hindi grammar markers on Bengali DNA -> retry
+        self.assertTrue(
+            should_retry_bengali_disambiguation(
+                "hi",
+                "एइ ट्युटोरियल मधे प्रोथमे सेटअप कोर्बो",
+                "bn",
+            )
+        )
+        # Genuine Hindi video (even on a Bengali channel!) MUST stay Hindi
+        self.assertFalse(
+            should_retry_bengali_disambiguation(
+                "hi",
+                "नमस्ते दोस्तों आज हम कैसे सीख सकते हैं कि यह काम क्या है",
+                "bn",
+            )
+        )
+        # Non-Hindi languages or non-Bengali Channel DNA never trigger retry
+        self.assertFalse(
+            should_retry_bengali_disambiguation("en", "Today we learn Python", "bn")
+        )
+        self.assertFalse(
+            should_retry_bengali_disambiguation("es", "Hoy aprendemos video", "bn")
+        )
+        self.assertFalse(
+            should_retry_bengali_disambiguation(
+                "hi",
+                "आजके आमि आपनादेर देखाबो",
+                "en",
+            )
+        )
 
     def test_transcribe_for_mode_forwards_iso_language_to_local_and_cloud(self) -> None:
         from core.cloud_client import TubeDeskCloudClient
@@ -144,9 +187,52 @@ class TestThumbnailAndLanguageFixes(unittest.TestCase):
                 )
                 self.assertEqual(captured["data"]["language"], "")
 
-    def test_cloud_mode_always_routes_thumbnail_to_cloud_even_when_mode_is_browser(self) -> None:
+    def test_explicit_thumbnail_mode_respected_under_cloud_mode(self) -> None:
         from core.provider_router import generate_thumbnail_for_mode
 
+        # Mode 1 (browser) MUST NOT be forcibly overridden to TubeDesk Cloud FLUX!
+        with (
+            patch("core.provider_router.TubeDeskCloudClient") as mock_cloud_cls,
+            patch("core.provider_router.generate_ai_thumbnail", return_value=(True, "browser_thumb.jpg")) as mock_browser,
+            patch("core.browser_session.get_session_status", return_value={"signed_in": True}),
+        ):
+            ok, path = generate_thumbnail_for_mode(
+                mode="tubedesk_cloud",
+                seo_title="Gauss Jordan",
+                thumbnail_prompt="Bold math studio scene",
+                output_path="browser_thumb.jpg",
+                thumbnail_mode="browser",
+                engine_choice="Gemini",
+                tubedesk_api_key="td_live_test_123456",
+            )
+            self.assertTrue(ok)
+            self.assertEqual(path, "browser_thumb.jpg")
+            mock_browser.assert_called_once()
+            self.assertFalse(mock_browser.call_args.kwargs.get("allow_fallback", True))
+            mock_cloud_cls.assert_not_called()
+            self.assertIsNone(generate_thumbnail_for_mode.last_receipt)
+
+        # Unverified browser session returns actionable error instead of silently swapping to Cloud
+        with (
+            patch("core.provider_router.TubeDeskCloudClient") as mock_cloud_cls,
+            patch("core.provider_router.generate_ai_thumbnail") as mock_browser,
+            patch("core.browser_session.get_session_status", return_value={"signed_in": False}),
+        ):
+            ok, msg = generate_thumbnail_for_mode(
+                mode="tubedesk_cloud",
+                seo_title="Gauss Jordan",
+                thumbnail_prompt="Bold math studio scene",
+                output_path="browser_thumb.jpg",
+                thumbnail_mode="browser",
+                engine_choice="Gemini",
+                tubedesk_api_key="td_live_test_123456",
+            )
+            self.assertFalse(ok)
+            self.assertIn("not verified yet", msg.lower())
+            mock_cloud_cls.assert_not_called()
+            mock_browser.assert_not_called()
+
+        # Mode 2 (api + cloud) explicitly routes to TubeDeskCloudClient
         with (
             patch("core.provider_router.TubeDeskCloudClient") as mock_cloud_cls,
             patch("core.provider_router.generate_ai_thumbnail") as mock_browser,
@@ -162,7 +248,8 @@ class TestThumbnailAndLanguageFixes(unittest.TestCase):
                 seo_title="Gauss Jordan",
                 thumbnail_prompt="Bold math studio scene",
                 output_path="thumb.jpg",
-                thumbnail_mode="browser",
+                thumbnail_mode="api",
+                thumbnail_api_provider="cloud",
                 tubedesk_api_key="td_live_test_123456",
             )
             self.assertTrue(ok)
@@ -171,6 +258,85 @@ class TestThumbnailAndLanguageFixes(unittest.TestCase):
             mock_browser.assert_not_called()
             self.assertEqual(generate_thumbnail_for_mode.last_receipt["credits_charged"], 5)
             self.assertEqual(generate_thumbnail_for_mode.last_receipt["credits_remaining"], 95)
+
+    def test_verify_session_auto_closes_login_browser(self) -> None:
+        from core import browser_session
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp)
+            fake_page = MagicMock()
+            fake_page.url = "https://gemini.google.com/app"
+            fake_acct = MagicMock()
+            fake_acct.is_visible.return_value = True
+            fake_page.query_selector.side_effect = (
+                lambda sel: fake_acct if "Google Account" in sel else None
+            )
+            fake_ctx = MagicMock()
+            fake_ctx.pages = [fake_page]
+            fake_pw = MagicMock()
+            fake_pw.chromium.launch_persistent_context.return_value = fake_ctx
+            fake_sync_pw = MagicMock()
+            fake_sync_pw.return_value.start.return_value = fake_pw
+
+            with (
+                patch("core.browser_session.user_data_root", return_value=fake_root),
+                patch("core.browser_session.is_profile_in_use", side_effect=[True, False]),
+                patch("core.browser_session.close_login_browser", return_value=True) as mock_close,
+                patch("playwright.sync_api.sync_playwright", fake_sync_pw),
+            ):
+                ok, msg = browser_session.verify_session_live("gemini", wait_seconds=2)
+
+            self.assertTrue(ok)
+            self.assertIn("Signed In", msg)
+            mock_close.assert_called_once()
+
+    def test_diffusion_prompt_strips_conflicting_text_and_whiteboard_phrases(self) -> None:
+        from core.cloud_client import sanitize_diffusion_prompt
+
+        dirty = (
+            "Bright, minimal design with bold text overlay and whiteboard equations, "
+            "code snippet or laptop icon, caption text --ar 16:9 --v 6.0"
+        )
+        cleaned = sanitize_diffusion_prompt(dirty)
+        low = cleaned.lower()
+        self.assertNotIn("bold text overlay", low)
+        self.assertNotIn("whiteboard equations", low)
+        self.assertNotIn("caption text", low)
+        self.assertNotIn("--ar", low)
+        self.assertIn("no text", low)
+        self.assertIn("no equations", low)
+
+    def test_avatar_status_updates_dynamically_by_thumbnail_mode(self) -> None:
+        from types import SimpleNamespace
+        from ui.desktop_app import DesktopMainWindow
+
+        with tempfile.TemporaryDirectory() as tmp:
+            avatar = Path(tmp) / "channel_avatar.jpg"
+            avatar.write_bytes(b"\xff\xd8\xff" + b"\x00" * 2048)
+
+            fake_card = MagicMock()
+            fake_win = SimpleNamespace(
+                character_image_path=str(avatar),
+                lbl_char_name=MagicMock(),
+                lbl_char_preview=MagicMock(),
+                thumbnail_engine_card=fake_card,
+            )
+
+            fake_card.current_mode.return_value = "browser"
+            fake_card.current_api_provider.return_value = "cloud"
+            DesktopMainWindow._update_character_ui(fake_win)
+            self.assertIn(
+                "Used automatically in Gemini / ChatGPT Browser Automation",
+                fake_win.lbl_char_name.setText.call_args.args[0],
+            )
+
+            fake_card.current_mode.return_value = "api"
+            fake_card.current_api_provider.return_value = "cloud"
+            DesktopMainWindow._update_character_ui(fake_win)
+            self.assertIn(
+                "Cloud FLUX is text-to-image only",
+                fake_win.lbl_char_name.setText.call_args.args[0],
+            )
 
     def test_cloud_thumbnail_crops_square_flux_output_to_16_9_and_tracks_remaining(self) -> None:
         import httpx
