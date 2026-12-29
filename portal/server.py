@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -27,7 +28,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 USER_DATA_ROOT = user_data_root()
 
-from config import EXECUTION_MODE_CLOUD, EXECUTION_MODE_CLOUD_LEGACY
+from config import APP_VERSION, EXECUTION_MODE_CLOUD, EXECUTION_MODE_CLOUD_LEGACY
 from core.ai_gate import PROVIDERS, get_active_byo_credentials, get_ai_status
 from core.browser_session import PROFILE_LOCKED_MESSAGE, get_session_status
 from core.channel_dna import (
@@ -66,12 +67,13 @@ from portal.youtube_analytics import YouTubeAnalytics
 app = FastAPI(
     title="TubeDesk Insights Portal",
     description="Local YouTube Channel Intelligence & Creator Studio synced with TubeDesk Desktop",
-    version="0.7.5",
+    version=APP_VERSION,
 )
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _ALLOWED_THUMB_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_PORTAL_BODY_BYTES = 256 * 1024
 
 # CORS middleware (localhost only)
 app.add_middleware(
@@ -82,6 +84,7 @@ app.add_middleware(
         "http://127.0.0.1:3000",
         "http://localhost:3000",
     ],
+    allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -152,6 +155,46 @@ async def _local_origin_csrf_guard(request: Request, call_next):
 
 
 @app.middleware("http")
+async def _portal_body_limit_guard(request: Request, call_next):
+    if request.method.upper() in {"POST", "PUT", "PATCH"}:
+        cl_raw = request.headers.get("content-length")
+        if cl_raw is not None:
+            try:
+                if int(cl_raw) > MAX_PORTAL_BODY_BYTES:
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "success": False,
+                            "code": "payload_too_large",
+                            "detail": "Request payload is too large (max 256 KB).",
+                        },
+                        headers={"Cache-Control": "no-store, private, max-age=0"},
+                    )
+            except ValueError:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "success": False,
+                        "code": "invalid_content_length",
+                        "detail": "Invalid Content-Length header.",
+                    },
+                    headers={"Cache-Control": "no-store, private, max-age=0"},
+                )
+        body = await request.body()
+        if len(body) > MAX_PORTAL_BODY_BYTES:
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "success": False,
+                    "code": "payload_too_large",
+                    "detail": "Request payload is too large (max 256 KB).",
+                },
+                headers={"Cache-Control": "no-store, private, max-age=0"},
+            )
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def _bind_active_channel_workspace(request: Request, call_next):
     try:
         ensure_channel_workspaces()
@@ -179,8 +222,10 @@ analytics_service = YouTubeAnalytics()
 ai_service = AIStrategist()
 
 
+_CLOUD_STATUS_LOCK = threading.Lock()
 _CLOUD_STATUS_CACHE: Dict[str, Any] = {"key_fp": "", "ts": 0.0, "data": None}
 _CLOUD_STATUS_TTL = 60.0
+_SAVED_IDEAS_LOCK = threading.Lock()
 _DEFAULT_CREDIT_COSTS: Dict[str, int] = {
     "ideas": 2,
     "strategy": 2,
@@ -211,24 +256,27 @@ def _get_live_cloud_status(*, force_refresh: bool = False) -> Optional[Dict[str,
     base_url = str(settings.get("tubedesk_cloud_url") or "https://tubedesk-cloud.vercel.app").rstrip("/")
     fp = _cloud_key_fingerprint(api_key, base_url)
     now = time.time()
-    if (
-        not force_refresh
-        and _CLOUD_STATUS_CACHE.get("key_fp") == fp
-        and _CLOUD_STATUS_CACHE.get("data") is not None
-        and (now - float(_CLOUD_STATUS_CACHE.get("ts") or 0.0)) < _CLOUD_STATUS_TTL
-    ):
-        return dict(_CLOUD_STATUS_CACHE["data"])
+    with _CLOUD_STATUS_LOCK:
+        if (
+            not force_refresh
+            and _CLOUD_STATUS_CACHE.get("key_fp") == fp
+            and _CLOUD_STATUS_CACHE.get("data") is not None
+            and (now - float(_CLOUD_STATUS_CACHE.get("ts") or 0.0)) < _CLOUD_STATUS_TTL
+        ):
+            return dict(_CLOUD_STATUS_CACHE["data"])
     try:
         client = TubeDeskCloudClient(api_key=api_key, base_url=base_url, timeout=8.0)
         data = client.get_account_status()
         if isinstance(data, dict):
-            _CLOUD_STATUS_CACHE["key_fp"] = fp
-            _CLOUD_STATUS_CACHE["ts"] = now
-            _CLOUD_STATUS_CACHE["data"] = dict(data)
+            with _CLOUD_STATUS_LOCK:
+                _CLOUD_STATUS_CACHE["key_fp"] = fp
+                _CLOUD_STATUS_CACHE["ts"] = time.time()
+                _CLOUD_STATUS_CACHE["data"] = dict(data)
             return dict(data)
     except Exception:
-        if _CLOUD_STATUS_CACHE.get("key_fp") == fp and isinstance(_CLOUD_STATUS_CACHE.get("data"), dict):
-            return dict(_CLOUD_STATUS_CACHE["data"])
+        with _CLOUD_STATUS_LOCK:
+            if _CLOUD_STATUS_CACHE.get("key_fp") == fp and isinstance(_CLOUD_STATUS_CACHE.get("data"), dict):
+                return dict(_CLOUD_STATUS_CACHE["data"])
     return None
 
 
@@ -239,16 +287,17 @@ def _update_cached_credits(credits_remaining: Any) -> Optional[int]:
         val = int(credits_remaining)
     except (TypeError, ValueError):
         return None
-    if isinstance(_CLOUD_STATUS_CACHE.get("data"), dict):
-        _CLOUD_STATUS_CACHE["data"]["credits_remaining"] = val
-        _CLOUD_STATUS_CACHE["ts"] = time.time()
-    else:
-        settings = load_user_settings()
-        api_key = str(settings.get("tubedesk_api_key") or "").strip()
-        base_url = str(settings.get("tubedesk_cloud_url") or "https://tubedesk-cloud.vercel.app").rstrip("/")
-        _CLOUD_STATUS_CACHE["key_fp"] = _cloud_key_fingerprint(api_key, base_url)
-        _CLOUD_STATUS_CACHE["ts"] = time.time()
-        _CLOUD_STATUS_CACHE["data"] = {"credits_remaining": val}
+    with _CLOUD_STATUS_LOCK:
+        if isinstance(_CLOUD_STATUS_CACHE.get("data"), dict):
+            _CLOUD_STATUS_CACHE["data"]["credits_remaining"] = val
+            _CLOUD_STATUS_CACHE["ts"] = time.time()
+        else:
+            settings = load_user_settings()
+            api_key = str(settings.get("tubedesk_api_key") or "").strip()
+            base_url = str(settings.get("tubedesk_cloud_url") or "https://tubedesk-cloud.vercel.app").rstrip("/")
+            _CLOUD_STATUS_CACHE["key_fp"] = _cloud_key_fingerprint(api_key, base_url)
+            _CLOUD_STATUS_CACHE["ts"] = time.time()
+            _CLOUD_STATUS_CACHE["data"] = {"credits_remaining": val}
     return val
 
 
@@ -258,13 +307,14 @@ def _extract_credits_remaining(fallback: Any = None) -> Optional[int]:
     updated = _update_cached_credits(val)
     if updated is not None:
         return updated
-    if isinstance(_CLOUD_STATUS_CACHE.get("data"), dict):
-        cached = _CLOUD_STATUS_CACHE["data"].get("credits_remaining")
-        if cached is not None:
-            try:
-                return int(cached)
-            except (TypeError, ValueError):
-                return None
+    with _CLOUD_STATUS_LOCK:
+        if isinstance(_CLOUD_STATUS_CACHE.get("data"), dict):
+            cached = _CLOUD_STATUS_CACHE["data"].get("credits_remaining")
+            if cached is not None:
+                try:
+                    return int(cached)
+                except (TypeError, ValueError):
+                    return None
     return None
 
 
@@ -288,9 +338,16 @@ def _load_saved_ideas() -> List[Dict[str, Any]]:
 def _write_saved_ideas(items: List[Dict[str, Any]]) -> None:
     path = _saved_ideas_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(items[:100], indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(items[:100], indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
 
 
 # --------------------------------------------------------------------------
@@ -592,7 +649,7 @@ def serve_portal_home(request: Request):
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "online", "service": "TubeDesk Insights Portal", "version": "0.7.5"}
+    return {"status": "online", "service": "TubeDesk Insights Portal", "version": APP_VERSION}
 
 
 @app.get("/api/status")
@@ -607,7 +664,7 @@ def portal_status_endpoint(force_refresh: bool = False):
         theme = "dark"
     return {
         "success": True,
-        "version": "0.7.5",
+        "version": APP_VERSION,
         "theme": theme,
         "channel_connected": bool(channel.get("connected")),
         "ai": _safe_ai_status(force_refresh=force_refresh),
@@ -740,10 +797,12 @@ def optimize_dna_endpoint(payload: DnaUpdateRequest):
         if effective_footer is None and optimized.get("description_template"):
             effective_footer = optimized["description_template"]
         save_channel_dna(merged, description_footer=effective_footer)
+        dna_receipt = getattr(optimize_channel_dna_with_ai, "last_receipt", None) or {}
         return {
             "success": True,
             "data": optimized,
             "dna": load_channel_dna(),
+            "credits_remaining": _update_cached_credits(dna_receipt.get("credits_remaining")),
         }
     except Exception as exc:
         return _ai_error_response(exc)
@@ -959,7 +1018,8 @@ def fix_video_endpoint(payload: FixVideoRequest):
 
 @app.get("/api/ideas/saved")
 def list_saved_ideas_endpoint():
-    items = _load_saved_ideas()
+    with _SAVED_IDEAS_LOCK:
+        items = _load_saved_ideas()
     return {"success": True, "count": len(items), "data": items}
 
 
@@ -971,7 +1031,6 @@ def save_idea_endpoint(payload: SaveIdeaRequest):
             status_code=400,
             content={"success": False, "code": "missing_title", "detail": "Idea title is required."},
         )
-    items = _load_saved_ideas()
     idea = {
         "id": uuid.uuid4().hex[:10],
         "title": title[:160],
@@ -981,20 +1040,25 @@ def save_idea_endpoint(payload: SaveIdeaRequest):
         "notes": str(payload.notes or "")[:600],
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
-    items.insert(0, idea)
-    _write_saved_ideas(items)
-    return {"success": True, "data": idea, "count": len(items)}
+    with _SAVED_IDEAS_LOCK:
+        items = _load_saved_ideas()
+        items.insert(0, idea)
+        _write_saved_ideas(items)
+        total = len(items)
+    return {"success": True, "data": idea, "count": total}
 
 
 @app.delete("/api/ideas/saved/{idea_id}")
 def delete_saved_idea_endpoint(idea_id: str):
     clean_id = str(idea_id or "").strip()
-    items = _load_saved_ideas()
-    kept = [item for item in items if str(item.get("id") or "") != clean_id]
-    if len(kept) == len(items):
-        raise HTTPException(status_code=404, detail="Saved idea not found.")
-    _write_saved_ideas(kept)
-    return {"success": True, "count": len(kept)}
+    with _SAVED_IDEAS_LOCK:
+        items = _load_saved_ideas()
+        kept = [item for item in items if str(item.get("id") or "") != clean_id]
+        if len(kept) == len(items):
+            raise HTTPException(status_code=404, detail="Saved idea not found.")
+        _write_saved_ideas(kept)
+        total = len(kept)
+    return {"success": True, "count": total}
 
 
 # --------------------------------------------------------------------------
@@ -1022,6 +1086,13 @@ def generate_thumbnail_endpoint(payload: ThumbnailGenerateRequest):
     filename = f"thumb_{uuid.uuid4().hex[:12]}.jpg"
     out_path = safe_child(_portal_thumbs_dir(), filename)
 
+    effective_mode = "api" if exec_mode in (EXECUTION_MODE_CLOUD, EXECUTION_MODE_CLOUD_LEGACY) else t_mode
+    effective_provider = (
+        "cloud"
+        if exec_mode in (EXECUTION_MODE_CLOUD, EXECUTION_MODE_CLOUD_LEGACY)
+        else (b_prov if effective_mode == "browser" else (api_prov if effective_mode == "api" else local_backend))
+    )
+
     try:
         ok, result = generate_thumbnail_for_mode(
             mode=exec_mode,
@@ -1032,7 +1103,7 @@ def generate_thumbnail_endpoint(payload: ThumbnailGenerateRequest):
             headless=headless,
             tubedesk_api_key=str(settings.get("tubedesk_api_key") or ""),
             cloud_url=settings.get("tubedesk_cloud_url") or None,
-            thumbnail_mode="api" if exec_mode in (EXECUTION_MODE_CLOUD, EXECUTION_MODE_CLOUD_LEGACY) else t_mode,
+            thumbnail_mode=effective_mode,
             thumbnail_api_provider=api_prov,
             thumbnail_local_backend=local_backend,
         )
@@ -1064,8 +1135,8 @@ def generate_thumbnail_endpoint(payload: ThumbnailGenerateRequest):
         "success": True,
         "filename": filename,
         "preview_url": f"/api/thumbnails/preview/{filename}",
-        "engine_mode": t_mode,
-        "provider": b_prov if t_mode == "browser" else (api_prov if t_mode == "api" else local_backend),
+        "engine_mode": effective_mode,
+        "provider": effective_provider,
         "credits_remaining": credits_rem,
     }
 

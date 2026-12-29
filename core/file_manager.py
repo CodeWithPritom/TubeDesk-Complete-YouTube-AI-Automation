@@ -45,12 +45,31 @@ def scan_directory_for_videos(directory_path: str) -> List[Dict[str, Any]]:
     return videos
 
 
+_UNICODE_DASH_TRANS = str.maketrans(
+    {
+        "\u2010": "-",  # hyphen
+        "\u2011": "-",  # non-breaking hyphen (e.g. Gauss‑Jordan)
+        "\u2012": "-",  # figure dash
+        "\u2013": "-",  # en dash
+        "\u2014": "-",  # em dash
+        "\u2015": "-",  # horizontal bar
+        "\u2212": "-",  # minus sign
+        "\u2018": "'",  # left single quote
+        "\u2019": "'",  # right single quote
+        "\u201c": "",   # left double quote
+        "\u201d": "",   # right double quote
+        "\u00a0": " ",  # non-breaking space
+    }
+)
+
+
 def sanitize_filename(title: str, max_length: int = 120) -> str:
-    """
+    r"""
     Sanitizes a string to make it safe for Windows / NTFS / POSIX file systems.
-    Removes invalid characters: < > : " / \ | ? *
+    Normalizes tricky Unicode dashes/quotes to clean ASCII and removes: < > : " / \ | ? *
     """
-    clean = re.sub(r'[<>:"/\\|?*]', '', title)
+    clean = str(title or "").translate(_UNICODE_DASH_TRANS)
+    clean = re.sub(r'[<>:"/\\|?*]', '', clean)
     clean = re.sub(r'\s+', ' ', clean).strip()
     clean = clean.strip('. ')
     

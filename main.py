@@ -96,11 +96,19 @@ def run_portal_server() -> int:
         import uvicorn
         from portal.server import app as portal_app
 
-        log.info("Starting Insights portal on 127.0.0.1:8000")
+        raw_port = os.environ.get("TUBEDESK_PORTAL_PORT", "8000").strip()
+        try:
+            port = int(raw_port)
+            if not (1024 <= port <= 65535):
+                port = 8000
+        except ValueError:
+            port = 8000
+
+        log.info("Starting Insights portal on 127.0.0.1:%d", port)
         uvicorn.run(
             portal_app,
             host="127.0.0.1",
-            port=8000,
+            port=port,
             log_config=None,
             access_log=False,
         )

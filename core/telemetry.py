@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import re
@@ -118,7 +119,7 @@ def build_event_payload(
     clean_mode = execution_mode if execution_mode in ALLOWED_EXECUTION_MODES else ""
     clean_tab = tab if tab in ALLOWED_TABS else ""
     clean_step = step if step in ALLOWED_FUNNEL_STEPS else ""
-    clean_ver = str(app_version or "0.7.4").strip().lstrip("vV")[:24] or "0.7.4"
+    clean_ver = str(app_version or APP_VERSION).strip().lstrip("vV")[:24] or APP_VERSION
 
     ev: Dict[str, str] = {
         "event_type": event_type,
@@ -218,7 +219,11 @@ class TelemetryClient:
                 self._post_fn(url, payload)
             else:
                 with httpx.Client(timeout=4.0) as client:
-                    client.post(url, json=payload, headers={"Content-Type": "application/json"})
+                    client.post(
+                        url,
+                        content=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                        headers={"Content-Type": "application/json; charset=utf-8"},
+                    )
             return len(batch)
         except Exception:
             return 0

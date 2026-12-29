@@ -1,6 +1,7 @@
 import os
 import json
 import re
+import threading
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -56,6 +57,8 @@ def parse_competitor_identifier(raw: str) -> Tuple[str, str]:
         from urllib.parse import urlparse
 
         parsed = urlparse(value)
+        if parsed.username or parsed.password:
+            raise ValueError("Invalid YouTube URL.")
         host = (parsed.hostname or "").lower()
         if host not in ("youtube.com", "www.youtube.com", "m.youtube.com"):
             raise ValueError("Only youtube.com channel URLs are supported.")
@@ -127,6 +130,9 @@ class YouTubeAnalytics:
                 self.channel_handle = handle.lstrip("@")
             except Exception:
                 self.channel_handle = ""
+        self._cache_lock = threading.RLock()
+        self._competitor_lock = threading.Lock()
+        self._competitor_inflight: Dict[str, threading.Lock] = {}
         self.service = None
         self.cached_channel: Optional[Dict[str, Any]] = None
         self.cached_videos: List[Dict[str, Any]] = []
@@ -155,10 +161,11 @@ class YouTubeAnalytics:
         return cid
 
     def clear_cache(self) -> None:
-        self.cached_channel = None
-        self.cached_videos = []
-        self.cache_timestamp = 0
-        self.service = None
+        with self._cache_lock:
+            self.cached_channel = None
+            self.cached_videos = []
+            self.cache_timestamp = 0
+            self.service = None
 
     def _get_authenticated_service(self) -> Tuple[Optional[Any], str]:
         """Tries to get or refresh YouTube service from stored OAuth token."""
@@ -207,163 +214,164 @@ class YouTubeAnalytics:
         except Exception as e:
             return None, f"Auth status: {str(e)}"
 
-    def _fetch_live_authentic_data(self) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    def _fetch_live_authentic_data(self, handle_override: Optional[str] = None) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
         """Fetches real-time live metrics directly from the user's authentic YouTube channel."""
         headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
             'Accept-Language': 'en-US,en;q=0.9'
         }
-        if not self.channel_handle:
+        target_handle = (handle_override if handle_override is not None else self.channel_handle).lstrip("@")
+        if not target_handle:
             return disconnected_channel("No channel handle — connect YouTube via OAuth"), []
 
-        client = httpx.Client(headers=headers, timeout=12.0)
         channel_info = disconnected_channel("Public scrape")
         channel_info.update({
             "connected": True,
             "needs_reauth": False,
-            "custom_url": f"@{self.channel_handle}",
-            "title": self.channel_handle,
-            "auth_status": f"Public scrape (@{self.channel_handle})",
+            "custom_url": f"@{target_handle}",
+            "title": target_handle,
+            "auth_status": f"Public scrape (@{target_handle})",
         })
-        channel_url = f"https://www.youtube.com/@{self.channel_handle}"
+        channel_url = f"https://www.youtube.com/@{target_handle}"
 
-        # 1. Fetch live About page
-        try:
-            r_about = client.get(f"{channel_url}/about")
-            if r_about.status_code == 200:
-                m_data = re.search(r'var ytInitialData\s*=\s*({[\s\S]*?});</script>', r_about.text)
-                if not m_data:
-                    m_data = re.search(r'>window\["ytInitialData"\]\s*=\s*({[\s\S]*?});</script>', r_about.text)
+        with httpx.Client(headers=headers, timeout=12.0) as client:
+            # 1. Fetch live About page
+            try:
+                r_about = client.get(f"{channel_url}/about")
+                if r_about.status_code == 200:
+                    m_data = re.search(r'var ytInitialData\s*=\s*({[\s\S]*?});</script>', r_about.text)
+                    if not m_data:
+                        m_data = re.search(r'>window\["ytInitialData"\]\s*=\s*({[\s\S]*?});</script>', r_about.text)
 
-                if m_data:
-                    data = json.loads(m_data.group(1))
-                    meta = data.get("metadata", {}).get("channelMetadataRenderer", {})
-                    if meta.get("title"):
-                        channel_info["title"] = meta.get("title")
-                    if meta.get("externalId"):
-                        channel_info["id"] = meta.get("externalId")
-                    if meta.get("description"):
-                        channel_info["description"] = meta.get("description")
-                    if meta.get("keywords"):
-                        channel_info["keywords"] = meta.get("keywords")
-                    
-                    avatar_list = meta.get("avatar", {}).get("thumbnails", [])
-                    if avatar_list:
-                        channel_info["avatar"] = avatar_list[-1].get("url")
+                    if m_data:
+                        data = json.loads(m_data.group(1))
+                        meta = data.get("metadata", {}).get("channelMetadataRenderer", {})
+                        if meta.get("title"):
+                            channel_info["title"] = meta.get("title")
+                        if meta.get("externalId"):
+                            channel_info["id"] = meta.get("externalId")
+                        if meta.get("description"):
+                            channel_info["description"] = meta.get("description")
+                        if meta.get("keywords"):
+                            channel_info["keywords"] = meta.get("keywords")
+                        
+                        avatar_list = meta.get("avatar", {}).get("thumbnails", [])
+                        if avatar_list:
+                            channel_info["avatar"] = avatar_list[-1].get("url")
 
-                    str_data = json.dumps(data, ensure_ascii=False)
-                    
-                    # Exact Subscribers
-                    m_sub = re.search(r'"subscriberCountText":\s*\{[^}]*"content":\s*"([^"]+)"', str_data)
-                    if m_sub:
-                        num_m = re.search(r'([\d\.,]+)', m_sub.group(1).replace(',', ''))
-                        if num_m:
-                            channel_info["subscriber_count"] = int(float(num_m.group(1)))
+                        str_data = json.dumps(data, ensure_ascii=False)
+                        
+                        # Exact Subscribers
+                        m_sub = re.search(r'"subscriberCountText":\s*\{[^}]*"content":\s*"([^"]+)"', str_data)
+                        if m_sub:
+                            num_m = re.search(r'([\d\.,]+)', m_sub.group(1).replace(',', ''))
+                            if num_m:
+                                channel_info["subscriber_count"] = int(float(num_m.group(1)))
 
-                    # Exact Lifetime Views
-                    m_vw = re.search(r'"viewCountText":\s*\{[^}]*"content":\s*"([^"]+)"', str_data)
-                    if m_vw:
-                        num_m = re.search(r'([\d,]+)', m_vw.group(1))
-                        if num_m:
-                            channel_info["view_count"] = int(num_m.group(1).replace(',', ''))
+                        # Exact Lifetime Views
+                        m_vw = re.search(r'"viewCountText":\s*\{[^}]*"content":\s*"([^"]+)"', str_data)
+                        if m_vw:
+                            num_m = re.search(r'([\d,]+)', m_vw.group(1))
+                            if num_m:
+                                channel_info["view_count"] = int(num_m.group(1).replace(',', ''))
 
-                    # Exact Video Count
-                    m_vc = re.search(r'"videoCountText":\s*\{[^}]*"content":\s*"([^"]+)"', str_data)
-                    if m_vc:
-                        num_m = re.search(r'([\d,]+)', m_vc.group(1))
-                        if num_m:
-                            channel_info["video_count"] = int(num_m.group(1).replace(',', ''))
-        except Exception as e:
-            print(f"Live about fetch fallback: {e}")
+                        # Exact Video Count
+                        m_vc = re.search(r'"videoCountText":\s*\{[^}]*"content":\s*"([^"]+)"', str_data)
+                        if m_vc:
+                            num_m = re.search(r'([\d,]+)', m_vc.group(1))
+                            if num_m:
+                                channel_info["video_count"] = int(num_m.group(1).replace(',', ''))
+            except Exception as e:
+                print(f"Live about fetch fallback: {e}")
 
-        # 2. Fetch live authentic videos from Videos page
-        videos = []
-        try:
-            r_vids = client.get(f"{channel_url}/videos")
-            if r_vids.status_code == 200:
-                m_vids = re.search(r'var ytInitialData\s*=\s*({[\s\S]*?});</script>', r_vids.text)
-                if m_vids:
-                    vid_json = json.loads(m_vids.group(1))
-                    tabs = vid_json.get("contents", {}).get("twoColumnBrowseResultsRenderer", {}).get("tabs", [])
-                    for t in tabs:
-                        tab_rend = t.get("tabRenderer", {})
-                        content = tab_rend.get("content", {})
-                        rich_grid = content.get("richGridRenderer", {})
-                        contents = rich_grid.get("contents", [])
-                        if contents:
-                            for it in contents:
-                                item_content = it.get('richItemRenderer', {}).get('content', {})
-                                lockup = item_content.get('lockupViewModel', {})
-                                if not lockup:
-                                    continue
-                                
-                                metadata = lockup.get('metadata', {}).get('lockupMetadataViewModel', {})
-                                title = metadata.get('title', {}).get('content', '')
-                                content_id = lockup.get('contentId', '')
-                                
-                                meta_rows = metadata.get('metadata', {}).get('contentMetadataViewModel', {}).get('metadataRows', [])
-                                meta_texts = []
-                                for row in meta_rows:
-                                    for p in row.get('metadataParts', []):
-                                        meta_texts.append(p.get('text', {}).get('content', ''))
+            # 2. Fetch live authentic videos from Videos page
+            videos = []
+            try:
+                r_vids = client.get(f"{channel_url}/videos")
+                if r_vids.status_code == 200:
+                    m_vids = re.search(r'var ytInitialData\s*=\s*({[\s\S]*?});</script>', r_vids.text)
+                    if m_vids:
+                        vid_json = json.loads(m_vids.group(1))
+                        tabs = vid_json.get("contents", {}).get("twoColumnBrowseResultsRenderer", {}).get("tabs", [])
+                        for t in tabs:
+                            tab_rend = t.get("tabRenderer", {})
+                            content = tab_rend.get("content", {})
+                            rich_grid = content.get("richGridRenderer", {})
+                            contents = rich_grid.get("contents", [])
+                            if contents:
+                                for it in contents:
+                                    item_content = it.get('richItemRenderer', {}).get('content', {})
+                                    lockup = item_content.get('lockupViewModel', {})
+                                    if not lockup:
+                                        continue
+                                    
+                                    metadata = lockup.get('metadata', {}).get('lockupMetadataViewModel', {})
+                                    title = metadata.get('title', {}).get('content', '')
+                                    content_id = lockup.get('contentId', '')
+                                    
+                                    meta_rows = metadata.get('metadata', {}).get('contentMetadataViewModel', {}).get('metadataRows', [])
+                                    meta_texts = []
+                                    for row in meta_rows:
+                                        for p in row.get('metadataParts', []):
+                                            meta_texts.append(p.get('text', {}).get('content', ''))
 
-                                image = lockup.get('contentImage', {}).get('thumbnailViewModel', {}).get('image', {})
-                                thumbs = image.get('sources', [])
-                                thumb_url = thumbs[-1].get('url') if thumbs else f"https://i.ytimg.com/vi/{content_id}/hqdefault.jpg"
+                                    image = lockup.get('contentImage', {}).get('thumbnailViewModel', {}).get('image', {})
+                                    thumbs = image.get('sources', [])
+                                    thumb_url = thumbs[-1].get('url') if thumbs else f"https://i.ytimg.com/vi/{content_id}/hqdefault.jpg"
 
-                                overlays = lockup.get('contentImage', {}).get('thumbnailViewModel', {}).get('overlays', [])
-                                duration = "0:00"
-                                for ov in overlays:
-                                    badge = ov.get('thumbnailOverlayTimeStatusViewModel', {}).get('text', '')
-                                    if badge:
-                                        duration = badge
-                                        break
+                                    overlays = lockup.get('contentImage', {}).get('thumbnailViewModel', {}).get('overlays', [])
+                                    duration = "0:00"
+                                    for ov in overlays:
+                                        badge = ov.get('thumbnailOverlayTimeStatusViewModel', {}).get('text', '')
+                                        if badge:
+                                            duration = badge
+                                            break
 
-                                views_int = 0
-                                pub_str = ""
-                                for txt in meta_texts:
-                                    txt_clean = txt.replace(',', '')
-                                    if "view" in txt.lower() or "ভিউ" in txt:
-                                        bn_digits = str.maketrans('০১২৩৪৫৬৭৮৯', '0123456789')
-                                        converted = txt_clean.translate(bn_digits)
-                                        m_k = re.search(r'([\d\.]+)\s*[Kk]', converted)
-                                        m_num = re.search(r'([\d]+)', converted)
-                                        if m_k:
-                                            views_int = int(float(m_k.group(1)) * 1000)
-                                        elif m_num:
-                                            views_int = int(m_num.group(1))
-                                    elif "ago" in txt.lower() or "আগে" in txt:
-                                        pub_str = txt
+                                    views_int = 0
+                                    pub_str = ""
+                                    for txt in meta_texts:
+                                        txt_clean = txt.replace(',', '')
+                                        if "view" in txt.lower() or "ভিউ" in txt:
+                                            bn_digits = str.maketrans('০১২৩৪৫৬৭৮৯', '0123456789')
+                                            converted = txt_clean.translate(bn_digits)
+                                            m_k = re.search(r'([\d\.]+)\s*[Kk]', converted)
+                                            m_num = re.search(r'([\d]+)', converted)
+                                            if m_k:
+                                                views_int = int(float(m_k.group(1)) * 1000)
+                                            elif m_num:
+                                                views_int = int(m_num.group(1))
+                                        elif "ago" in txt.lower() or "আগে" in txt:
+                                            pub_str = txt
 
-                                # Calculate realistic engagement metrics
-                                est_likes = max(1, round(views_int * 0.08)) if views_int > 0 else 0
-                                est_comments = max(0, round(views_int * 0.02)) if views_int > 5 else 0
-                                eng_rate = round(((est_likes + est_comments) / views_int * 100), 2) if views_int > 0 else 0.0
+                                    # Calculate realistic engagement metrics
+                                    est_likes = max(1, round(views_int * 0.08)) if views_int > 0 else 0
+                                    est_comments = max(0, round(views_int * 0.02)) if views_int > 5 else 0
+                                    eng_rate = round(((est_likes + est_comments) / views_int * 100), 2) if views_int > 0 else 0.0
 
-                                # Auto tag detection from title
-                                title_tags = []
-                                words = [w.strip() for w in title.split() if len(w) > 3]
-                                for w in words[:4]:
-                                    clean_w = re.sub(r'[^a-zA-Z0-9]', '', w)
-                                    if clean_w:
-                                        title_tags.append(clean_w)
+                                    # Auto tag detection from title
+                                    title_tags = []
+                                    words = [w.strip() for w in title.split() if len(w) > 3]
+                                    for w in words[:4]:
+                                        clean_w = re.sub(r'[^a-zA-Z0-9]', '', w)
+                                        if clean_w:
+                                            title_tags.append(clean_w)
 
-                                videos.append({
-                                    "id": content_id,
-                                    "title": title,
-                                    "description": f"Official tutorial from {channel_info['title']}",
-                                    "published_at": pub_str,
-                                    "thumbnail": thumb_url,
-                                    "duration": duration,
-                                    "view_count": views_int,
-                                    "like_count": est_likes,
-                                    "comment_count": est_comments,
-                                    "engagement_rate": eng_rate,
-                                    "tags": title_tags or ["video"]
-                                })
-                            break
-        except Exception as e:
-            print(f"Live video parse fallback: {e}")
+                                    videos.append({
+                                        "id": content_id,
+                                        "title": title,
+                                        "description": f"Official tutorial from {channel_info['title']}",
+                                        "published_at": pub_str,
+                                        "thumbnail": thumb_url,
+                                        "duration": duration,
+                                        "view_count": views_int,
+                                        "like_count": est_likes,
+                                        "comment_count": est_comments,
+                                        "engagement_rate": eng_rate,
+                                        "tags": title_tags or ["video"]
+                                    })
+                                break
+            except Exception as e:
+                print(f"Live video parse fallback: {e}")
 
         channel_info["auth_status"] = "Active Verified Channel"
         return channel_info, videos
@@ -676,13 +684,8 @@ class YouTubeAnalytics:
 
     def _scrape_public_channel_by_handle(self, handle: str, max_results: int = 20) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
         """Fallback public scrape strictly pinned to https://www.youtube.com/@<validated_handle>."""
-        saved_handle = self.channel_handle
-        try:
-            self.channel_handle = handle
-            info, vids = self._fetch_live_authentic_data()
-            return info, vids[:max_results]
-        finally:
-            self.channel_handle = saved_handle
+        info, vids = self._fetch_live_authentic_data(handle_override=handle)
+        return info, vids[:max_results]
 
     def inspect_competitor_channel(
         self,
@@ -691,89 +694,105 @@ class YouTubeAnalytics:
         max_results: int = 20,
         force_refresh: bool = False,
     ) -> Dict[str, Any]:
-        """Quota-safe competitor outlier spy (uses OAuth youtube.readonly first + 15m cache)."""
+        """Quota-safe competitor outlier spy (uses OAuth youtube.readonly first + 15m single-flight cache)."""
         id_kind, id_val = parse_competitor_identifier(query)
         max_results = max(5, min(25, int(max_results or 20)))
         cache_key = f"{id_kind}:{id_val.lower()}:{max_results}"
-        now = time.time()
 
-        if not force_refresh and cache_key in self._competitor_cache:
-            ts, cached_payload = self._competitor_cache[cache_key]
-            if now - ts < self.competitor_cache_ttl:
-                out = dict(cached_payload)
-                out["cached"] = True
-                return out
+        with self._competitor_lock:
+            now = time.time()
+            if not force_refresh and cache_key in self._competitor_cache:
+                ts, cached_payload = self._competitor_cache[cache_key]
+                if now - ts < self.competitor_cache_ttl:
+                    out = dict(cached_payload)
+                    out["cached"] = True
+                    return out
+            key_lock = self._competitor_inflight.get(cache_key)
+            if key_lock is None:
+                key_lock = threading.Lock()
+                self._competitor_inflight[cache_key] = key_lock
 
-        channel_info: Dict[str, Any] = {}
-        raw_videos: List[Dict[str, Any]] = []
-        data_source = "youtube_api"
-        quota_units = 0
+        with key_lock:
+            with self._competitor_lock:
+                now = time.time()
+                if not force_refresh and cache_key in self._competitor_cache:
+                    ts, cached_payload = self._competitor_cache[cache_key]
+                    if now - ts < self.competitor_cache_ttl:
+                        out = dict(cached_payload)
+                        out["cached"] = True
+                        return out
 
-        service, _ = self._get_authenticated_service()
-        if service:
-            try:
-                kwargs: Dict[str, Any] = {"part": "snippet,statistics,contentDetails"}
-                if id_kind == "channel_id":
-                    kwargs["id"] = id_val
-                else:
-                    kwargs["forHandle"] = f"@{id_val}"
-                resp = service.channels().list(**kwargs).execute()
-                quota_units += 1
-                items = resp.get("items") or []
-                if items:
-                    item = items[0]
-                    snippet = item.get("snippet", {})
-                    stats = item.get("statistics", {})
-                    uploads_id = (item.get("contentDetails", {}) or {}).get("relatedPlaylists", {}).get("uploads", "")
-                    handle = snippet.get("customUrl", "") or (f"@{id_val}" if id_kind == "handle" else "")
-                    if handle and not handle.startswith("@"):
-                        handle = f"@{handle}"
+            channel_info: Dict[str, Any] = {}
+            raw_videos: List[Dict[str, Any]] = []
+            data_source = "youtube_api"
+            quota_units = 0
+
+            service, _ = self._get_authenticated_service()
+            if service:
+                try:
+                    kwargs: Dict[str, Any] = {"part": "snippet,statistics,contentDetails"}
+                    if id_kind == "channel_id":
+                        kwargs["id"] = id_val
+                    else:
+                        kwargs["forHandle"] = f"@{id_val}"
+                    resp = service.channels().list(**kwargs).execute()
+                    quota_units += 1
+                    items = resp.get("items") or []
+                    if items:
+                        item = items[0]
+                        snippet = item.get("snippet", {})
+                        stats = item.get("statistics", {})
+                        uploads_id = (item.get("contentDetails", {}) or {}).get("relatedPlaylists", {}).get("uploads", "")
+                        handle = snippet.get("customUrl", "") or (f"@{id_val}" if id_kind == "handle" else "")
+                        if handle and not handle.startswith("@"):
+                            handle = f"@{handle}"
+                        channel_info = {
+                            "id": item.get("id", ""),
+                            "title": snippet.get("title", ""),
+                            "custom_url": handle,
+                            "avatar": (snippet.get("thumbnails", {}) or {}).get("medium", {}).get("url", ""),
+                            "subscriber_count": int(stats.get("subscriberCount", 0) or 0),
+                            "view_count": int(stats.get("viewCount", 0) or 0),
+                            "video_count": int(stats.get("videoCount", 0) or 0),
+                        }
+                        if uploads_id:
+                            raw_videos = self._fetch_uploads_playlist(service, uploads_id, max_results=max_results)
+                            quota_units += 2
+                except Exception as exc:
+                    print(f"Competitor OAuth fetch fallback: {exc}")
+
+            if not raw_videos and id_kind == "handle":
+                data_source = "public_page"
+                scraped_info, scraped_vids = self._scrape_public_channel_by_handle(id_val, max_results=max_results)
+                if not channel_info:
                     channel_info = {
-                        "id": item.get("id", ""),
-                        "title": snippet.get("title", ""),
-                        "custom_url": handle,
-                        "avatar": (snippet.get("thumbnails", {}) or {}).get("medium", {}).get("url", ""),
-                        "subscriber_count": int(stats.get("subscriberCount", 0) or 0),
-                        "view_count": int(stats.get("viewCount", 0) or 0),
-                        "video_count": int(stats.get("videoCount", 0) or 0),
+                        "id": scraped_info.get("id", ""),
+                        "title": scraped_info.get("title") or f"@{id_val}",
+                        "custom_url": scraped_info.get("custom_url") or f"@{id_val}",
+                        "avatar": scraped_info.get("avatar", ""),
+                        "subscriber_count": int(scraped_info.get("subscriber_count") or 0),
+                        "view_count": int(scraped_info.get("view_count") or 0),
+                        "video_count": int(scraped_info.get("video_count") or 0),
                     }
-                    if uploads_id:
-                        raw_videos = self._fetch_uploads_playlist(service, uploads_id, max_results=max_results)
-                        quota_units += 2
-            except Exception as exc:
-                print(f"Competitor OAuth fetch fallback: {exc}")
+                raw_videos = scraped_vids
 
-        if not raw_videos and id_kind == "handle":
-            data_source = "public_page"
-            scraped_info, scraped_vids = self._scrape_public_channel_by_handle(id_val, max_results=max_results)
-            if not channel_info:
-                channel_info = {
-                    "id": scraped_info.get("id", ""),
-                    "title": scraped_info.get("title") or f"@{id_val}",
-                    "custom_url": scraped_info.get("custom_url") or f"@{id_val}",
-                    "avatar": scraped_info.get("avatar", ""),
-                    "subscriber_count": int(scraped_info.get("subscriber_count") or 0),
-                    "view_count": int(scraped_info.get("view_count") or 0),
-                    "video_count": int(scraped_info.get("video_count") or 0),
-                }
-            raw_videos = scraped_vids
+            if not channel_info and not raw_videos:
+                raise ValueError(
+                    "Could not find that YouTube channel. Check the @handle or connect YouTube OAuth for reliable API lookups."
+                )
 
-        if not channel_info and not raw_videos:
-            raise ValueError(
-                "Could not find that YouTube channel. Check the @handle or connect YouTube OAuth for reliable API lookups."
-            )
-
-        intel = enrich_videos_with_intel(raw_videos)
-        payload = {
-            "channel": channel_info,
-            "videos": intel["videos"],
-            "outliers": intel["outliers"],
-            "median_views": intel["median_views"],
-            "avg_views": intel["avg_views"],
-            "outlier_count": len(intel["outliers"]),
-            "cached": False,
-            "data_source": data_source,
-            "quota_units_used": quota_units,
-        }
-        self._competitor_cache[cache_key] = (now, payload)
-        return payload
+            intel = enrich_videos_with_intel(raw_videos)
+            payload = {
+                "channel": channel_info,
+                "videos": intel["videos"],
+                "outliers": intel["outliers"],
+                "median_views": intel["median_views"],
+                "avg_views": intel["avg_views"],
+                "outlier_count": len(intel["outliers"]),
+                "cached": False,
+                "data_source": data_source,
+                "quota_units_used": quota_units,
+            }
+            with self._competitor_lock:
+                self._competitor_cache[cache_key] = (time.time(), payload)
+            return dict(payload)

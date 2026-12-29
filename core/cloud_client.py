@@ -10,11 +10,14 @@ The desktop talks only over HTTPS to ``TUBEDESK_CLOUD_URL`` using the user's
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 import re
 import subprocess
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -94,6 +97,85 @@ def sanitize_job_title(name: Optional[str]) -> str:
     return cleaned.strip()[:200]
 
 
+_UNICODE_PUNCT_TRANS = str.maketrans(
+    {
+        "\u2010": "-",  # hyphen
+        "\u2011": "-",  # non-breaking hyphen (Gauss‑Jordan)
+        "\u2012": "-",  # figure dash
+        "\u2013": "-",  # en dash
+        "\u2014": "-",  # em dash
+        "\u2015": "-",  # horizontal bar
+        "\u2212": "-",  # minus sign
+        "\u2018": "'",  # left single quote
+        "\u2019": "'",  # right single quote
+        "\u201c": '"',  # left double quote
+        "\u201d": '"',  # right double quote
+        "\u00a0": " ",  # non-breaking space
+        "\u2026": "...",  # ellipsis
+    }
+)
+
+
+def sanitize_header_ascii(
+    value: Optional[str],
+    *,
+    max_len: int = 200,
+    fallback_prefix: str = "",
+) -> str:
+    """Return a strictly ASCII HTTP header value with no CR/LF control characters."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    normalized = unicodedata.normalize("NFKD", raw.translate(_UNICODE_PUNCT_TRANS))
+    ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[\r\n\t]+", " ", ascii_only)
+    cleaned = "".join(ch for ch in cleaned if 32 <= ord(ch) <= 126)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    if cleaned and (not fallback_prefix or any(ch.isalnum() for ch in cleaned)):
+        return cleaned[:max_len]
+    if fallback_prefix:
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+        return f"{fallback_prefix}-{digest}"[:max_len]
+    return ""
+
+
+def _ascii_filename(filename: Optional[str], default: str = "upload.bin") -> str:
+    """Return an ASCII-safe multipart upload filename preserving extension."""
+    raw = Path(str(filename or default)).name
+    stem = Path(raw).stem
+    suffix = sanitize_header_ascii(Path(raw).suffix, max_len=16)
+    suffix = re.sub(r"[^A-Za-z0-9._-]", "", suffix)
+    safe_stem = sanitize_header_ascii(stem, max_len=80, fallback_prefix="file")
+    safe_stem = re.sub(r"[^A-Za-z0-9._ -]", "_", safe_stem).strip(" ._") or "file"
+    return f"{safe_stem}{suffix}" if suffix else safe_stem
+
+
+def _sanitize_headers(headers: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """Ensure every HTTP header key and value is strictly pure ASCII."""
+    if not headers:
+        return {}
+    clean: Dict[str, str] = {}
+    for k, v in headers.items():
+        key = sanitize_header_ascii(str(k), max_len=128)
+        if not key:
+            continue
+        low = key.lower()
+        if low == "idempotency-key":
+            raw_v = str(v or "").strip()
+            try:
+                raw_v.encode("ascii")
+                val = sanitize_header_ascii(raw_v, max_len=200)
+            except UnicodeEncodeError:
+                val = f"idem-{hashlib.sha256(raw_v.encode('utf-8')).hexdigest()[:32]}"
+        elif low == "x-tubedesk-job":
+            val = sanitize_header_ascii(str(v or ""), max_len=200, fallback_prefix="job")
+        else:
+            val = sanitize_header_ascii(str(v or ""), max_len=2048)
+        if val:
+            clean[key] = val
+    return clean
+
+
 def _unlink(path: Optional[str]) -> None:
     if not path:
         return
@@ -110,6 +192,8 @@ def _run_ffmpeg(cmd: List[str], timeout: int = 600) -> subprocess.CompletedProce
         cmd,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         check=False,
         **windows_no_window_kwargs(),
@@ -412,6 +496,26 @@ def merge_chunk_transcripts(parts: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+def _clean_non_json_body(text: str, status_code: int) -> str:
+    raw = str(text or "").strip()
+    if not raw:
+        return f"TubeDesk Cloud returned an empty response (HTTP {status_code}). Please retry in a moment."
+    lowered = raw.lower()
+    if "<html" in lowered or "<!doctype" in lowered or "<head" in lowered or "<body" in lowered:
+        return (
+            f"TubeDesk Cloud returned an unexpected non-JSON response (HTTP {status_code}). "
+            "Please retry in a moment."
+        )
+    plain = re.sub(r"<[^>]+>", " ", raw)
+    plain = re.sub(r"\s{2,}", " ", plain).strip()
+    if not plain:
+        return (
+            f"TubeDesk Cloud returned an unexpected non-JSON response (HTTP {status_code}). "
+            "Please retry in a moment."
+        )
+    return plain[:260]
+
+
 class TubeDeskCloudClient:
     """HTTP client for TubeDesk Cloud API."""
 
@@ -437,11 +541,11 @@ class TubeDeskCloudClient:
 
     def _headers(self, job_title: Optional[str] = None) -> Dict[str, str]:
         headers = {
-            "Authorization": f"Bearer {self.api_key}",
+            "Authorization": f"Bearer {sanitize_header_ascii(self.api_key, max_len=512)}",
             "Accept": "application/json",
             "User-Agent": "TubeDesk-Desktop/1.0",
         }
-        title = sanitize_job_title(job_title)
+        title = sanitize_header_ascii(sanitize_job_title(job_title), max_len=200, fallback_prefix="job")
         if title:
             headers["X-TubeDesk-Job"] = title
         return headers
@@ -453,6 +557,28 @@ class TubeDeskCloudClient:
             f"{self.base_url}/v1{suffix}",
         )
 
+    def _prepare_request_kwargs(self, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+        req_kwargs = dict(kwargs)
+        headers = _sanitize_headers(req_kwargs.get("headers"))
+        if "json" in req_kwargs and req_kwargs["json"] is not None:
+            payload = req_kwargs.pop("json")
+            req_kwargs["content"] = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            # Ensure UTF-8 JSON content type (replace any existing case-variant)
+            headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
+            headers["Content-Type"] = "application/json; charset=utf-8"
+        if "files" in req_kwargs and isinstance(req_kwargs["files"], dict):
+            safe_files: Dict[str, Any] = {}
+            for field, spec in req_kwargs["files"].items():
+                if isinstance(spec, tuple) and len(spec) >= 2:
+                    fname = _ascii_filename(spec[0])
+                    safe_files[field] = (fname,) + tuple(spec[1:])
+                else:
+                    safe_files[field] = spec
+            req_kwargs["files"] = safe_files
+        if headers:
+            req_kwargs["headers"] = headers
+        return req_kwargs
+
     def _request(
         self,
         method: str,
@@ -462,10 +588,11 @@ class TubeDeskCloudClient:
         **kwargs: Any,
     ) -> httpx.Response:
         urls = self._candidate_urls(suffix)
+        req_kwargs = self._prepare_request_kwargs(kwargs)
         last_resp: Optional[httpx.Response] = None
         with httpx.Client(timeout=timeout or self.timeout) as client:
             for i, url in enumerate(urls):
-                resp = client.request(method, url, **kwargs)
+                resp = client.request(method, url, **req_kwargs)
                 last_resp = resp
                 if resp.status_code != 404 or i == len(urls) - 1:
                     return resp
@@ -476,17 +603,21 @@ class TubeDeskCloudClient:
         if resp.status_code < 400:
             return
         payload: Dict[str, Any] = {}
+        parsed_ok = False
         try:
-            payload = resp.json()
+            data = resp.json()
+            if isinstance(data, dict):
+                payload = data
+                parsed_ok = True
+            else:
+                payload = {"message": _clean_non_json_body(str(data), resp.status_code)}
         except Exception:
-            payload = {"detail": resp.text[:300]}
-        if not isinstance(payload, dict):
-            payload = {"message": str(payload)}
+            payload = {"message": _clean_non_json_body(resp.text, resp.status_code)}
         message = (
             payload.get("message")
             or payload.get("detail")
             or payload.get("error")
-            or resp.reason_phrase
+            or (resp.reason_phrase if parsed_ok else "")
             or f"HTTP {resp.status_code}"
         )
         raise CloudAPIError(
@@ -496,6 +627,23 @@ class TubeDeskCloudClient:
             payload=payload,
             upgrade_url=str(payload.get("upgrade_url") or ""),
         )
+
+    def _parse_json_response(self, resp: httpx.Response, *, context: str = "Cloud request") -> Dict[str, Any]:
+        try:
+            data = resp.json()
+        except ValueError as e:
+            raise CloudAPIError(
+                _clean_non_json_body(resp.text, resp.status_code),
+                status_code=resp.status_code or 502,
+                code="bad_response",
+            ) from e
+        if not isinstance(data, dict):
+            raise CloudAPIError(
+                f"{context} returned an unexpected response format.",
+                status_code=resp.status_code or 502,
+                code="bad_response",
+            )
+        return data
 
     def get_account_status(self) -> Dict[str, Any]:
         if not self.api_key:
@@ -507,8 +655,8 @@ class TubeDeskCloudClient:
         try:
             resp = self._request("GET", "/account/status", timeout=min(30.0, self.timeout), headers=self._headers())
             self._raise_for_response(resp)
-            data = resp.json()
-            self._last_status = data if isinstance(data, dict) else {}
+            data = self._parse_json_response(resp, context="Account status")
+            self._last_status = data
             return self._last_status
         except CloudAPIError:
             raise
@@ -535,8 +683,8 @@ class TubeDeskCloudClient:
                 params={"limit": limit},
             )
             self._raise_for_response(resp)
-            data = resp.json()
-            return data if isinstance(data, dict) else {"events": [], "key_breakdown": []}
+            data = self._parse_json_response(resp, context="Usage history")
+            return data
         except CloudAPIError:
             raise
         except httpx.TimeoutException as e:
@@ -566,8 +714,7 @@ class TubeDeskCloudClient:
                 headers=self._headers(),
             )
             self._raise_for_response(resp)
-            data = resp.json()
-            payload = data if isinstance(data, dict) else {}
+            payload = self._parse_json_response(resp, context="Skills list")
             skills = payload.get("skills") if isinstance(payload.get("skills"), list) else []
             result = {
                 "skills": [s for s in skills if isinstance(s, dict)],
@@ -621,7 +768,7 @@ class TubeDeskCloudClient:
                 json=body,
             )
             self._raise_for_response(resp)
-            payload = resp.json()
+            payload = self._parse_json_response(resp, context="Skill run")
         except CloudAPIError:
             raise
         except httpx.TimeoutException as e:
@@ -677,7 +824,7 @@ class TubeDeskCloudClient:
             "offset_seconds": f"{offset_seconds:.3f}",
         }
         try:
-            files = {"audio": (filename, audio_bytes, mime)}
+            files = {"audio": (_ascii_filename(filename, default="audio.opus"), audio_bytes, mime)}
             resp = self._request(
                 "POST",
                 "/transcribe",
@@ -686,8 +833,7 @@ class TubeDeskCloudClient:
                 files=files,
             )
             self._raise_for_response(resp)
-            payload = resp.json()
-            return payload if isinstance(payload, dict) else {}
+            return self._parse_json_response(resp, context="Transcription")
         except CloudAPIError:
             raise
         except httpx.TimeoutException as e:
@@ -783,7 +929,7 @@ class TubeDeskCloudClient:
                 json=body,
             )
             self._raise_for_response(resp)
-            payload = resp.json()
+            payload = self._parse_json_response(resp, context="SEO generation")
         except CloudAPIError:
             raise
         except httpx.TimeoutException as e:
@@ -813,7 +959,7 @@ class TubeDeskCloudClient:
         try:
             if character_image_path and os.path.exists(character_image_path):
                 files["character"] = (
-                    Path(character_image_path).name,
+                    _ascii_filename(Path(character_image_path).name, default="character.png"),
                     Path(character_image_path).read_bytes(),
                     "application/octet-stream",
                 )
@@ -893,15 +1039,22 @@ class TubeDeskCloudClient:
                 status_code=401,
                 code="unauthorized",
             )
-        resp = self._request(
-            "POST",
-            "/youtube/oauth/init",
-            timeout=min(30.0, self.timeout),
-            headers={**self._headers(), "Content-Type": "application/json"},
-            json={"callback_port": int(callback_port), "state": str(state)},
-        )
-        self._raise_for_response(resp)
-        return resp.json()
+        try:
+            resp = self._request(
+                "POST",
+                "/youtube/oauth/init",
+                timeout=min(30.0, self.timeout),
+                headers={**self._headers(), "Content-Type": "application/json"},
+                json={"callback_port": int(callback_port), "state": str(state)},
+            )
+            self._raise_for_response(resp)
+            return self._parse_json_response(resp, context="YouTube OAuth init")
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("YouTube OAuth init timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
 
     def redeem_youtube_oauth(self, handoff: str) -> Dict[str, Any]:
         if not self.api_key:
@@ -910,15 +1063,22 @@ class TubeDeskCloudClient:
                 status_code=401,
                 code="unauthorized",
             )
-        resp = self._request(
-            "POST",
-            "/youtube/oauth/redeem",
-            timeout=min(30.0, self.timeout),
-            headers={**self._headers(), "Content-Type": "application/json"},
-            json={"handoff": str(handoff)},
-        )
-        self._raise_for_response(resp)
-        return resp.json()
+        try:
+            resp = self._request(
+                "POST",
+                "/youtube/oauth/redeem",
+                timeout=min(30.0, self.timeout),
+                headers={**self._headers(), "Content-Type": "application/json"},
+                json={"handoff": str(handoff)},
+            )
+            self._raise_for_response(resp)
+            return self._parse_json_response(resp, context="YouTube OAuth redeem")
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("YouTube OAuth redeem timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
 
     def refresh_youtube_oauth(self, refresh_token: str, token_binding: str = "") -> Dict[str, Any]:
         if not self.api_key:
@@ -927,15 +1087,22 @@ class TubeDeskCloudClient:
                 status_code=401,
                 code="unauthorized",
             )
-        resp = self._request(
-            "POST",
-            "/youtube/oauth/refresh",
-            timeout=min(30.0, self.timeout),
-            headers={**self._headers(), "Content-Type": "application/json"},
-            json={"refresh_token": str(refresh_token), "token_binding": str(token_binding or "")},
-        )
-        self._raise_for_response(resp)
-        return resp.json()
+        try:
+            resp = self._request(
+                "POST",
+                "/youtube/oauth/refresh",
+                timeout=min(30.0, self.timeout),
+                headers={**self._headers(), "Content-Type": "application/json"},
+                json={"refresh_token": str(refresh_token), "token_binding": str(token_binding or "")},
+            )
+            self._raise_for_response(resp)
+            return self._parse_json_response(resp, context="YouTube OAuth refresh")
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("YouTube OAuth refresh timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
 
     def revoke_youtube_oauth(self, token: str, token_binding: str = "") -> Dict[str, Any]:
         if not self.api_key:
@@ -944,15 +1111,22 @@ class TubeDeskCloudClient:
                 status_code=401,
                 code="unauthorized",
             )
-        resp = self._request(
-            "POST",
-            "/youtube/oauth/revoke",
-            timeout=min(30.0, self.timeout),
-            headers={**self._headers(), "Content-Type": "application/json"},
-            json={"token": str(token), "refresh_token": str(token), "token_binding": str(token_binding or "")},
-        )
-        self._raise_for_response(resp)
-        return resp.json()
+        try:
+            resp = self._request(
+                "POST",
+                "/youtube/oauth/revoke",
+                timeout=min(30.0, self.timeout),
+                headers={**self._headers(), "Content-Type": "application/json"},
+                json={"token": str(token), "refresh_token": str(token), "token_binding": str(token_binding or "")},
+            )
+            self._raise_for_response(resp)
+            return self._parse_json_response(resp, context="YouTube OAuth revoke")
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("YouTube OAuth revoke timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
 
     def optimize_channel_profile(
         self,
@@ -1023,23 +1197,35 @@ class TubeDeskCloudClient:
                 ][:12],
                 "recent_videos": recent_items,
             }
-        resp = self._request(
-            "POST",
-            "/channel/optimize-profile",
-            timeout=min(60.0, self.timeout),
-            headers={**self._headers(clean_body["job_title"]), "Content-Type": "application/json"},
-            json=clean_body,
-        )
-        if resp.status_code == 404:
-            raise CloudAPIError(
-                "Cloud Channel DNA Optimizer isn't enabled on this server yet. "
-                "You can save your profile manually right now, or connect a free Groq/Gemini key.",
-                status_code=404,
-                code="endpoint_not_deployed",
+        try:
+            resp = self._request(
+                "POST",
+                "/channel/optimize-profile",
+                timeout=min(60.0, self.timeout),
+                headers={**self._headers(clean_body["job_title"]), "Content-Type": "application/json"},
+                json=clean_body,
             )
-        self._raise_for_response(resp)
-        data = resp.json()
+            if resp.status_code == 404:
+                raise CloudAPIError(
+                    "Cloud Channel DNA Optimizer isn't enabled on this server yet. "
+                    "You can save your profile manually right now, or connect a free Groq/Gemini key.",
+                    status_code=404,
+                    code="endpoint_not_deployed",
+                )
+            self._raise_for_response(resp)
+            data = self._parse_json_response(resp, context="Channel DNA optimizer")
+        except CloudAPIError:
+            raise
+        except httpx.TimeoutException as e:
+            raise CloudAPIError("Channel DNA optimizer timed out.", status_code=408, code="timeout") from e
+        except httpx.HTTPError as e:
+            raise CloudAPIError(f"Network error: {e}", code="network") from e
         self._last_credits_charged = data.get("credits_charged")
+        if data.get("credits_remaining") is not None:
+            try:
+                self._last_credits_remaining = int(data["credits_remaining"])
+            except (TypeError, ValueError):
+                pass
         return data
 
     @property

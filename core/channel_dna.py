@@ -295,11 +295,17 @@ def optimize_channel_dna_with_ai(
     if isinstance(youtube_snapshot, dict) and youtube_snapshot:
         payload["youtube_snapshot"] = youtube_snapshot
 
+    optimize_channel_dna_with_ai.last_receipt = {}
     if mode == EXECUTION_MODE_CLOUD or cloud_client is not None:
         from core.cloud_client import TubeDeskCloudClient
 
         client = cloud_client or TubeDeskCloudClient()
         res = client.optimize_channel_profile(payload, job_title=payload["channel_name"] or "Channel DNA")
+        if isinstance(res, dict):
+            optimize_channel_dna_with_ai.last_receipt = {
+                "credits_charged": res.get("credits_charged"),
+                "credits_remaining": res.get("credits_remaining"),
+            }
         profile = res.get("profile") if isinstance(res.get("profile"), dict) else res
     else:
         creds = get_active_byo_credentials(root=root)

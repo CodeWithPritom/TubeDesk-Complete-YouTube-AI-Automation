@@ -106,20 +106,31 @@ class _FeedbackSubmitWorker(QThread):
     def run(self) -> None:
         try:
             url = f"{self._cloud_url}/api/v1/feedback"
+            from core.cloud_client import sanitize_header_ascii
+
             with httpx.Client(timeout=20.0) as client:
                 resp = client.post(
                     url,
-                    json=self._payload,
+                    content=json.dumps(self._payload, ensure_ascii=False).encode("utf-8"),
                     headers={
-                        "Authorization": f"Bearer {self._api_key}",
-                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {sanitize_header_ascii(self._api_key, max_len=512)}",
+                        "Content-Type": "application/json; charset=utf-8",
                     },
                 )
-            data = resp.json() if resp.content else {}
+            try:
+                data = resp.json() if resp.content else {}
+            except ValueError:
+                data = {}
+                if resp.status_code not in (200, 201):
+                    raise RuntimeError(
+                        f"HTTP {resp.status_code} — TubeDesk Cloud is temporarily unavailable. Please try again."
+                    )
+            if not isinstance(data, dict):
+                data = {}
             if resp.status_code not in (200, 201):
                 msg = str(data.get("message") or data.get("error") or f"HTTP {resp.status_code}")
                 raise RuntimeError(msg)
-            self.finished_ok.emit(data if isinstance(data, dict) else {"ok": True})
+            self.finished_ok.emit(data)
         except Exception as exc:
             self.failed.emit(str(exc))
 

@@ -144,6 +144,15 @@ function paintCreditCostBadges(statusData) {
   });
 }
 
+function restoreActionButton(btn, labelHtml, costKey) {
+  if (!btn) return;
+  btn.disabled = false;
+  btn.innerHTML = costKey
+    ? `${labelHtml} <span class="cost-pill" data-cost-key="${esc(costKey)}"></span>`
+    : labelHtml;
+  paintCreditCostBadges(portalStatus);
+}
+
 function fmt(n) {
   const num = Number(n || 0);
   return Number.isFinite(num) ? num.toLocaleString() : "—";
@@ -847,7 +856,7 @@ async function runAiFixVideo() {
   } catch (err) {
     showToast("AI fix request failed");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "✨ AI Fix Title, Description & Tags"; }
+    restoreActionButton(btn, "✨ AI Fix Title, Description &amp; Tags", "fix_video");
   }
 }
 
@@ -1081,6 +1090,7 @@ async function optimizeDna() {
     });
     const data = await res.json();
     if (data.success) {
+      updateLiveCredits(data.credits_remaining);
       fillDnaForm(data.dna || {});
       await Promise.all([loadPortalStatus(true), loadMemory()]);
       showToast("Channel DNA optimized & saved!");
@@ -1090,7 +1100,7 @@ async function optimizeDna() {
   } catch (err) {
     showToast("Optimization request failed");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "✨ Optimize with AI"; paintCreditCostBadges(portalStatus); }
+    restoreActionButton(btn, "✨ Optimize with AI", "dna_optimize");
   }
 }
 
@@ -1200,7 +1210,7 @@ async function runTitleLab() {
   } catch (err) {
     showToast("Title Lab request failed");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Score & rewrite"; paintCreditCostBadges(portalStatus); }
+    restoreActionButton(btn, "Score &amp; rewrite", "title_lab");
   }
 }
 
@@ -1227,7 +1237,7 @@ async function runAutonomousResearch(customOverride) {
   } catch (err) {
     showToast("Could not generate ideas");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Generate ideas"; paintCreditCostBadges(portalStatus); }
+    restoreActionButton(btn, "Generate ideas", "ideas");
   }
 }
 
@@ -1391,7 +1401,7 @@ async function runStrategyAudit() {
   } catch (err) {
     showToast("Strategy audit failed");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Run 30-day audit"; paintCreditCostBadges(portalStatus); }
+    restoreActionButton(btn, "Run 30-day audit", "strategy");
   }
 }
 
@@ -1464,7 +1474,7 @@ async function generateScript() {
   } catch (err) {
     showToast("Script generation failed");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Generate script"; paintCreditCostBadges(portalStatus); }
+    restoreActionButton(btn, "Generate script", "script");
   }
 }
 
@@ -1542,7 +1552,7 @@ async function generateThumbnail() {
     if (statusLine) statusLine.textContent = "Thumbnail generation request failed.";
     showToast("Thumbnail request failed");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Generate thumbnail"; paintCreditCostBadges(portalStatus); }
+    restoreActionButton(btn, "Generate thumbnail", "thumbnail");
   }
 }
 
@@ -1579,6 +1589,6 @@ async function generatePrompts() {
   } catch (err) {
     showToast("Prompt generation failed");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Visual prompts"; paintCreditCostBadges(portalStatus); }
+    restoreActionButton(btn, "Visual prompts", "prompts");
   }
 }

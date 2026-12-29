@@ -202,6 +202,17 @@ class ProcessingWorker(QThread):
     error_signal = pyqtSignal(str, str)
     # Cloud billing/auth errors — consumed ONLY on the GUI thread (never open QWidgets here)
     cloud_error_signal = pyqtSignal(int, str)
+    # Live credit balance updates emitted mid-queue after transcribe/SEO/thumbnail
+    credits_updated_signal = pyqtSignal(int)
+
+    def _emit_credits(self, value: Any) -> None:
+        if value is None:
+            return
+        try:
+            rem = int(value)
+        except (TypeError, ValueError):
+            return
+        self.credits_updated_signal.emit(rem)
 
     def __init__(
         self,
@@ -359,6 +370,7 @@ class ProcessingWorker(QThread):
                 t_dur = time.time() - t0
                 self.log_signal.emit(f"✅ Transcription completed in {t_dur:.1f}s!", "success")
                 if cloud_mode:
+                    self._emit_credits(transcript_result.get("credits_remaining"))
                     self.log_signal.emit(
                         format_cost_receipt(
                             job_title=file_name,
@@ -475,6 +487,7 @@ class ProcessingWorker(QThread):
                     seo_title = seo_result.get("title", raw_title)
                     self.log_signal.emit(f"✨ SEO Title: {seo_title}", "success")
                     if cloud_mode:
+                        self._emit_credits(seo_result.get("credits_remaining"))
                         self.log_signal.emit(
                             format_cost_receipt(
                                 job_title=file_name,
@@ -559,6 +572,7 @@ class ProcessingWorker(QThread):
                             self.log_signal.emit(f"🖼️ Thumbnail saved: {Path(thumb_dest).name} ({size_kb} KB)", "success")
                             if cloud_mode:
                                 receipt = getattr(generate_thumbnail_for_mode, "last_receipt", None) or {}
+                                self._emit_credits(receipt.get("credits_remaining"))
                                 self.log_signal.emit(
                                     format_cost_receipt(
                                         job_title=file_name,
@@ -1103,6 +1117,7 @@ class DesktopMainWindow(QMainWindow):
             )
         self.auto_attach_intro = bool(_dna_info.get("auto_attach_intro", DEFAULT_AUTO_ATTACH_INTRO))
         self._cloud_account_status = None
+        self._cloud_offline = False
         self.pack_worker: Optional[PublishPackWorker] = None
 
         self._init_ui()
@@ -1180,6 +1195,9 @@ class DesktopMainWindow(QMainWindow):
             t_card = getattr(self, "thumbnail_engine_card", None)
             if t_card is not None and hasattr(t_card, "refresh_session_badges"):
                 t_card.refresh_session_badges()
+            stabs = getattr(self, "settings_tabs", None)
+            if stabs is not None and stabs.currentIndex() == 1 and hasattr(self, "account_plan_card"):
+                self.account_plan_card.maybe_refresh_on_settings_open()
         set_nav_active(self.nav_buttons, workspace_id, theme_name=getattr(self, "current_theme", "dark"))
         titles = {ws_id: label for ws_id, label, _ in WORKSPACES}
         if hasattr(self, "lbl_workspace_title"):
@@ -1295,6 +1313,13 @@ class DesktopMainWindow(QMainWindow):
         QTimer.singleShot(500, self._refresh_ai_status_ui)
         QTimer.singleShot(800, self._refresh_cloud_status_bar)
         QTimer.singleShot(4000, self._schedule_startup_update_check)
+        stabs = getattr(self, "settings_tabs", None)
+        if stabs is not None and hasattr(self, "account_plan_card"):
+            stabs.currentChanged.connect(
+                lambda tab_idx: self.account_plan_card.maybe_refresh_on_settings_open() if tab_idx == 1 else None
+            )
+        if hasattr(self, "account_plan_card"):
+            self.account_plan_card.start_auto_refresh()
 
     def _schedule_startup_update_check(self):
         """Quietly check for updates 4s after launch (skipped in offscreen/CI/self-check)."""
@@ -1822,7 +1847,10 @@ class DesktopMainWindow(QMainWindow):
     def _refresh_ai_status_ui(self):
         from core.ai_gate import get_ai_status
 
-        st = get_ai_status(cloud_status=self._cloud_account_status)
+        st = get_ai_status(
+            cloud_status=self._cloud_account_status,
+            cloud_offline=bool(getattr(self, "_cloud_offline", False)),
+        )
         update_ai_status_pill(
             getattr(self, "btn_ai_status", None),
             ready=bool(st["ready"]),
@@ -3093,6 +3121,15 @@ class DesktopMainWindow(QMainWindow):
                 tubedesk_key = settings.get("tubedesk_api_key") or ""
                 if execution_mode == EXECUTION_MODE_CLOUD and not tubedesk_key:
                     return
+            if execution_mode == EXECUTION_MODE_CLOUD and bool(getattr(self, "_cloud_offline", False)):
+                QMessageBox.warning(
+                    self,
+                    "TubeDesk Cloud is Offline",
+                    "Internet connection is required to run TubeDesk Cloud jobs.\n\n"
+                    "Your saved key and credits are safe and will auto-sync as soon as you reconnect.\n"
+                    "Meanwhile, Local Whisper captions, 9:16 Shorts Cutter, and Local Ollama still work offline.",
+                )
+                return
         elif byo_provider == "ollama":
             from core.ollama_client import is_running as ollama_is_running
 
@@ -3183,6 +3220,7 @@ class DesktopMainWindow(QMainWindow):
         self.worker.queue_done_signal.connect(self._on_queue_finished)
         self.worker.error_signal.connect(self._on_error)
         self.worker.cloud_error_signal.connect(self._on_cloud_error)
+        self.worker.credits_updated_signal.connect(self._on_cloud_credits_updated)
         self.worker.start()
 
     @staticmethod
@@ -3452,6 +3490,26 @@ class DesktopMainWindow(QMainWindow):
         QMessageBox.information(self, "Processing complete", msg)
         if success_count:
             self._switch_workspace("seo")
+
+    def _on_cloud_credits_updated(self, remaining: int):
+        """Immediately sync live credit balance across top-bar pill, status bar, and queue estimate."""
+        self._cloud_offline = False
+        rem = int(remaining)
+        if isinstance(self._cloud_account_status, dict):
+            self._cloud_account_status["credits_remaining"] = rem
+        else:
+            self._cloud_account_status = {"credits_remaining": rem}
+        if hasattr(self, "lbl_status_cloud") and self.lbl_status_cloud is not None:
+            update_cloud_status_label(
+                self.lbl_status_cloud,
+                active=True,
+                text=format_account_badge(self._cloud_account_status),
+                tooltip=format_cloud_tooltip(self._cloud_account_status),
+                clickable=True,
+            )
+        self._refresh_ai_status_ui()
+        self._refresh_engine_billing_ui()
+        self._refresh_queue_cost_estimate()
 
     def _on_cloud_error(self, status_code: int, message: str):
         """GUI-thread slot for ProcessingWorker.cloud_error_signal (401/402/429/…)."""
@@ -3780,25 +3838,58 @@ class DesktopMainWindow(QMainWindow):
             self._cloud_account_status = None
         status = self._cloud_account_status
         key = load_user_settings().get("tubedesk_api_key") or ""
-        if status is None and key:
+        if status is None and key and (force or not bool(getattr(self, "_cloud_offline", False))):
             try:
                 from core.cloud_client import TubeDeskCloudClient
                 settings = load_user_settings()
                 status = TubeDeskCloudClient(
                     api_key=key,
                     base_url=settings.get("tubedesk_cloud_url"),
+                    timeout=12.0,
                 ).get_account_status()
                 self._cloud_account_status = status
-            except Exception:
-                update_cloud_status_label(
-                    self.lbl_status_cloud,
-                    active=True,
-                    text="Cloud · key set · not verified",
-                    tooltip="Verify your TubeDesk Cloud key in Settings",
-                    clickable=True,
-                )
+                self._cloud_offline = False
+            except Exception as exc:
+                from ui.account_plan_card import is_offline_error
+                if is_offline_error(exc):
+                    self._cloud_offline = True
+                    update_cloud_status_label(
+                        self.lbl_status_cloud,
+                        active=True,
+                        text="Cloud: Offline",
+                        tooltip="Offline — waiting for internet (auto-syncs when reconnected)",
+                        clickable=True,
+                    )
+                else:
+                    update_cloud_status_label(
+                        self.lbl_status_cloud,
+                        active=True,
+                        text="Cloud · key set · not verified",
+                        tooltip="Verify your TubeDesk Cloud key in Settings",
+                        clickable=True,
+                    )
                 self._refresh_engine_billing_ui()
+                self._refresh_ai_status_ui()
+                self._refresh_queue_cost_estimate()
                 return
+        if bool(getattr(self, "_cloud_offline", False)):
+            bal = status.get("credits_remaining") if isinstance(status, dict) else None
+            tip = (
+                f"Offline — waiting for internet (auto-syncs when reconnected). Last known balance: {bal} cr."
+                if bal is not None
+                else "Offline — waiting for internet (auto-syncs when reconnected)."
+            )
+            update_cloud_status_label(
+                self.lbl_status_cloud,
+                active=True,
+                text="Cloud: Offline",
+                tooltip=tip,
+                clickable=True,
+            )
+            self._refresh_engine_billing_ui()
+            self._refresh_ai_status_ui()
+            self._refresh_queue_cost_estimate()
+            return
         update_cloud_status_label(
             self.lbl_status_cloud,
             active=True,
@@ -3807,6 +3898,8 @@ class DesktopMainWindow(QMainWindow):
             clickable=True,
         )
         self._refresh_engine_billing_ui()
+        self._refresh_ai_status_ui()
+        self._refresh_queue_cost_estimate()
 
     # ----------------------------------------------------------------------
     # BROWSER LOGIN LAUNCHERS (Native Chrome/Edge — no automation flags)
@@ -3843,10 +3936,47 @@ class DesktopMainWindow(QMainWindow):
     def _launch_gemini_login(self):
         self._launch_browser_provider_login("gemini")
 
+    @staticmethod
+    def _is_tubedesk_portal_running(host: str, port: int) -> bool:
+        import urllib.request
+
+        try:
+            with urllib.request.urlopen(f"http://{host}:{port}/api/health", timeout=0.8) as resp:
+                if resp.status != 200:
+                    return False
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                return isinstance(data, dict) and data.get("service") == "TubeDesk Insights Portal"
+        except Exception:
+            return False
+
+    def _pick_portal_port(self, host: str = "127.0.0.1", preferred: int = 8000) -> tuple[int, bool]:
+        import socket
+
+        candidates = []
+        last_port = getattr(self, "_portal_port", None)
+        if isinstance(last_port, int) and 1024 <= last_port <= 65535:
+            candidates.append(last_port)
+        if preferred not in candidates:
+            candidates.append(preferred)
+
+        for p in candidates:
+            if self._is_tubedesk_portal_running(host, p):
+                return p, True
+
+        for p in [preferred, *range(8001, 8016)]:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.settimeout(0.25)
+                try:
+                    sock.bind((host, p))
+                    return p, False
+                except OSError:
+                    if self._is_tubedesk_portal_running(host, p):
+                        return p, True
+        return preferred, False
+
     def _open_ai_portal(self):
         """Launches the FastAPI YouTube Growth Studio Portal and opens it in default browser."""
         import webbrowser
-        import urllib.request
         from core.app_paths import bundle_root, is_frozen, user_data_root
 
         try:
@@ -3857,16 +3987,9 @@ class DesktopMainWindow(QMainWindow):
             pass
 
         host = "127.0.0.1"
-        port = 8000
+        port, is_running = self._pick_portal_port(host=host, preferred=8000)
         url = f"http://{host}:{port}"
-
-        is_running = False
-        try:
-            with urllib.request.urlopen(f"{url}/api/health", timeout=1) as resp:
-                if resp.status == 200:
-                    is_running = True
-        except Exception:
-            is_running = False
+        self._portal_port = port
 
         if not is_running:
             try:
@@ -3877,12 +4000,21 @@ class DesktopMainWindow(QMainWindow):
                 else:
                     cmd = [console_python(), "-m", "uvicorn", "portal.server:app", "--host", host, "--port", str(port)]
                     cwd = str(bundle_root())
+                env = os.environ.copy()
+                env["TUBEDESK_PORTAL_PORT"] = str(port)
                 self.portal_process = subprocess.Popen(
                     cmd,
                     cwd=cwd,
+                    env=env,
                     **windows_no_window_kwargs(),
                 )
-                time.sleep(1.5)
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline:
+                    if self._is_tubedesk_portal_running(host, port):
+                        break
+                    if self.portal_process.poll() is not None:
+                        break
+                    time.sleep(0.15)
             except Exception as e:
                 if hasattr(self, "_log"):
                     self._log(f"Error launching AI Portal server: {e}", "error")
@@ -3899,20 +4031,39 @@ class DesktopMainWindow(QMainWindow):
                     if hasattr(self, "_refresh_channel_chip"):
                         self._refresh_channel_chip()
                     self._refresh_empty_state_checklist()
+            if hasattr(self, "account_plan_card"):
+                self.account_plan_card.maybe_refresh_on_focus()
 
     def closeEvent(self, event):
         """Clean up background timers and workers when window closes."""
         if hasattr(self, "portal_process") and self.portal_process:
+            proc = self.portal_process
             try:
-                self.portal_process.terminate()
+                proc.terminate()
+                proc.wait(timeout=2.0)
             except Exception:
-                pass
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            self.portal_process = None
         if hasattr(self, "monitor_timer") and self.monitor_timer.isActive():
             self.monitor_timer.stop()
         if self.worker and self.worker.isRunning():
             self.worker.cancel()
+            self.worker.wait(1500)
         if self.upload_worker and self.upload_worker.isRunning():
             self.upload_worker.cancel()
+            self.upload_worker.wait(1500)
+        for attr in ("auth_worker", "pack_worker", "_cloud_bar_worker"):
+            w = getattr(self, attr, None)
+            if w is not None and w.isRunning():
+                if hasattr(w, "cancel"):
+                    try:
+                        w.cancel()
+                    except Exception:
+                        pass
+                w.wait(1500)
         if hasattr(self, "account_plan_card"):
             self.account_plan_card.shutdown_workers()
         if hasattr(self, "thumbnail_engine_card"):

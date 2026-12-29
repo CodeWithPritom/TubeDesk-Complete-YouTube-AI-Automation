@@ -299,14 +299,16 @@ def generate_fast_api_thumbnail(
 ) -> Tuple[bool, str]:
     """Generate a 16:9 thumbnail via Fal.ai, Google Gemini Image API, or OpenAI Image API."""
     import base64
+    import json
     import httpx
+    from core.cloud_client import sanitize_header_ascii
 
     prov = str(provider or "").strip().lower()
-    clean_key = str(api_key or "").strip()
+    clean_key = sanitize_header_ascii(str(api_key or "").strip(), max_len=512)
     if not clean_key:
         from core.ai_gate import get_image_api_key
 
-        clean_key = get_image_api_key(prov)
+        clean_key = sanitize_header_ascii(get_image_api_key(prov), max_len=512)
     if not clean_key:
         return False, f"No API key configured for {prov or 'image API'}. Save a key in Settings -> AI & Connections."
 
@@ -321,8 +323,8 @@ def generate_fast_api_thumbnail(
         if prov == "fal":
             resp = httpx.post(
                 "https://fal.run/fal-ai/flux/schnell",
-                headers={"Authorization": f"Key {clean_key}", "Content-Type": "application/json"},
-                json={"prompt": clean_p, "image_size": "landscape_16_9", "num_images": 1},
+                headers={"Authorization": f"Key {clean_key}", "Content-Type": "application/json; charset=utf-8"},
+                content=json.dumps({"prompt": clean_p, "image_size": "landscape_16_9", "num_images": 1}, ensure_ascii=False).encode("utf-8"),
                 timeout=timeout,
             )
             if resp.status_code >= 400:
@@ -335,8 +337,8 @@ def generate_fast_api_thumbnail(
         elif prov == "openai":
             resp = httpx.post(
                 "https://api.openai.com/v1/images/generations",
-                headers={"Authorization": f"Bearer {clean_key}", "Content-Type": "application/json"},
-                json={"model": "gpt-image-1", "prompt": clean_p, "size": "1536x1024", "n": 1},
+                headers={"Authorization": f"Bearer {clean_key}", "Content-Type": "application/json; charset=utf-8"},
+                content=json.dumps({"model": "gpt-image-1", "prompt": clean_p, "size": "1536x1024", "n": 1}, ensure_ascii=False).encode("utf-8"),
                 timeout=timeout,
             )
             if resp.status_code >= 400:
@@ -351,8 +353,8 @@ def generate_fast_api_thumbnail(
         elif prov == "gemini":
             resp = httpx.post(
                 "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict",
-                headers={"x-goog-api-key": clean_key, "Content-Type": "application/json"},
-                json={"instances": [{"prompt": clean_p}], "parameters": {"sampleCount": 1, "aspectRatio": "16:9"}},
+                headers={"x-goog-api-key": clean_key, "Content-Type": "application/json; charset=utf-8"},
+                content=json.dumps({"instances": [{"prompt": clean_p}], "parameters": {"sampleCount": 1, "aspectRatio": "16:9"}}, ensure_ascii=False).encode("utf-8"),
                 timeout=timeout,
             )
             if resp.status_code >= 400:
@@ -393,6 +395,7 @@ def generate_local_image_thumbnail(
 ) -> Tuple[bool, str]:
     """Generate a 16:9 thumbnail via local SD WebUI/Forge (127.0.0.1:7860) or ComfyUI (8188)."""
     import base64
+    import json
     import httpx
 
     target = str(backend or "auto").strip().lower()
@@ -421,7 +424,8 @@ def generate_local_image_thumbnail(
         if chosen == "sd_forge":
             resp = httpx.post(
                 "http://127.0.0.1:7860/sdapi/v1/txt2img",
-                json={"prompt": clean_p, "width": 1280, "height": 720, "steps": 20},
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                content=json.dumps({"prompt": clean_p, "width": 1280, "height": 720, "steps": 20}, ensure_ascii=False).encode("utf-8"),
                 timeout=timeout,
             )
             if resp.status_code >= 400:

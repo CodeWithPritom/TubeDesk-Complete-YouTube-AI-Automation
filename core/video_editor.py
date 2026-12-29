@@ -213,7 +213,15 @@ def is_nvenc_available(ffmpeg_path: Optional[str] = None) -> bool:
         ]
         from core.win_process import windows_no_window_kwargs
 
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=10, **windows_no_window_kwargs())
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            **windows_no_window_kwargs(),
+        )
         _CACHED_NVENC_AVAILABLE = (res.returncode == 0)
     except Exception:
         _CACHED_NVENC_AVAILABLE = False
@@ -277,6 +285,8 @@ def get_video_metadata(video_path: str) -> Dict[str, Any]:
                 [exe, "-i", video_path],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=10,
                 **windows_no_window_kwargs(),
             )

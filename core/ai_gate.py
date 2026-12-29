@@ -316,6 +316,7 @@ def get_ai_status(
     *,
     root: Optional[Path] = None,
     cloud_status: Optional[Dict[str, Any]] = None,
+    cloud_offline: bool = False,
 ) -> Dict[str, Any]:
     """Return creator-friendly AI readiness state without developer jargon."""
     from config import EXECUTION_MODE_CLOUD
@@ -329,9 +330,24 @@ def get_ai_status(
         credits = None
         if isinstance(cloud_status, dict):
             credits = cloud_status.get("credits_remaining")
+        if cloud_offline:
+            bal_note = f" Last known balance: {credits} cr." if credits is not None else ""
+            return {
+                "ready": False,
+                "offline": True,
+                "mode": "cloud",
+                "provider": "tubedesk_cloud",
+                "label": "TubeDesk Cloud (Offline)",
+                "pill_text": "Cloud: Offline",
+                "tooltip": (
+                    "Offline — waiting for internet (auto-syncs when reconnected)."
+                    f"{bal_note}"
+                ),
+            }
         pill = f"AI: Ready ({credits} cr)" if credits is not None else "AI: Ready"
         return {
             "ready": True,
+            "offline": False,
             "mode": "cloud",
             "provider": "tubedesk_cloud",
             "label": "TubeDesk Cloud",

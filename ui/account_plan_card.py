@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import time
 import webbrowser
 from typing import Any, Dict, List, Optional
 
-from PyQt6.QtCore import QSize, QThread, Qt, pyqtSignal
+from PyQt6.QtCore import QSize, QThread, QTimer, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -24,7 +26,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from config import EXECUTION_MODE_LOCAL, TUBEDESK_CLOUD_URL, TUBEDESK_TRIAL_URL
+from config import EXECUTION_MODE_CLOUD, EXECUTION_MODE_LOCAL, TUBEDESK_CLOUD_URL, TUBEDESK_TRIAL_URL
 from core.cloud_browser_auth import DesktopCloudAuthError, start_desktop_cloud_login
 from core.cloud_client import TubeDeskCloudClient, format_pricing_reference
 from core.user_settings import load_user_settings, mask_api_key, save_user_settings
@@ -58,9 +60,34 @@ class CloudBrowserAuthWorker(QThread):
             self.failed.emit(str(exc))
 
 
+_OFFLINE_ERR_TOKENS = (
+    "network error",
+    "timed out",
+    "timeout",
+    "getaddrinfo",
+    "name or service not known",
+    "connection",
+    "unreachable",
+    "dns",
+    "errno 11001",
+    "connecterror",
+    "remoteprotocolerror",
+)
+
+
+def is_offline_error(err: Any) -> bool:
+    """Return True when an exception or message represents a network/DNS/timeout outage."""
+    code = str(getattr(err, "code", "") or "").strip().lower()
+    if code in ("network", "timeout"):
+        return True
+    msg = str(err or "").strip().lower()
+    return any(tok in msg for tok in _OFFLINE_ERR_TOKENS)
+
+
 class _AccountRefreshWorker(QThread):
     finished_ok = pyqtSignal(dict, dict)
     failed = pyqtSignal(str)
+    failed_detail = pyqtSignal(str, bool)
 
     def __init__(self, api_key: str, base_url: Optional[str] = None, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -69,11 +96,13 @@ class _AccountRefreshWorker(QThread):
 
     def run(self) -> None:
         try:
-            client = TubeDeskCloudClient(api_key=self.api_key, base_url=self.base_url)
+            client = TubeDeskCloudClient(api_key=self.api_key, base_url=self.base_url, timeout=12.0)
             status = client.get_account_status()
             usage = client.get_usage_history(limit=25)
             self.finished_ok.emit(status if isinstance(status, dict) else {}, usage if isinstance(usage, dict) else {})
         except Exception as exc:
+            offline = is_offline_error(exc)
+            self.failed_detail.emit(str(exc), offline)
             self.failed.emit(str(exc))
 
 
@@ -112,12 +141,22 @@ def summarize_usage_breakdown(events: List[Dict[str, Any]]) -> Dict[str, int]:
 class AccountPlanCard(QGroupBox):
     """Single consolidated Cloud account, 1-click browser login, and credit analytics card."""
 
+    ONLINE_REFRESH_MS = 90_000
+    OFFLINE_REFRESH_MS = 30_000
+    FOCUS_THROTTLE_SECONDS = 25.0
+
     def __init__(self, win: Any, parent: Optional[QWidget] = None):
         super().__init__("Account && Plan — TubeDesk Cloud", parent)
         self.win = win
         self._auth_worker: Optional[CloudBrowserAuthWorker] = None
         self._refresh_worker: Optional[_AccountRefreshWorker] = None
         self._manual_open = False
+        self._is_offline = False
+        self._last_refresh_attempt_monotonic = 0.0
+        self._last_refresh_silent = False
+        self._closing = False
+        self._heartbeat_timer = QTimer(self)
+        self._heartbeat_timer.timeout.connect(self._on_heartbeat_tick)
         settings = load_user_settings()
 
         root = QVBoxLayout(self)
@@ -197,7 +236,7 @@ class AccountPlanCard(QGroupBox):
         self.btn_refresh_account.setMinimumWidth(78)
         self.btn_refresh_account.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_refresh_account.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_refresh_account.clicked.connect(self.refresh_account_async)
+        self.btn_refresh_account.clicked.connect(lambda: self.refresh_account_async(silent=False, force=True))
         action_row.addWidget(self.btn_refresh_account)
 
         self.btn_upgrade_plan = QPushButton("Upgrade Plan")
@@ -217,6 +256,12 @@ class AccountPlanCard(QGroupBox):
         action_row.addWidget(self.btn_sign_out)
         action_row.addStretch(1)
         si_lay.addLayout(action_row)
+
+        self.lbl_sync_status = QLabel("")
+        self.lbl_sync_status.setObjectName("statusLabel")
+        self.lbl_sync_status.setWordWrap(True)
+        self.lbl_sync_status.setVisible(False)
+        si_lay.addWidget(self.lbl_sync_status)
 
         # Trial Progress Box
         self.trial_box = QWidget()
@@ -410,35 +455,119 @@ class AccountPlanCard(QGroupBox):
         if hasattr(self.win, "_sync_ai_widgets_after_connect"):
             self.win._sync_ai_widgets_after_connect()
 
-    def refresh_account_async(self) -> None:
+    def start_auto_refresh(self) -> bool:
+        """Start silent background Cloud sync heartbeat (skipped in offscreen/CI/self-check)."""
+        if self._closing:
+            return False
+        if os.environ.get("QT_QPA_PLATFORM", "").strip().lower() == "offscreen":
+            return False
+        if os.environ.get("TUBEDESK_SKIP_WIZARD", "").strip() == "1":
+            return False
+        interval = self.OFFLINE_REFRESH_MS if self._is_offline else self.ONLINE_REFRESH_MS
+        self._heartbeat_timer.start(interval)
+        return True
+
+    def stop_auto_refresh(self) -> None:
+        if self._heartbeat_timer.isActive():
+            self._heartbeat_timer.stop()
+
+    def _on_heartbeat_tick(self) -> None:
+        if self._closing:
+            return
+        settings = load_user_settings()
+        if (settings.get("execution_mode") or "").strip().lower() != EXECUTION_MODE_CLOUD:
+            return
+        if not (settings.get("tubedesk_api_key") or "").strip():
+            return
+        self.refresh_account_async(silent=True, force=True)
+
+    def maybe_refresh_on_focus(self) -> bool:
+        return self.refresh_account_async(silent=True, force=False)
+
+    def maybe_refresh_on_settings_open(self) -> bool:
+        return self.refresh_account_async(silent=True, force=False)
+
+    def refresh_account_async(self, *, silent: bool = False, force: bool = True) -> bool:
+        if self._closing:
+            return False
         self._sync_signed_in_visibility()
         settings = load_user_settings()
         key = (settings.get("tubedesk_api_key") or "").strip()
         if not key:
-            return
+            return False
+        if silent and (settings.get("execution_mode") or "").strip().lower() != EXECUTION_MODE_CLOUD:
+            return False
         if self._refresh_worker and self._refresh_worker.isRunning():
-            return
-        self.btn_refresh_account.setEnabled(False)
+            return False
+        now = time.monotonic()
+        if not force and self._last_refresh_attempt_monotonic > 0.0:
+            if (now - self._last_refresh_attempt_monotonic) < self.FOCUS_THROTTLE_SECONDS:
+                return False
+        self._last_refresh_attempt_monotonic = now
+        self._last_refresh_silent = silent
+        if not silent:
+            self.btn_refresh_account.setEnabled(False)
         self._refresh_worker = _AccountRefreshWorker(
             api_key=key,
             base_url=settings.get("tubedesk_cloud_url"),
             parent=self,
         )
         self._refresh_worker.finished_ok.connect(self._on_refresh_ok)
-        self._refresh_worker.failed.connect(self._on_refresh_fail)
+        self._refresh_worker.failed_detail.connect(self._on_refresh_fail)
         self._refresh_worker.start()
+        return True
 
     def _on_refresh_ok(self, status: dict, usage: dict) -> None:
+        if self._closing:
+            return
         self.btn_refresh_account.setEnabled(True)
+        self._is_offline = False
+        self.lbl_sync_status.setText("")
+        self.lbl_sync_status.setStyleSheet("")
+        self.lbl_sync_status.setVisible(False)
+        if self._heartbeat_timer.isActive() and self._heartbeat_timer.interval() != self.ONLINE_REFRESH_MS:
+            self._heartbeat_timer.setInterval(self.ONLINE_REFRESH_MS)
         self.apply_account_data(status, usage)
+        if hasattr(self.win, "_cloud_offline"):
+            self.win._cloud_offline = False
         if hasattr(self.win, "_cloud_account_status"):
             self.win._cloud_account_status = status
-        if hasattr(self.win, "_refresh_ai_status_ui"):
-            self.win._refresh_ai_status_ui()
+        if hasattr(self.win, "_refresh_cloud_status_bar"):
+            self.win._refresh_cloud_status_bar(force=False)
+        else:
+            if hasattr(self.win, "_refresh_ai_status_ui"):
+                self.win._refresh_ai_status_ui()
+            if hasattr(self.win, "_refresh_engine_billing_ui"):
+                self.win._refresh_engine_billing_ui()
+            if hasattr(self.win, "_refresh_queue_cost_estimate"):
+                self.win._refresh_queue_cost_estimate()
 
-    def _on_refresh_fail(self, err: str) -> None:
+    def _on_refresh_fail(self, err: str, is_offline: Optional[bool] = None) -> None:
+        if self._closing:
+            return
         self.btn_refresh_account.setEnabled(True)
-        self.lbl_trial_countdown.setText(f"Could not refresh right now: {err}")
+        offline = is_offline_error(err) if is_offline is None else bool(is_offline)
+        if offline:
+            self._is_offline = True
+            self.lbl_sync_status.setText("Offline — waiting for internet (auto-syncs when reconnected)")
+            self.lbl_sync_status.setStyleSheet(f"color: {Tokens.warning}; font-weight: 600;")
+            self.lbl_sync_status.setVisible(True)
+            if self._heartbeat_timer.isActive() and self._heartbeat_timer.interval() != self.OFFLINE_REFRESH_MS:
+                self._heartbeat_timer.setInterval(self.OFFLINE_REFRESH_MS)
+            if hasattr(self.win, "_cloud_offline"):
+                self.win._cloud_offline = True
+            if hasattr(self.win, "_refresh_cloud_status_bar"):
+                self.win._refresh_cloud_status_bar(force=False)
+            else:
+                if hasattr(self.win, "_refresh_ai_status_ui"):
+                    self.win._refresh_ai_status_ui()
+                if hasattr(self.win, "_refresh_queue_cost_estimate"):
+                    self.win._refresh_queue_cost_estimate()
+            return
+        if not self._last_refresh_silent:
+            self.lbl_sync_status.setText(f"Could not refresh right now: {err}")
+            self.lbl_sync_status.setStyleSheet(f"color: {Tokens.danger};")
+            self.lbl_sync_status.setVisible(True)
 
     def apply_account_data(self, status: dict, usage: Optional[dict] = None) -> None:
         self._sync_signed_in_visibility()
@@ -491,6 +620,8 @@ class AccountPlanCard(QGroupBox):
                     self.tbl_recent_usage.setItem(row, col, QTableWidgetItem(text))
 
     def shutdown_workers(self) -> None:
+        self._closing = True
+        self.stop_auto_refresh()
         if self._auth_worker and self._auth_worker.isRunning():
             self._auth_worker.cancel()
             self._auth_worker.wait(2000)

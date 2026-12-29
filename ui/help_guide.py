@@ -14,7 +14,83 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from config import APP_VERSION
 from ui.theme import APP_NAME, APP_SUBTITLE, DARK, LIGHT, apply_windows_titlebar, style_dialog
+
+GITHUB_REPO_URL = "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-"
+GITHUB_LICENSE_URL = f"{GITHUB_REPO_URL}/blob/main/LICENSE"
+GITHUB_ISSUES_URL = f"{GITHUB_REPO_URL}/issues"
+
+
+def _build_third_party_notices_html(theme: str) -> str:
+    pal = LIGHT if theme == "light" else DARK
+    heading = "#1d1d1d" if theme == "light" else "#ffffff"
+    return f"""
+<html>
+<body style="font-family: 'Segoe UI'; color: {pal['text']}; font-size: 13px; line-height: 1.5; background-color: {pal['bg_input']};">
+<h2 style="color:{heading};">Open Source &amp; Third-Party Notices</h2>
+<p style="color:{pal['text_secondary']};">
+  <b>{APP_NAME} v{APP_VERSION}</b> is open-source software licensed under the <b>MIT License</b>
+  (Copyright &copy; 2026 Arup Bhowmik Pritom).
+  <br><a href="{GITHUB_REPO_URL}" style="color:#1473e6;">{GITHUB_REPO_URL}</a>
+</p>
+<h3 style="color:#1473e6;">Core Open-Source Libraries</h3>
+<ul>
+  <li><b>PyQt6</b> (Riverbank Computing) — Desktop UI framework (GPL v3 / Commercial)</li>
+  <li><b>faster-whisper &amp; CTranslate2</b> — Fast local speech transcription (MIT)</li>
+  <li><b>FFmpeg / imageio-ffmpeg</b> — Video, audio &amp; 9:16 Shorts processing (LGPL / GPL)</li>
+  <li><b>FastAPI &amp; Uvicorn</b> — Local Growth Studio API server (MIT / BSD-3)</li>
+  <li><b>httpx</b> — Async &amp; sync HTTP client (BSD-3)</li>
+  <li><b>Pillow</b> — Thumbnail processing &amp; 16:9 cropping (HPND / MIT-CMU)</li>
+  <li><b>Pydantic</b> — Request &amp; schema validation (MIT)</li>
+  <li><b>google-api-python-client &amp; google-auth</b> — YouTube Data API v3 &amp; OAuth2 (Apache-2.0)</li>
+  <li><b>Playwright</b> — Optional visible browser thumbnail automation (Apache-2.0)</li>
+  <li><b>MoviePy</b> — Video editing helpers (MIT)</li>
+  <li><b>Jinja2</b> — Local Growth Studio HTML templates (BSD-3)</li>
+  <li><b>psutil</b> — Hardware / RAM monitoring (BSD-3)</li>
+</ul>
+<p style="color:{pal['text_secondary']}; font-size: 12px;">
+  Each third-party component remains copyright of its respective authors and subject to its own license terms.
+</p>
+</body>
+</html>
+"""
+
+
+def show_third_party_notices_dialog(parent=None) -> None:
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(f"{APP_NAME} — Third-Party Open-Source Notices")
+    dialog.resize(660, 520)
+    dialog.setMinimumSize(500, 380)
+    theme = style_dialog(dialog, parent)
+
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(16, 16, 16, 16)
+    layout.setSpacing(12)
+
+    title = QLabel("Third-Party Open-Source Notices")
+    title.setStyleSheet("font-size: 16px; font-weight: 700;")
+    layout.addWidget(title)
+
+    browser = QTextBrowser()
+    browser.setOpenExternalLinks(True)
+    browser.setHtml(_build_third_party_notices_html(theme))
+    layout.addWidget(browser, 1)
+
+    row = QHBoxLayout()
+    oss_link = QLabel(f'<a href="{GITHUB_LICENSE_URL}" style="color:#1473e6;">View MIT License on GitHub</a>')
+    oss_link.setOpenExternalLinks(True)
+    row.addWidget(oss_link)
+    row.addStretch(1)
+    close_btn = QPushButton("Close")
+    close_btn.setObjectName("primaryBtn")
+    close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    close_btn.clicked.connect(dialog.accept)
+    row.addWidget(close_btn)
+    layout.addLayout(row)
+
+    apply_windows_titlebar(dialog, theme != "light")
+    dialog.exec()
 
 def _build_guide_html(theme: str) -> str:
     pal = LIGHT if theme == "light" else DARK
@@ -97,6 +173,12 @@ def show_instructions_dialog(parent=None) -> None:
     layout.addWidget(browser, 1)
 
     row = QHBoxLayout()
+    oss_link = QLabel(
+        f'<a href="{GITHUB_REPO_URL}" style="color:#1473e6; text-decoration:none;">'
+        f'Open Source &middot; MIT License</a>'
+    )
+    oss_link.setOpenExternalLinks(True)
+    row.addWidget(oss_link)
     row.addStretch(1)
     close_btn = QPushButton("Close")
     close_btn.setObjectName("primaryBtn")

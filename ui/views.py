@@ -1043,6 +1043,47 @@ def build_settings_workspace(win: Any) -> QWidget:
     pr_lay.addWidget(pr_note)
     adv_lay.addWidget(privacy_box)
 
+    from PyQt6.QtCore import QUrl
+    from PyQt6.QtGui import QDesktopServices
+    from ui.help_guide import (
+        GITHUB_ISSUES_URL,
+        GITHUB_LICENSE_URL,
+        GITHUB_REPO_URL,
+        show_third_party_notices_dialog,
+    )
+
+    opensource_box = QGroupBox("Open Source && About TubeDesk")
+    os_lay = QVBoxLayout(opensource_box)
+    win.lbl_open_source_title = QLabel(f"TubeDesk v{APP_VERSION} — Open-Source Software (MIT License)")
+    win.lbl_open_source_title.setStyleSheet("font-weight: 600;")
+    os_lay.addWidget(win.lbl_open_source_title)
+    os_note = QLabel(
+        "Inspect the source code, verify releases, report issues, or contribute on GitHub."
+    )
+    os_note.setObjectName("statusLabel")
+    os_note.setWordWrap(True)
+    os_lay.addWidget(os_note)
+
+    os_btn_row = QHBoxLayout()
+    win.btn_os_github = QPushButton("View Source on GitHub")
+    win.btn_os_github.setObjectName("actionBtn")
+    win.btn_os_github.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GITHUB_REPO_URL)))
+    win.btn_os_license = QPushButton("MIT License")
+    win.btn_os_license.setObjectName("ghostBtn")
+    win.btn_os_license.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GITHUB_LICENSE_URL)))
+    win.btn_os_contribute = QPushButton("Contribute / Issues")
+    win.btn_os_contribute.setObjectName("ghostBtn")
+    win.btn_os_contribute.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GITHUB_ISSUES_URL)))
+    win.btn_os_notices = QPushButton("Third-Party Notices")
+    win.btn_os_notices.setObjectName("ghostBtn")
+    win.btn_os_notices.clicked.connect(lambda: show_third_party_notices_dialog(win))
+    for btn in (win.btn_os_github, win.btn_os_license, win.btn_os_contribute, win.btn_os_notices):
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        os_btn_row.addWidget(btn)
+    os_btn_row.addStretch(1)
+    os_lay.addLayout(os_btn_row)
+    adv_lay.addWidget(opensource_box)
+
     adv_lay.addStretch(1)
     tab_adv_scroll.setWidget(tab_adv_inner)
     win.settings_tabs.addTab(tab_adv_scroll, "Advanced")
