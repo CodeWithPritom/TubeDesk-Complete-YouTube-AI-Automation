@@ -612,12 +612,17 @@ class TubeDeskCloudClient:
     ):
         settings = load_user_settings()
         self.api_key = (api_key if api_key is not None else settings.get("tubedesk_api_key") or "").strip()
-        self.base_url = (
+        raw_base = (
             base_url
             or settings.get("tubedesk_cloud_url")
             or TUBEDESK_CLOUD_URL
             or "https://tubedesk-cloud.vercel.app"
         ).rstrip("/")
+        from core.net_guard import is_safe_browser_url
+
+        if not is_safe_browser_url(raw_base):
+            raise ValueError("TubeDesk Cloud URL must use https:// (or http://127.0.0.1 / localhost in dev).")
+        self.base_url = raw_base
         self.timeout = timeout
         self._last_status: Optional[Dict[str, Any]] = None
         self._last_credits_charged: Optional[int] = None
@@ -675,7 +680,7 @@ class TubeDeskCloudClient:
         urls = self._candidate_urls(suffix)
         req_kwargs = self._prepare_request_kwargs(kwargs)
         last_resp: Optional[httpx.Response] = None
-        with httpx.Client(timeout=timeout or self.timeout) as client:
+        with httpx.Client(timeout=timeout or self.timeout, follow_redirects=False) as client:
             for i, url in enumerate(urls):
                 resp = client.request(method, url, **req_kwargs)
                 last_resp = resp

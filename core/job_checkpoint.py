@@ -41,8 +41,13 @@ def compute_video_fingerprint(video_path: str) -> Dict[str, Any]:
 
 
 def _safe_stem(name: str) -> str:
+    from core.path_guard import is_windows_reserved_name
+
     clean = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name).stem).strip("._")
-    return (clean or "video")[:80]
+    clean = (clean or "video")[:80]
+    if is_windows_reserved_name(clean):
+        clean = f"video_{clean}"[:80]
+    return clean
 
 
 def checkpoint_path_for_video(video_path: str) -> Path:

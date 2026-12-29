@@ -68,13 +68,18 @@ def sanitize_filename(title: str, max_length: int = 120) -> str:
     Sanitizes a string to make it safe for Windows / NTFS / POSIX file systems.
     Normalizes tricky Unicode dashes/quotes to clean ASCII and removes: < > : " / \ | ? *
     """
+    from core.path_guard import is_windows_reserved_name
+
     clean = str(title or "").translate(_UNICODE_DASH_TRANS)
-    clean = re.sub(r'[<>:"/\\|?*]', '', clean)
+    clean = re.sub(r'[\x00-\x1f<>:"/\\|?*]', '', clean)
     clean = re.sub(r'\s+', ' ', clean).strip()
     clean = clean.strip('. ')
     
     if not clean:
         clean = "Untitled_Video"
+
+    if is_windows_reserved_name(clean):
+        clean = f"Video_{clean}"
 
     if len(clean) > max_length:
         clean = clean[:max_length].rsplit(' ', 1)[0].strip()
@@ -108,8 +113,10 @@ def organize_video_bundle(
     parent_dir = orig_file.parent
     extension = orig_file.suffix
 
-    # Create dedicated subfolder for this video
-    bundle_dir = parent_dir / sanitized_title
+    from core.path_guard import safe_child
+
+    # Create dedicated subfolder for this video (guaranteed inside parent_dir)
+    bundle_dir = safe_child(parent_dir, sanitized_title)
     bundle_dir.mkdir(parents=True, exist_ok=True)
 
     # Destination video path inside bundle folder

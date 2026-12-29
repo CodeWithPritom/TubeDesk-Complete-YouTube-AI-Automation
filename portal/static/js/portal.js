@@ -163,7 +163,27 @@ function esc(s) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeImgUrl(url) {
+  const value = String(url || "").trim();
+  if (!value) return "";
+  if (value.startsWith("/") && !value.startsWith("//")) return value;
+  try {
+    const parsed = new URL(value, window.location.origin);
+    if (parsed.protocol === "https:") return parsed.href;
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")
+    ) {
+      return parsed.href;
+    }
+  } catch {
+    return "";
+  }
+  return "";
 }
 
 function copyText(text, label) {
@@ -186,6 +206,66 @@ function scoreBadgeHtml(score) {
 }
 
 function initActions() {
+  document.addEventListener(
+    "error",
+    (e) => {
+      const target = e.target;
+      if (target && target.tagName === "IMG" && target.hasAttribute("data-hide-on-error")) {
+        target.style.display = "none";
+      }
+    },
+    true,
+  );
+
+  document.addEventListener("click", (e) => {
+    const el = e.target?.closest?.("[data-action]");
+    if (!el) return;
+    const action = el.getAttribute("data-action");
+    if (el.hasAttribute("data-stop-prop")) {
+      e.stopPropagation();
+    }
+    switch (action) {
+      case "copy-text":
+        copyText(el.dataset.copy || "", el.dataset.label || "");
+        break;
+      case "copy-el": {
+        const target = el.dataset.target ? document.getElementById(el.dataset.target) : null;
+        if (target) copyText(target.value ?? target.textContent ?? "", el.dataset.label || "");
+        break;
+      }
+      case "open-audit":
+        openAuditDrawerById(el.dataset.videoId || "");
+        break;
+      case "run-ai-fix":
+        runAiFixVideo();
+        break;
+      case "steal-outlier":
+        stealOutlierFormat(Number(el.dataset.idx));
+        break;
+      case "hide-el": {
+        const target = el.dataset.target ? document.getElementById(el.dataset.target) : null;
+        if (target) target.hidden = true;
+        break;
+      }
+      case "save-idea":
+        saveIdeaDirect(
+          el.dataset.title || "",
+          el.dataset.source || "ideas",
+          el.dataset.hook || "",
+          el.dataset.category || "",
+        );
+        break;
+      case "prepare-script":
+        prepareScriptPrompt(el.dataset.title || "");
+        break;
+      case "delete-saved-idea":
+        deleteSavedIdea(el.dataset.id || "");
+        break;
+      default:
+        break;
+    }
+  });
+
   const bind = (id, fn) => {
     const el = document.getElementById(id);
     if (el) el.addEventListener("click", fn);
@@ -427,7 +507,7 @@ function setAvatarWithFallback(imgEl, url, channelName, sizeClass) {
     imgEl.hidden = true;
     mono.hidden = false;
   };
-  const cleanUrl = String(url || "").trim();
+  const cleanUrl = safeImgUrl(url);
   if (!cleanUrl) {
     showMono();
     return;
@@ -578,7 +658,7 @@ function paintHero(channel) {
   const tags = document.getElementById("hero-tags");
   if (tags) {
     const raw = parseKeywordsSafe(channel).slice(0, 10);
-    tags.innerHTML = raw.map((t) => `<span class="tag" onclick="copyText('${esc(t)}','Tag')">#${esc(t)}</span>`).join("");
+    tags.innerHTML = raw.map((t) => `<span class="tag" data-action="copy-text" data-copy="${esc(t)}" data-label="Tag">#${esc(t)}</span>`).join("");
   }
 }
 
@@ -633,8 +713,8 @@ function renderAnalytics(summary) {
       ovOut.innerHTML = '<div class="empty-state">No ≥2.0x outlier videos detected in this sample yet.</div>';
     } else {
       ovOut.innerHTML = outs.slice(0, 4).map((v) => `
-        <div class="list-item clickable" onclick="openAuditDrawerById('${esc(v.id)}')">
-          <img src="${esc(v.thumbnail || "")}" referrerpolicy="no-referrer" alt="" onerror="this.style.display='none'">
+        <div class="list-item clickable" data-action="open-audit" data-video-id="${esc(v.id)}">
+          <img src="${esc(safeImgUrl(v.thumbnail))}" referrerpolicy="no-referrer" alt="" data-hide-on-error="1">
           <div class="meta">
             <div class="title" title="${esc(v.title)}">${esc(v.title)}</div>
             <div class="sub">${fmt(v.view_count)} views · ${esc(v.age_label || "")} · ${scoreBadgeHtml(v.audit?.score)}</div>
@@ -706,7 +786,7 @@ function renderAnalytics(summary) {
   if (tags) {
     tags.innerHTML = summary.top_tags?.length
       ? summary.top_tags.map((t) =>
-          `<span class="tag" onclick="copyText('${esc(t.tag)}','Keyword')">#${esc(t.tag)} (${t.frequency})</span>`
+          `<span class="tag" data-action="copy-text" data-copy="${esc(t.tag)}" data-label="Keyword">#${esc(t.tag)} (${t.frequency})</span>`
         ).join("")
       : '<p class="muted">No tags indexed yet.</p>';
   }
@@ -720,9 +800,9 @@ function renderVideoList(containerId, videos, ranked) {
     return;
   }
   el.innerHTML = videos.map((v, idx) => `
-    <div class="list-item clickable" onclick="openAuditDrawerById('${esc(v.id)}')">
+    <div class="list-item clickable" data-action="open-audit" data-video-id="${esc(v.id)}">
       <span class="rank">${ranked ? idx + 1 : "!"}</span>
-      <img src="${esc(v.thumbnail || "")}" referrerpolicy="no-referrer" alt="" onerror="this.style.display='none'">
+      <img src="${esc(safeImgUrl(v.thumbnail))}" referrerpolicy="no-referrer" alt="" data-hide-on-error="1">
       <div class="meta">
         <div class="title" title="${esc(v.title)}">${esc(v.title)}</div>
         <div class="sub">${fmt(v.view_count)} views · ${v.engagement_rate || 0}% eng ${outlierBadgeHtml(v.outlier_multiplier)}</div>
@@ -740,10 +820,10 @@ function renderAuditTable(videos) {
     return;
   }
   tbody.innerHTML = videos.map((v) => `
-    <tr onclick="openAuditDrawerById('${esc(v.id)}')">
+    <tr data-action="open-audit" data-video-id="${esc(v.id)}">
       <td>
         <div class="tbl-video-cell">
-          <img src="${esc(v.thumbnail || "")}" referrerpolicy="no-referrer" alt="" onerror="this.style.display='none'">
+          <img src="${esc(safeImgUrl(v.thumbnail))}" referrerpolicy="no-referrer" alt="" data-hide-on-error="1">
           <div>
             <div class="tbl-video-title">${esc(v.title)}</div>
             <div class="muted" style="font-size:11px;">${esc(v.duration || "")} · ${esc(v.age_label || "")}</div>
@@ -755,7 +835,7 @@ function renderAuditTable(videos) {
       <td>${v.engagement_rate || 0}%</td>
       <td>${v.comment_rate || 0}%</td>
       <td>${scoreBadgeHtml(v.audit?.score)}</td>
-      <td><button class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); openAuditDrawerById('${esc(v.id)}')">Audit</button></td>
+      <td><button class="btn btn-ghost btn-sm" data-action="open-audit" data-stop-prop="1" data-video-id="${esc(v.id)}">Audit</button></td>
     </tr>
   `).join("");
 }
@@ -770,9 +850,9 @@ function renderVideos(videos) {
     return;
   }
   container.innerHTML = videos.map((v) => `
-    <article class="video-card clickable ${v.is_outlier ? "is-outlier" : ""}" onclick="openAuditDrawerById('${esc(v.id)}')">
+    <article class="video-card clickable ${v.is_outlier ? "is-outlier" : ""}" data-action="open-audit" data-video-id="${esc(v.id)}">
       <div class="video-thumb-wrap">
-        <img class="video-thumb" src="${esc(v.thumbnail || "")}" referrerpolicy="no-referrer" alt="" loading="lazy" onerror="this.style.display='none'">
+        <img class="video-thumb" src="${esc(safeImgUrl(v.thumbnail))}" referrerpolicy="no-referrer" alt="" loading="lazy" data-hide-on-error="1">
         ${v.outlier_multiplier >= 1.25 ? `<span class="thumb-badge-tl">${Number(v.outlier_multiplier).toFixed(1)}x</span>` : ""}
         ${v.audit ? `<span class="thumb-badge-tr">${v.audit.score}/100</span>` : ""}
         <span class="video-duration">${esc(v.duration || "")}</span>
@@ -817,7 +897,7 @@ function openAuditDrawer(video) {
       <span class="muted">${fmt(video.view_count)} views · ${fmt(video.like_count)} likes · ${fmt(video.comment_count)} comments</span>
       ${video.views_per_hour ? `<span class="tag">${fmt(video.views_per_hour)} VPH</span>` : ""}
     </div>
-    <button id="btn-drawer-ai-fix" class="btn btn-primary" onclick="runAiFixVideo()">
+    <button id="btn-drawer-ai-fix" class="btn btn-primary" data-action="run-ai-fix">
       ✨ AI Fix Title, Description &amp; Tags <span class="cost-pill">${esc(costLbl)}</span>
     </button>
     <div id="drawer-ai-fix-output" hidden></div>
@@ -886,18 +966,18 @@ async function runAiFixVideo() {
           <div style="margin-bottom:0.65rem;">
             <div class="muted" style="font-size:11px;">NEW TITLE</div>
             <div style="font-weight:700;margin:0.2rem 0;">${esc(fix.title)}</div>
-            <button class="btn btn-ghost btn-sm" onclick="copyText('${esc(fix.title).replace(/'/g, "\\'")}','Title')">Copy title</button>
+            <button class="btn btn-ghost btn-sm" data-action="copy-text" data-copy="${esc(fix.title)}" data-label="Title">Copy title</button>
           </div>
           <div style="margin-bottom:0.65rem;">
             <div class="muted" style="font-size:11px;">DESCRIPTION</div>
             <pre class="code-block" style="max-height:170px;">${esc(fix.description)}</pre>
-            <button class="btn btn-ghost btn-sm" style="margin-top:0.35rem;" onclick="copyText(document.getElementById('drawer-fix-desc').value,'Description')">Copy description</button>
+            <button class="btn btn-ghost btn-sm" style="margin-top:0.35rem;" data-action="copy-el" data-target="drawer-fix-desc" data-label="Description">Copy description</button>
             <textarea id="drawer-fix-desc" hidden>${esc(fix.description)}</textarea>
           </div>
           <div style="margin-bottom:0.65rem;">
             <div class="muted" style="font-size:11px;">TAGS</div>
             <div class="tag-row">${(fix.tags || []).map((t) => `<span class="tag">#${esc(t)}</span>`).join("")}</div>
-            <button class="btn btn-ghost btn-sm" style="margin-top:0.35rem;" onclick="copyText('${esc(tagsStr).replace(/'/g, "\\'")}','Tags')">Copy all tags</button>
+            <button class="btn btn-ghost btn-sm" style="margin-top:0.35rem;" data-action="copy-text" data-copy="${esc(tagsStr)}" data-label="Tags">Copy all tags</button>
           </div>
           ${fix.thumbnail_concept ? `<div class="muted" style="font-size:12px;"><strong>Thumbnail visual:</strong> ${esc(fix.thumbnail_concept)}</div>` : ""}
         </div>`;
@@ -961,7 +1041,7 @@ async function runCompetitorSpy() {
     grid.innerHTML = sorted.map((v, idx) => `
       <article class="video-card ${v.is_outlier ? "is-outlier" : ""}">
         <div class="video-thumb-wrap">
-          <img class="video-thumb" src="${esc(v.thumbnail || "")}" referrerpolicy="no-referrer" alt="" loading="lazy" onerror="this.style.display='none'">
+          <img class="video-thumb" src="${esc(safeImgUrl(v.thumbnail))}" referrerpolicy="no-referrer" alt="" loading="lazy" data-hide-on-error="1">
           ${v.outlier_multiplier ? `<span class="thumb-badge-tl">${Number(v.outlier_multiplier).toFixed(1)}x</span>` : ""}
           <span class="video-duration">${esc(v.duration || "")}</span>
         </div>
@@ -972,7 +1052,7 @@ async function runCompetitorSpy() {
             <span>${esc(v.age_label || "")}</span>
             ${v.is_outlier ? '<span class="outlier-pill outlier-viral">OUTLIER</span>' : ""}
           </div>
-          <button class="btn btn-primary btn-sm" style="width:100%;margin-top:0.55rem;" onclick="stealOutlierFormat(${idx})">
+          <button class="btn btn-primary btn-sm" style="width:100%;margin-top:0.55rem;" data-action="steal-outlier" data-idx="${idx}">
             Steal format for my channel${esc(costLbl)}
           </button>
         </div>
@@ -1023,7 +1103,7 @@ async function stealOutlierFormat(idx) {
       panel.innerHTML = `
         <div class="section-head" style="margin-top:0;">
           <h3>Original Format Adaptation (Inspired by ${Number(v.outlier_multiplier || 0).toFixed(1)}x Outlier)</h3>
-          <button class="btn btn-ghost btn-sm" onclick="document.getElementById('adapted-outlier-panel').hidden=true">Close</button>
+          <button class="btn btn-ghost btn-sm" data-action="hide-el" data-target="adapted-outlier-panel">Close</button>
         </div>
         <p><strong>Your original angle:</strong> ${esc(ad.original_angle)}</p>
         <p class="muted" style="margin-top:0.35rem;"><strong>Why the format works:</strong> ${esc(ad.why_format_works)}</p>
@@ -1031,8 +1111,8 @@ async function stealOutlierFormat(idx) {
           ${(ad.title_options || []).map((t) => `
             <div class="list-item">
               <div class="meta"><div class="title">${esc(t)}</div></div>
-              <button class="btn btn-ghost btn-sm" onclick="saveIdeaDirect('${encodeURIComponent(t)}','competitor_spy','${encodeURIComponent(ad.opening_hook_10s || "")}')">Save</button>
-              <button class="btn btn-primary btn-sm" onclick="prepareScriptPrompt('${encodeURIComponent(t)}')">Script</button>
+              <button class="btn btn-ghost btn-sm" data-action="save-idea" data-title="${esc(t)}" data-source="competitor_spy" data-hook="${esc(ad.opening_hook_10s || "")}" data-category="">Save</button>
+              <button class="btn btn-primary btn-sm" data-action="prepare-script" data-title="${esc(t)}">Script</button>
             </div>
           `).join("")}
         </div>
@@ -1247,9 +1327,9 @@ async function runTitleLab() {
                 <div class="title" style="white-space:normal;margin-top:0.25rem;">${esc(v.title)}</div>
                 <div class="sub">${esc(v.predicted_ctr_strength || "")} ${v.weakness_watchout ? `· Watch: ${esc(v.weakness_watchout)}` : ""}</div>
               </div>
-              <button class="btn btn-ghost btn-sm" onclick="copyText('${esc(v.title).replace(/'/g, "\\'")}','Title')">Copy</button>
-              <button class="btn btn-ghost btn-sm" onclick="saveIdeaDirect('${encodeURIComponent(v.title)}','title_lab','${encodeURIComponent(tl.opening_hook_10s || "")}')">Save</button>
-              <button class="btn btn-primary btn-sm" onclick="prepareScriptPrompt('${encodeURIComponent(v.title)}')">Script</button>
+              <button class="btn btn-ghost btn-sm" data-action="copy-text" data-copy="${esc(v.title)}" data-label="Title">Copy</button>
+              <button class="btn btn-ghost btn-sm" data-action="save-idea" data-title="${esc(v.title)}" data-source="title_lab" data-hook="${esc(tl.opening_hook_10s || "")}" data-category="">Save</button>
+              <button class="btn btn-primary btn-sm" data-action="prepare-script" data-title="${esc(v.title)}">Script</button>
             </div>
           `).join("")}
         </div>
@@ -1336,24 +1416,24 @@ function renderAutonomousResearch(data) {
         <p style="margin-top:0.45rem;">${esc(v.hook || "")}</p>
         <p class="muted" style="margin-top:0.35rem;">${esc(v.why_it_will_perform || "")}</p>
         <div class="btn-row">
-          <button class="btn btn-ghost btn-sm" onclick="saveIdeaDirect('${encodeURIComponent(v.title || "")}','ideas','${encodeURIComponent(v.hook || "")}','${encodeURIComponent(v.category || "")}')">Save idea</button>
-          <button class="btn btn-primary btn-sm" onclick="prepareScriptPrompt('${encodeURIComponent(v.title || "")}')">Write script</button>
+          <button class="btn btn-ghost btn-sm" data-action="save-idea" data-title="${esc(v.title || "")}" data-source="ideas" data-hook="${esc(v.hook || "")}" data-category="${esc(v.category || "")}">Save idea</button>
+          <button class="btn btn-primary btn-sm" data-action="prepare-script" data-title="${esc(v.title || "")}">Write script</button>
         </div>
       </article>
     `).join("") || '<div class="empty-state">No ideas returned</div>';
   }
 }
 
-async function saveIdeaDirect(encTitle, source, encHook, encCat) {
+async function saveIdeaDirect(title, source, hook, category) {
   try {
     const res = await fetch("/api/ideas/saved", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        title: decodeURIComponent(encTitle || ""),
-        source: source || "ideas",
-        hook: decodeURIComponent(encHook || ""),
-        category: decodeURIComponent(encCat || ""),
+        title: String(title || ""),
+        source: String(source || "ideas"),
+        hook: String(hook || ""),
+        category: String(category || ""),
       }),
     });
     const data = await res.json();
@@ -1387,8 +1467,8 @@ async function loadSavedIdeas() {
           <div class="title">${esc(item.title)}</div>
           <div class="sub">${esc(item.category || item.source || "Saved")} ${item.hook ? `· ${esc(item.hook).slice(0, 90)}` : ""}</div>
         </div>
-        <button class="btn btn-primary btn-sm" onclick="prepareScriptPrompt('${encodeURIComponent(item.title)}')">Script</button>
-        <button class="btn btn-danger btn-sm" onclick="deleteSavedIdea('${esc(item.id)}')">Delete</button>
+        <button class="btn btn-primary btn-sm" data-action="prepare-script" data-title="${esc(item.title)}">Script</button>
+        <button class="btn btn-danger btn-sm" data-action="delete-saved-idea" data-id="${esc(item.id)}">Delete</button>
       </div>
     `).join("");
   } catch (err) {
@@ -1405,10 +1485,9 @@ async function deleteSavedIdea(id) {
   }
 }
 
-function prepareScriptPrompt(encodedTitle) {
-  const title = decodeURIComponent(encodedTitle || "");
+function prepareScriptPrompt(title) {
   const input = document.getElementById("script-topic-input");
-  if (input) input.value = title;
+  if (input) input.value = String(title || "");
   switchTab("tab-scripts");
 }
 
@@ -1583,7 +1662,7 @@ async function generateThumbnail() {
       body: JSON.stringify({ title: prompt, prompt }),
     });
     const data = await res.json();
-    if (data.success && data.preview_url) {
+    if (data.success && data.preview_url && String(data.preview_url).startsWith("/api/thumbnails/preview/")) {
       updateLiveCredits(data.credits_remaining);
       const box = document.getElementById("thumb-preview-box");
       const img = document.getElementById("thumb-preview-img");

@@ -4052,8 +4052,9 @@ class DesktopMainWindow(QMainWindow):
             self.btn_toggle_vidstudio_key.setText("Show")
 
     def _open_vidstudio_trial(self):
-        import webbrowser
-        webbrowser.open(TUBEDESK_TRIAL_URL or "https://tubedesk-cloud.vercel.app/auth")
+        from core.net_guard import safe_open_url
+
+        safe_open_url(TUBEDESK_TRIAL_URL or "https://tubedesk-cloud.vercel.app/auth")
 
     def _verify_vidstudio_key(self):
         self._persist_execution_settings()
@@ -4398,7 +4399,9 @@ class DesktopMainWindow(QMainWindow):
                 if hasattr(self, "_log"):
                     self._log(f"Error launching AI Portal server: {e}", "error")
 
-        webbrowser.open(url)
+        from core.net_guard import safe_open_url
+
+        safe_open_url(url)
 
     def changeEvent(self, event):
         """Reload Channel DNA & channel chip if modified externally (e.g. via Insights Portal)."""

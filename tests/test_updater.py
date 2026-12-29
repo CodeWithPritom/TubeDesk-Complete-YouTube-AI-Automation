@@ -180,19 +180,19 @@ class UpdaterUnitTests(unittest.TestCase):
             try:
                 with self.assertRaises(UpdateSecurityError):
                     download_and_verify_installer(
-                        UpdateInfo(version="0.7.2", download_url=OFFICIAL_EXE_URL),
+                        UpdateInfo(version="0.7.2", download_url=OFFICIAL_EXE_URL, sha256=FAKE_PE_SHA256),
                         dest_dir=Path(tmp),
                         client=bad_redir,
                     )
                 with self.assertRaises(UpdateSecurityError):
                     download_and_verify_installer(
-                        UpdateInfo(version="0.7.2", download_url=OFFICIAL_EXE_URL),
+                        UpdateInfo(version="0.7.2", download_url=OFFICIAL_EXE_URL, sha256=FAKE_PE_SHA256),
                         dest_dir=Path(tmp),
                         client=html_client,
                     )
                 with self.assertRaises(UpdateSecurityError):
                     download_and_verify_installer(
-                        UpdateInfo(version="0.7.2", download_url=OFFICIAL_EXE_URL),
+                        UpdateInfo(version="0.7.2", download_url=OFFICIAL_EXE_URL, sha256=FAKE_PE_SHA256),
                         dest_dir=Path(tmp),
                         max_bytes=100,
                         client=big_client,
@@ -201,7 +201,7 @@ class UpdaterUnitTests(unittest.TestCase):
                 ev.set()
                 with self.assertRaises(UpdateCancelledError):
                     download_and_verify_installer(
-                        UpdateInfo(version="0.7.2", download_url=OFFICIAL_EXE_URL),
+                        UpdateInfo(version="0.7.2", download_url=OFFICIAL_EXE_URL, sha256=FAKE_PE_SHA256),
                         dest_dir=Path(tmp),
                         cancel_event=ev,
                         client=big_client,
@@ -210,6 +210,27 @@ class UpdaterUnitTests(unittest.TestCase):
                 bad_redir.close()
                 html_client.close()
                 big_client.close()
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_download_fails_closed_when_sha256_missing(self) -> None:
+        called = {"count": 0}
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            called["count"] += 1
+            return httpx.Response(200, content=FAKE_PE_BYTES)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
+            try:
+                with self.assertRaises(UpdateSecurityError):
+                    download_and_verify_installer(
+                        UpdateInfo(version="0.7.2", download_url=OFFICIAL_EXE_URL, sha256=""),
+                        dest_dir=Path(tmp),
+                        client=client,
+                    )
+            finally:
+                client.close()
+            self.assertEqual(called["count"], 0)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_check_for_update_cloud_enrich_fallback_and_skip(self) -> None:

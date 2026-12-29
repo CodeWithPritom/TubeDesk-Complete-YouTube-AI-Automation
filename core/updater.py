@@ -12,6 +12,7 @@ auto-relaunch.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import os
 import re
 import subprocess
@@ -471,15 +472,22 @@ def download_and_verify_installer(
     cancel_event: Optional[threading.Event] = None,
     max_bytes: int = MAX_INSTALLER_BYTES,
     timeout: float = DOWNLOAD_TIMEOUT_SECONDS,
+    require_sha256: bool = True,
     client: Optional[httpx.Client] = None,
 ) -> Path:
     """
     Download installer from allowlisted GitHub URL, verify size, PE header,
-    and SHA-256 digest (if provided). Always deletes temp artifacts on failure.
+    and mandatory SHA-256 digest. Always deletes temp artifacts on failure.
     """
     if not is_allowed_update_url(update.download_url):
         raise UpdateSecurityError(
             "Update download blocked: URL is not from the official TubeDesk GitHub release."
+        )
+
+    expected_sha = _valid_sha256(update.sha256)
+    if require_sha256 and not expected_sha:
+        raise UpdateSecurityError(
+            "Update is missing a verified SHA-256 checksum. Download refused for your safety."
         )
 
     target_dir = Path(dest_dir) if dest_dir is not None else get_updates_temp_dir()
@@ -488,7 +496,6 @@ def download_and_verify_installer(
     part_path = target_dir / f"{final_path.name}.part"
     _safe_unlink(part_path)
 
-    expected_sha = _valid_sha256(update.sha256)
     own_client = client is None
     http = client if client is not None else httpx.Client(follow_redirects=False)
 
@@ -575,7 +582,7 @@ def download_and_verify_installer(
                     )
 
                 actual_sha = hasher.hexdigest().upper()
-                if expected_sha and actual_sha != expected_sha:
+                if expected_sha and not hmac.compare_digest(actual_sha, expected_sha):
                     raise UpdateSecurityError(
                         "Installer checksum verification failed (SHA-256 mismatch). "
                         "The downloaded file was deleted for your safety."
@@ -595,9 +602,19 @@ def download_and_verify_installer(
 
 def launch_installer(installer_path: Path) -> subprocess.Popen:
     """Launch the verified Inno Setup installer silently and detached with auto-relaunch."""
-    path = Path(installer_path).resolve()
+    raw_path = Path(installer_path)
+    if raw_path.is_symlink():
+        raise UpdateSecurityError("Refusing to launch symlink installer.")
+    path = raw_path.resolve()
     if not path.is_file() or path.suffix.lower() != ".exe":
         raise UpdateSecurityError("Installer executable not found or invalid.")
+    try:
+        with path.open("rb") as fh:
+            magic = fh.read(2)
+    except OSError as exc:
+        raise UpdateSecurityError("Installer executable could not be read.") from exc
+    if magic != b"MZ":
+        raise UpdateSecurityError("Installer executable failed PE header validation.")
 
     args = [
         str(path),

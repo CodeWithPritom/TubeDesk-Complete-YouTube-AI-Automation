@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -70,12 +71,26 @@ app = FastAPI(
     version=APP_VERSION,
 )
 
-_LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _ALLOWED_THUMB_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+_SAFE_IDEA_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MAX_PORTAL_BODY_BYTES = 256 * 1024
 
-# CORS middleware (localhost only)
+_PORTAL_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: https://yt3.ggpht.com https://i.ytimg.com https://*.googleusercontent.com; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "object-src 'none'; "
+    "form-action 'self'"
+)
+
+# CORS middleware (localhost only, no credentials)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -85,9 +100,9 @@ app.add_middleware(
         "http://localhost:3000",
     ],
     allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:\d+)?$",
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept", "X-Requested-With"],
 )
 
 PORTAL_DIR = bundle_root() / "portal"
@@ -101,6 +116,42 @@ def _portal_thumbs_dir() -> Path:
     return folder
 
 
+def _is_allowed_local_host(raw_host: str, client_host: str = "") -> bool:
+    """Strict DNS-rebinding guard for the Host header."""
+    value = str(raw_host or "").strip().lower()
+    if not value:
+        return False
+    if any(ch in value for ch in (" ", "\t", "\r", "\n", "@", "/", "\\")) or any(ord(ch) < 32 for ch in value):
+        return False
+    if value.startswith("["):
+        end = value.find("]")
+        if end < 0:
+            return False
+        hostname = value[1:end]
+        rest = value[end + 1:]
+        if rest:
+            if not rest.startswith(":"):
+                return False
+            port_str = rest[1:]
+            if not port_str.isdigit() or not (1 <= int(port_str) <= 65535):
+                return False
+    elif ":" in value:
+        parts = value.split(":")
+        if len(parts) != 2:
+            return False
+        hostname, port_str = parts
+        if not port_str.isdigit() or not (1 <= int(port_str) <= 65535):
+            return False
+    else:
+        hostname = value
+
+    if hostname in _LOCAL_HOSTS:
+        return True
+    if hostname == "testserver" and client_host == "testclient":
+        return True
+    return False
+
+
 def _is_allowed_local_url(raw_url: str) -> bool:
     value = str(raw_url or "").strip()
     if not value or value.lower() == "null":
@@ -108,6 +159,8 @@ def _is_allowed_local_url(raw_url: str) -> bool:
     try:
         parsed = urlparse(value)
     except Exception:
+        return False
+    if parsed.username or parsed.password:
         return False
     return (
         parsed.scheme == "http"
@@ -131,7 +184,7 @@ def _asset_version() -> str:
 async def _local_origin_csrf_guard(request: Request, call_next):
     if request.method.upper() in _MUTATING_METHODS:
         sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
-        if sec_fetch_site == "cross-site":
+        if sec_fetch_site and sec_fetch_site not in {"same-origin", "same-site", "none"}:
             return JSONResponse(
                 status_code=403,
                 content={"success": False, "code": "csrf_blocked", "detail": "Cross-site request blocked."},
@@ -151,6 +204,19 @@ async def _local_origin_csrf_guard(request: Request, call_next):
                 content={"success": False, "code": "csrf_blocked", "detail": "Foreign Referer blocked."},
                 headers={"Cache-Control": "no-store, private, max-age=0"},
             )
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def _dns_rebinding_host_guard(request: Request, call_next):
+    host_hdr = request.headers.get("host") or ""
+    client_host = request.client.host if request.client else ""
+    if not _is_allowed_local_host(host_hdr, client_host=client_host):
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "code": "invalid_host", "detail": "Host header not allowed."},
+            headers={"Cache-Control": "no-store, private, max-age=0"},
+        )
     return await call_next(request)
 
 
@@ -205,10 +271,15 @@ async def _bind_active_channel_workspace(request: Request, call_next):
 
 
 @app.middleware("http")
-async def _no_store_portal_assets(request: Request, call_next):
+async def _security_headers_middleware(request: Request, call_next):
     response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = _PORTAL_CSP
     path = request.url.path
-    if path == "/" or path.startswith("/static/") or path.startswith("/api/"):
+    if path == "/" or path.startswith("/static/") or path.startswith("/api/") or response.status_code >= 400:
         response.headers["Cache-Control"] = "no-store, private, max-age=0"
         response.headers["Pragma"] = "no-cache"
     return response
@@ -627,18 +698,12 @@ def serve_favicon():
 @app.get("/", response_class=HTMLResponse)
 def serve_portal_home(request: Request):
     channel_info = analytics_service.get_channel_info(force_refresh=False)
-    css_path = STATIC_DIR / "css" / "portal.css"
-    try:
-        portal_css = css_path.read_text(encoding="utf-8")
-    except OSError:
-        portal_css = ""
     return templates.TemplateResponse(
         request=request,
         name="index.html",
         context={
             "channel": channel_info or {},
             "asset_v": _asset_version(),
-            "portal_css": portal_css,
         },
         headers={"Cache-Control": "no-store, private, max-age=0"},
     )
@@ -711,7 +776,8 @@ def get_channel_endpoint(force_refresh: bool = False):
 @app.get("/api/videos")
 def get_videos_endpoint(max_results: int = 30, force_refresh: bool = False):
     try:
-        videos = analytics_service.get_channel_videos(max_results=max_results, force_refresh=force_refresh)
+        clamped_max = max(1, min(50, int(max_results or 30)))
+        videos = analytics_service.get_channel_videos(max_results=clamped_max, force_refresh=force_refresh)
         intel = enrich_videos_with_intel(videos)
         return {
             "success": True,
@@ -1048,6 +1114,8 @@ def save_idea_endpoint(payload: SaveIdeaRequest):
 @app.delete("/api/ideas/saved/{idea_id}")
 def delete_saved_idea_endpoint(idea_id: str):
     clean_id = str(idea_id or "").strip()
+    if not _SAFE_IDEA_ID_RE.match(clean_id):
+        raise HTTPException(status_code=400, detail="Invalid idea id.")
     with _SAVED_IDEAS_LOCK:
         items = _load_saved_ideas()
         kept = [item for item in items if str(item.get("id") or "") != clean_id]

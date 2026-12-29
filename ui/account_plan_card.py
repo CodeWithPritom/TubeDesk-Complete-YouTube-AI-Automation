@@ -195,7 +195,7 @@ class AccountPlanCard(QGroupBox):
         self.btn_create_account.setObjectName("ghostBtn")
         self.btn_create_account.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_create_account.clicked.connect(
-            lambda: webbrowser.open(TUBEDESK_TRIAL_URL or "https://tubedesk-cloud.vercel.app/auth?mode=signup")
+            lambda: self._open_url_safe(TUBEDESK_TRIAL_URL or "https://tubedesk-cloud.vercel.app/auth?mode=signup")
         )
         so_btns.addWidget(self.btn_create_account)
         so_btns.addStretch(1)
@@ -389,9 +389,14 @@ class AccountPlanCard(QGroupBox):
         self.signed_out_panel.setVisible(not has_key)
         self.signed_in_panel.setVisible(has_key)
 
+    def _open_url_safe(self, url: str) -> None:
+        from core.net_guard import safe_open_url
+
+        safe_open_url(url)
+
     def _open_upgrade(self) -> None:
         base = (load_user_settings().get("tubedesk_cloud_url") or TUBEDESK_CLOUD_URL or "https://tubedesk-cloud.vercel.app").rstrip("/")
-        webbrowser.open(f"{base}/dashboard")
+        self._open_url_safe(f"{base}/dashboard")
 
     def start_browser_login(self) -> None:
         if self._auth_worker and self._auth_worker.isRunning():

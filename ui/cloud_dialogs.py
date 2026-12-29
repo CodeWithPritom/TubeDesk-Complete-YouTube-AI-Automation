@@ -61,7 +61,9 @@ def show_cloud_api_error(parent: Optional[QWidget], error: Exception) -> None:
         box.addButton("Use Your Own AI Key", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is upgrade_btn:
-            webbrowser.open(upgrade)
+            from core.net_guard import safe_open_url
+
+            safe_open_url(upgrade)
         return
 
     if status == 429 or code == "quota_exceeded":
@@ -74,7 +76,9 @@ def show_cloud_api_error(parent: Optional[QWidget], error: Exception) -> None:
         box.addButton("OK", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is upgrade_btn:
-            webbrowser.open(upgrade)
+            from core.net_guard import safe_open_url
+
+            safe_open_url(upgrade)
         return
 
     if status == 413 or code == "payload_too_large":

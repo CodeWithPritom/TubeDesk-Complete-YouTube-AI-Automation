@@ -250,6 +250,8 @@ class YouTubeAnalytics:
         target_handle = (handle_override if handle_override is not None else self.channel_handle).lstrip("@")
         if not target_handle:
             return disconnected_channel("No channel handle — connect YouTube via OAuth"), []
+        if not re.fullmatch(r"[A-Za-z0-9._\-]{1,60}", target_handle):
+            return disconnected_channel("Invalid channel handle"), []
 
         channel_info = disconnected_channel("Public scrape")
         channel_info.update({
@@ -260,15 +262,26 @@ class YouTubeAnalytics:
             "auth_status": f"Public scrape (@{target_handle})",
         })
         channel_url = f"https://www.youtube.com/@{target_handle}"
+        yt_allowed_hosts = {"youtube.com", "www.youtube.com", "m.youtube.com"}
+        from core.net_guard import download_capped_bytes
 
-        with httpx.Client(headers=headers, timeout=12.0) as client:
-            # 1. Fetch live About page
+        with httpx.Client(headers=headers, timeout=12.0, follow_redirects=False) as client:
+            # 1. Fetch live About page (capped at 5 MB, YouTube hosts only)
             try:
-                r_about = client.get(f"{channel_url}/about")
-                if r_about.status_code == 200:
-                    m_data = re.search(r'var ytInitialData\s*=\s*({[\s\S]*?});</script>', r_about.text)
+                about_bytes = download_capped_bytes(
+                    f"{channel_url}/about",
+                    max_bytes=5 * 1024 * 1024,
+                    timeout=12.0,
+                    allowed_hosts=yt_allowed_hosts,
+                    headers=headers,
+                    resolve_dns=False,
+                    client=client,
+                )
+                about_text = about_bytes.decode("utf-8", errors="replace")
+                if about_text:
+                    m_data = re.search(r'var ytInitialData\s*=\s*({[\s\S]*?});</script>', about_text)
                     if not m_data:
-                        m_data = re.search(r'>window\["ytInitialData"\]\s*=\s*({[\s\S]*?});</script>', r_about.text)
+                        m_data = re.search(r'>window\["ytInitialData"\]\s*=\s*({[\s\S]*?});</script>', about_text)
 
                     if m_data:
                         data = json.loads(m_data.group(1))
@@ -312,12 +325,21 @@ class YouTubeAnalytics:
             except Exception as e:
                 print(f"Live about fetch fallback: {e}")
 
-            # 2. Fetch live authentic videos from Videos page
+            # 2. Fetch live authentic videos from Videos page (capped at 5 MB, YouTube hosts only)
             videos = []
             try:
-                r_vids = client.get(f"{channel_url}/videos")
-                if r_vids.status_code == 200:
-                    m_vids = re.search(r'var ytInitialData\s*=\s*({[\s\S]*?});</script>', r_vids.text)
+                vids_bytes = download_capped_bytes(
+                    f"{channel_url}/videos",
+                    max_bytes=5 * 1024 * 1024,
+                    timeout=12.0,
+                    allowed_hosts=yt_allowed_hosts,
+                    headers=headers,
+                    resolve_dns=False,
+                    client=client,
+                )
+                vids_text = vids_bytes.decode("utf-8", errors="replace")
+                if vids_text:
+                    m_vids = re.search(r'var ytInitialData\s*=\s*({[\s\S]*?});</script>', vids_text)
                     if m_vids:
                         vid_json = json.loads(m_vids.group(1))
                         tabs = vid_json.get("contents", {}).get("twoColumnBrowseResultsRenderer", {}).get("tabs", [])

@@ -257,7 +257,10 @@ def generate_pollinations_thumbnail(
             )
 
             with urllib.request.urlopen(req, timeout=t_sec) as response:
-                image_data = response.read()
+                max_img_bytes = 15 * 1024 * 1024
+                image_data = response.read(max_img_bytes + 1)
+                if len(image_data) > max_img_bytes:
+                    raise ValueError("Downloaded image exceeded 15 MB safety limit.")
                 if len(image_data) > 1500:
                     with open(out_file, "wb") as f:
                         f.write(image_data)
@@ -330,7 +333,9 @@ def generate_fast_api_thumbnail(
             img_url = str(images[0].get("url") or "") if images else ""
             if not img_url:
                 raise RuntimeError("Fal.ai returned no image URL.")
-            img_bytes = httpx.get(img_url, timeout=30.0).content
+            from core.net_guard import download_capped_bytes
+
+            img_bytes = download_capped_bytes(img_url, max_bytes=15 * 1024 * 1024, timeout=30.0)
         elif prov == "openai":
             resp = httpx.post(
                 "https://api.openai.com/v1/images/generations",
@@ -344,7 +349,9 @@ def generate_fast_api_thumbnail(
             if item.get("b64_json"):
                 img_bytes = base64.b64decode(item["b64_json"])
             elif item.get("url"):
-                img_bytes = httpx.get(str(item["url"]), timeout=30.0).content
+                from core.net_guard import download_capped_bytes
+
+                img_bytes = download_capped_bytes(str(item["url"]), max_bytes=15 * 1024 * 1024, timeout=30.0)
             else:
                 raise RuntimeError("OpenAI returned no image data.")
         elif prov == "gemini":

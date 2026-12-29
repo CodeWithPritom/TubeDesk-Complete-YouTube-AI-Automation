@@ -116,7 +116,9 @@ def start_desktop_cloud_login(
         if on_url_ready:
             on_url_ready(auth_url)
         if open_browser:
-            webbrowser.open(auth_url)
+            from core.net_guard import safe_open_url
+
+            safe_open_url(auth_url)
 
         deadline = time.monotonic() + max(2.0, float(timeout_seconds))
         while time.monotonic() < deadline:
