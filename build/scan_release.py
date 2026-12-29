@@ -35,6 +35,10 @@ ALLOWED_EXAMPLE_NAMES = {
     "description_footer.example.txt",
 }
 
+PUBLIC_REPO_URLS = (
+    "https://github.com/CodeWithPritom/tubedesk-Complete-Automation-",
+)
+
 FORBIDDEN_DIR_PARTS = {
     "_vidstudio_cloud",
     "tubedesk-cloud",
@@ -228,8 +232,11 @@ def scan_dist(dist_root: Path, repo_root: Path) -> List[Tuple[str, str]]:
         if SECRET_KEY_RE.search(text) and name not in ALLOWED_EXAMPLE_NAMES:
             findings.append((rel, "secret-looking key pattern"))
             continue
+        needle_text = text
+        for url in PUBLIC_REPO_URLS:
+            needle_text = needle_text.replace(url, "")
         for needle in needles:
-            if needle and needle in text:
+            if needle and needle in needle_text:
                 findings.append((rel, "founder secret or personal string"))
                 break
     return findings
