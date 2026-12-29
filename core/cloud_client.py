@@ -861,6 +861,7 @@ class TubeDeskCloudClient:
         chunk_index: int,
         chunk_count: int,
         offset_seconds: float,
+        prompt: Optional[str] = None,
     ) -> Dict[str, Any]:
         from core.language_support import normalize_language_code
 
@@ -875,6 +876,10 @@ class TubeDeskCloudClient:
             "chunk_count": str(chunk_count),
             "offset_seconds": f"{offset_seconds:.3f}",
         }
+        if prompt:
+            clean_prompt = re.sub(r"[\x00-\x1f\x7f<>]+", " ", str(prompt)).strip()[:220]
+            if clean_prompt:
+                data["prompt"] = clean_prompt
         try:
             files = {"audio": (_ascii_filename(filename, default="audio.opus"), audio_bytes, mime)}
             resp = self._request(
@@ -898,6 +903,7 @@ class TubeDeskCloudClient:
         video_path: str,
         *,
         language: Optional[str] = None,
+        prompt: Optional[str] = None,
         job_title: Optional[str] = None,
         progress_callback: ProgressCb = None,
     ) -> Dict[str, Any]:
@@ -931,6 +937,7 @@ class TubeDeskCloudClient:
                     chunk_index=idx,
                     chunk_count=total,
                     offset_seconds=float(chunk.get("offset_seconds") or 0.0),
+                    prompt=prompt,
                 )
                 parts.append(
                     {
@@ -959,12 +966,13 @@ class TubeDeskCloudClient:
         extra_instructions: Optional[str] = None,
         video_duration_seconds: float = 0,
         job_title: Optional[str] = None,
+        audio_intelligence: Optional[Dict[str, Any]] = None,
         progress_callback: ProgressCb = None,
     ) -> Dict[str, Any]:
         if progress_callback:
             progress_callback(0.4, "Generating SEO via TubeDesk Cloud…")
         title = sanitize_job_title(job_title or filename)
-        body = {
+        body: Dict[str, Any] = {
             "filename": filename,
             "transcript": _plain_cap(transcript, CLOUD_TRANSCRIPT_CAP),
             "channel_memory": _compact_memory(channel_memory),
@@ -973,6 +981,8 @@ class TubeDeskCloudClient:
             "duration_seconds": video_duration_seconds,
             "job_title": title,
         }
+        if isinstance(audio_intelligence, dict) and audio_intelligence:
+            body["audio_intelligence"] = audio_intelligence
         try:
             resp = self._request(
                 "POST",
@@ -1339,6 +1349,8 @@ def _normalize_seo(payload: Dict[str, Any]) -> Dict[str, Any]:
         "tags": payload.get("tags") or "",
         "thumbnail_prompt": payload.get("thumbnail_prompt") or "",
         "category_suggestion": payload.get("category_suggestion") or "Education",
+        "title_variants": payload.get("title_variants") if isinstance(payload.get("title_variants"), list) else [],
+        "viral_clips": payload.get("viral_clips") if isinstance(payload.get("viral_clips"), list) else [],
         "source": "tubedesk_cloud",
         "credits_charged": payload.get("credits_charged"),
         "credits_remaining": payload.get("credits_remaining"),

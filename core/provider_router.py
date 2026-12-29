@@ -48,6 +48,7 @@ def transcribe_for_mode(
     check_cancel: CancelCb = None,
     stream_callback: Optional[Callable] = None,
     transcriber: Optional[VideoTranscriber] = None,
+    job_title: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Optional[VideoTranscriber]]:
     """Returns (transcript_result, local_transcriber_or_None)."""
     from core.language_support import normalize_language_code
@@ -59,7 +60,8 @@ def transcribe_for_mode(
         result = client.transcribe(
             video_path,
             language=norm_lang,
-            job_title=Path(video_path).name,
+            prompt=initial_prompt,
+            job_title=job_title or Path(video_path).name,
             progress_callback=progress_callback,
         )
         return result, None
@@ -97,6 +99,7 @@ def generate_seo_for_mode(
     tubedesk_api_key: str = "",
     cloud_url: Optional[str] = None,
     seo_gen: Optional[SEOGenerator] = None,
+    audio_intelligence: Optional[Dict[str, Any]] = None,
     progress_callback: ProgressCb = None,
 ) -> Tuple[Dict[str, Any], Optional[SEOGenerator]]:
     resolved = resolve_mode(mode)
@@ -116,6 +119,7 @@ def generate_seo_for_mode(
             extra_instructions=extra_instructions,
             video_duration_seconds=video_duration_seconds,
             job_title=filename,
+            audio_intelligence=audio_intelligence,
             progress_callback=progress_callback,
         )
         # Append local footer if configured (same as local SEOGenerator behavior)
@@ -142,6 +146,7 @@ def generate_seo_for_mode(
         video_duration_seconds=video_duration_seconds,
         extra_instructions=extra_instructions,
         language=language,
+        audio_intelligence=audio_intelligence,
     )
     return result, gen
 

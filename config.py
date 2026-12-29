@@ -28,7 +28,7 @@ def _env_first(*names: str, default: str = "") -> str:
 # BASE_DIR remains the writable root so existing call sites stay valid in dev.
 BASE_DIR = USER_DATA_ROOT
 BUNDLE_DIR = BUNDLE_ROOT
-APP_VERSION = _env_first("TUBEDESK_VERSION", "VIDSTUDIO_VERSION", default="0.7.7")
+APP_VERSION = _env_first("TUBEDESK_VERSION", "VIDSTUDIO_VERSION", default="0.8.0")
 MODELS_DIR = BASE_DIR / "data" / "models"
 LOGS_DIR = BASE_DIR / "logs"
 APP_ICON_FILE = BUNDLE_DIR / "assets" / "tubedesk.ico"

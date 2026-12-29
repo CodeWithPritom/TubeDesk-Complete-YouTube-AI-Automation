@@ -4,7 +4,7 @@ import sys
 import gc
 import unicodedata
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Callable
+from typing import List, Dict, Any, Optional, Callable, Tuple
 
 
 def setup_cuda_dlls():
@@ -168,6 +168,103 @@ def is_garbage_segment(text: str, target_language: str = "auto") -> bool:
     return False
 
 
+_PHANTOM_TAIL_PHRASES = (
+    "thank you for watching",
+    "thanks for watching",
+    "please subscribe",
+    "subtitles by",
+    "transcribed by",
+    "amara.org",
+)
+
+
+def _collapse_ngram_loops(text: str) -> str:
+    """Collapse repeating 2-5 word n-gram hallucination loops while preserving natural phrasing."""
+    words = text.split()
+    if len(words) < 6:
+        return text
+    for n in (5, 4, 3, 2):
+        changed = True
+        while changed:
+            changed = False
+            i = 0
+            out: List[str] = []
+            while i < len(words):
+                if i + 3 * n <= len(words):
+                    phrase = [w.lower() for w in words[i : i + n]]
+                    repeats = 1
+                    while (
+                        i + (repeats + 1) * n <= len(words)
+                        and [w.lower() for w in words[i + repeats * n : i + (repeats + 1) * n]] == phrase
+                    ):
+                        repeats += 1
+                    if repeats >= 3:
+                        out.extend(words[i : i + n])
+                        i += repeats * n
+                        changed = True
+                        continue
+                out.append(words[i])
+                i += 1
+            words = out
+    return " ".join(words)
+
+
+def sanitize_transcript_segments(
+    segments: List[Dict[str, Any]],
+    target_language: str = "auto",
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Drop zero-duration phantom segments, collapse repeating n-gram loops, and strip silence-tail hallucinations.
+
+    Preserves exact start/end/timestamp values for all legitimate segments.
+    """
+    if not segments:
+        return [], 0
+    cleaned_list: List[Dict[str, Any]] = []
+    removed = 0
+    total = len(segments)
+    for idx, seg in enumerate(segments):
+        if not isinstance(seg, dict):
+            removed += 1
+            continue
+        start = float(seg.get("start") or 0.0)
+        end = float(seg.get("end") or start)
+        duration = end - start
+        raw_text = str(seg.get("text") or "").strip()
+        if not raw_text or duration <= 0.02:
+            removed += 1
+            continue
+
+        de_looped = _collapse_ngram_loops(clean_transcript_script(raw_text, target_language))
+        if not de_looped or is_garbage_segment(de_looped, target_language):
+            removed += 1
+            continue
+
+        # Drop abnormal repetition bursts (>8.5 words/sec with low lexical diversity)
+        words = de_looped.split()
+        if duration > 0.2 and len(words) >= 6:
+            wps = len(words) / duration
+            uniq_ratio = len({w.lower() for w in words}) / max(1, len(words))
+            if wps > 8.5 and uniq_ratio < 0.45:
+                removed += 1
+                continue
+
+        # Drop classic Whisper phantom tail lines on short isolated end/start segments
+        low = de_looped.lower().strip(" .!,?")
+        if (idx == 0 or idx >= total - 2) and duration <= 3.5 and any(
+            low == ph or low.startswith(ph) for ph in _PHANTOM_TAIL_PHRASES
+        ) and len(words) <= 6:
+            removed += 1
+            continue
+
+        item = dict(seg)
+        item["text"] = de_looped
+        if not item.get("timestamp"):
+            item["timestamp"] = format_timestamp(start)
+        cleaned_list.append(item)
+
+    return cleaned_list, removed
+
+
 def format_timestamp(seconds: float) -> str:
     """Format seconds into HH:MM:SS or MM:SS for YouTube timestamps."""
     hrs = int(seconds // 3600)
@@ -276,24 +373,41 @@ class VideoTranscriber:
         # If language is 'auto' or 'Auto-Detect', pass None for auto detection
         lang_param = None if (language in (None, "auto", "Auto-Detect")) else language
 
-        segments_generator, info = self.model.transcribe(
-            video_path,
+        vad_params = dict(
+            threshold=0.5,
+            min_speech_duration_ms=250,
+            min_silence_duration_ms=500,
+            speech_pad_ms=400,
+        )
+        base_kwargs = dict(
             beam_size=beam_size,
             language=lang_param,
             initial_prompt=initial_prompt,
-            vad_filter=True,
-            vad_parameters=dict(
-                min_silence_duration_ms=800,
-                speech_pad_ms=300,
-                threshold=0.35
-            ),
             condition_on_previous_text=False,          # Prevents loop cascading
             temperature=[0.0, 0.2, 0.4, 0.6, 0.8],     # Official fallback breaks out of repetition traps
             compression_ratio_threshold=2.4,           # Drops repetitive noise
             repetition_penalty=1.1,                    # Penalizes repeating tokens
             no_repeat_ngram_size=3,                    # Prevents 3-gram loops
+            log_prob_threshold=-1.0,
             no_speech_threshold=0.6,                   # Standard silence threshold
         )
+        try:
+            segments_generator, info = self.model.transcribe(
+                video_path,
+                vad_filter=True,
+                vad_parameters=vad_params,
+                **base_kwargs,
+            )
+            vad_used = True
+        except Exception as vad_err:
+            if progress_callback:
+                progress_callback(0.06, f"ℹ️ Silero VAD unavailable ({str(vad_err)[:60]}), continuing without VAD…")
+            segments_generator, info = self.model.transcribe(
+                video_path,
+                vad_filter=False,
+                **base_kwargs,
+            )
+            vad_used = False
 
         total_duration = info.duration if info.duration > 0 else 1.0
         detected_language = info.language
@@ -345,14 +459,17 @@ class VideoTranscriber:
                 current_pct = min(0.95, 0.05 + 0.90 * (segment.end / total_duration))
                 progress_callback(current_pct, f"Transcribing [{formatted_time}]: {clean_seg_text[:40]}...")
 
+        segments_list, extra_removed = sanitize_transcript_segments(segments_list, effective_lang)
+        garbage_count += extra_removed
+
         if garbage_count > 0 and progress_callback:
             progress_callback(0.96, f"🧹 Filtered {garbage_count} hallucinated/garbage segment(s)")
 
         if progress_callback:
             progress_callback(1.0, "Transcription completed successfully!")
 
-        full_text = " ".join(full_text_parts)
-        timestamped_text = "\n".join(timestamped_parts)
+        full_text = " ".join(s["text"] for s in segments_list)
+        timestamped_text = "\n".join(f"[{s['timestamp']}] {s['text']}" for s in segments_list)
 
         return {
             "text": full_text,
@@ -361,6 +478,7 @@ class VideoTranscriber:
             "duration": total_duration,
             "language": detected_language or language or "auto",
             "device_used": self.device,
+            "vad_used": vad_used,
             "garbage_segments_filtered": garbage_count,
         }
 

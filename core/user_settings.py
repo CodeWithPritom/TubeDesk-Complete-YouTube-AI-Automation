@@ -38,6 +38,8 @@ def _defaults() -> Dict[str, Any]:
         "whisper_language": "Auto-Detect",
         "video_language_mode": "auto_dynamic",
         "pin_seo_language_to_dna": False,
+        "deep_audio_analysis": True,
+        "speech_audio_cleanup": True,
         "auto_upload_captions": False,
         "ai_provider": "groq",
         "ai_model": "",
@@ -101,6 +103,18 @@ def load_user_settings() -> Dict[str, Any]:
         "1",
         "true",
         "yes",
+    )
+    raw_daa = data.get("deep_audio_analysis")
+    data["deep_audio_analysis"] = (
+        True
+        if raw_daa is None
+        else (raw_daa is True or str(raw_daa).strip().lower() in ("1", "true", "yes"))
+    )
+    raw_sac = data.get("speech_audio_cleanup")
+    data["speech_audio_cleanup"] = (
+        True
+        if raw_sac is None
+        else (raw_sac is True or str(raw_sac).strip().lower() in ("1", "true", "yes"))
     )
     raw_caps = data.get("auto_upload_captions")
     data["auto_upload_captions"] = raw_caps is True or str(raw_caps).strip().lower() in (
@@ -178,6 +192,8 @@ def save_user_settings(
     whisper_language: str | None = None,
     video_language_mode: str | None = None,
     pin_seo_language_to_dna: bool | None = None,
+    deep_audio_analysis: bool | None = None,
+    speech_audio_cleanup: bool | None = None,
     auto_upload_captions: bool | None = None,
     ai_provider: str | None = None,
     ai_model: str | None = None,
@@ -220,6 +236,10 @@ def save_user_settings(
         data["video_language_mode"] = vlm if vlm in ("auto_dynamic", "override") else "auto_dynamic"
     if pin_seo_language_to_dna is not None:
         data["pin_seo_language_to_dna"] = bool(pin_seo_language_to_dna)
+    if deep_audio_analysis is not None:
+        data["deep_audio_analysis"] = bool(deep_audio_analysis)
+    if speech_audio_cleanup is not None:
+        data["speech_audio_cleanup"] = bool(speech_audio_cleanup)
     if auto_upload_captions is not None:
         data["auto_upload_captions"] = bool(auto_upload_captions)
     if ai_provider is not None:

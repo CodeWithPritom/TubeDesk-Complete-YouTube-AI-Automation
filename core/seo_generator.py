@@ -119,6 +119,7 @@ class SEOGenerator:
         video_duration_seconds: float = 0,
         extra_instructions: Optional[str] = None,
         language: Optional[str] = None,
+        audio_intelligence: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Calls Groq API to generate complete YouTube SEO metadata.
@@ -158,6 +159,37 @@ class SEOGenerator:
         except Exception:
             video_lang_rule = ""
 
+        intel_block = ""
+        if isinstance(audio_intelligence, dict) and audio_intelligence:
+            try:
+                bits = []
+                if audio_intelligence.get("pacing_summary"):
+                    bits.append(f"Pacing: {audio_intelligence['pacing_summary']}")
+                if audio_intelligence.get("avg_wpm"):
+                    bits.append(f"Avg speaking pace: {audio_intelligence['avg_wpm']} WPM")
+                if audio_intelligence.get("audio_health_score") is not None:
+                    bits.append(f"Audio health score: {audio_intelligence['audio_health_score']}/100")
+                if audio_intelligence.get("topic_boundaries"):
+                    tb_str = ", ".join(
+                        f"{tb.get('timestamp')} ({tb.get('title') or 'Topic Shift'})"
+                        for tb in audio_intelligence["topic_boundaries"][:12]
+                        if isinstance(tb, dict)
+                    )
+                    if tb_str:
+                        bits.append(f"Detected topic shifts (silence-snapped): {tb_str}")
+                if audio_intelligence.get("energy_peaks"):
+                    p_str = ", ".join(
+                        f"{p.get('timestamp')} ({p.get('loudness_lufs', '')} LUFS, {p.get('wpm', '')} WPM)"
+                        for p in audio_intelligence["energy_peaks"][:6]
+                        if isinstance(p, dict)
+                    )
+                    if p_str:
+                        bits.append(f"Vocal energy peaks: {p_str}")
+                if bits:
+                    intel_block = "\nAUDIO INTELLIGENCE SIGNALS:\n" + "\n".join(bits) + "\n"
+            except Exception:
+                intel_block = ""
+
         def _build_extra_context() -> str:
             creator_bits = []
             if video_lang_rule:
@@ -176,11 +208,12 @@ class SEOGenerator:
 
 VIDEO FILENAME (PRIMARY TOPIC ANCHOR): {filename}
 VIDEO DURATION: {duration_str}
-
+{intel_block}
 ADDITIONAL CREATOR INSTRUCTIONS:
 {' '.join(creator_bits)}
 
 Match the channel entity, flavour, and index terms in <channel_profile> while respecting this video's detected spoken language for title, tags, and description.
+If VIDEO DURATION is known, never generate chapter timestamps beyond it.
 GENERATE THE JSON RESPONSE STRICTLY FOLLOWING THE SPECIFIED PROFESSIONAL FORMULAS.
 """
 

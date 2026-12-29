@@ -163,6 +163,11 @@ def build_queue_workspace(win: Any) -> QWidget:
     win.btn_shorts_cutter.clicked.connect(win._open_shorts_cutter)
     toolbar_layout.addWidget(win.btn_shorts_cutter)
 
+    win.chk_force_fresh_run = QCheckBox("Fresh re-run")
+    win.chk_force_fresh_run.setToolTip("Bypass saved resumable checkpoints and re-run every stage from scratch")
+    win.chk_force_fresh_run.setChecked(False)
+    toolbar_layout.addWidget(win.chk_force_fresh_run)
+
     toolbar_layout.addStretch()
     win.lbl_queue_count = QLabel("Queue: 0")
     toolbar_layout.addWidget(win.lbl_queue_count)
@@ -402,6 +407,19 @@ def build_seo_workspace(win: Any) -> QWidget:
     inspector_splitter.addWidget(insp_right)
     inspector_splitter.setSizes([560, 440])
     layout.addWidget(inspector_splitter, 1)
+
+    from ui.audio_intelligence_panel import AudioIntelligencePanel
+
+    win.audio_intel_panel = AudioIntelligencePanel(win)
+    win.audio_intel_panel.title_selected.connect(
+        lambda t: win.insp_title.setText(t) if hasattr(win, "insp_title") else None
+    )
+    win.audio_intel_panel.send_clip_to_shorts.connect(
+        lambda s, e, t: win._open_shorts_cutter(clips=[{"start": s, "end": e, "title": t}])
+        if hasattr(win, "_open_shorts_cutter")
+        else None
+    )
+    layout.addWidget(win.audio_intel_panel)
 
     from ui.cloud_skills_widget import CloudSkillsPanel
 
@@ -995,6 +1013,20 @@ def build_settings_workspace(win: Any) -> QWidget:
         lambda checked: win._persist_whisper_settings()
     )
     whisper_layout.addWidget(win.chk_pin_seo_language)
+
+    win.deep_audio_analysis_cb = QCheckBox(
+        "Deep Audio Intelligence && Resumable Checkpoints (0 AI credits)"
+    )
+    win.deep_audio_analysis_cb.setChecked(bool(_settings.get("deep_audio_analysis", True)))
+    win.deep_audio_analysis_cb.toggled.connect(lambda _c: win._persist_whisper_settings())
+    whisper_layout.addWidget(win.deep_audio_analysis_cb)
+
+    win.speech_audio_cleanup_cb = QCheckBox(
+        "Speech Audio Cleanup before Transcription (denoise + normalize)"
+    )
+    win.speech_audio_cleanup_cb.setChecked(bool(_settings.get("speech_audio_cleanup", True)))
+    win.speech_audio_cleanup_cb.toggled.connect(lambda _c: win._persist_whisper_settings())
+    whisper_layout.addWidget(win.speech_audio_cleanup_cb)
 
     whisper_btns = QHBoxLayout()
     win.btn_auto_whisper = QPushButton("Auto-configure for this PC")

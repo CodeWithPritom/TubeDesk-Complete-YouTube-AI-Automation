@@ -141,6 +141,19 @@ Choose the exact balance of privacy, cost, and hardware convenience you want —
 
 ---
 
+## Audio-First Video Intelligence (Zero Installer Bloat)
+
+TubeDesk runs blazingly fast on everyday CPU laptops — even on 2-hour 4K videos and heavy batches — using **only bundled FFmpeg (`-vn`), `faster-whisper` ONNX Silero VAD, NumPy, and Python stdlib** (zero Vision GPU/API required):
+
+- **Adaptive Speech Cleanup (`highpass + afftdn + dynaudnorm`):** Extracts a temporary 16 kHz mono WAV with noise reduction and volume leveling before Whisper runs, then auto-deletes it cleanly.
+- **Channel-DNA Whisper Glossary (`initial_prompt`):** Feeds your channel name, keyword pillars, and cleaned filename terms (`<= 220` chars) into both local `faster-whisper` and TubeDesk Cloud Whisper so technical and niche terms stop getting misspelled.
+- **0-Credit Acoustic Signals & Audio Health Score (`audio_analysis.json`):** Single-pass `-vn` `silencedetect` + `ebur128` scan reports natural pause boundaries, integrated LUFS, True Peak, dead-air %, vocal excitement peaks, and a 0–100 Audio Health Score vs YouTube's `-14 LUFS` target.
+- **Pure-Python TF-IDF Topic Segmentation & Prosody:** Multilingual Unicode sliding-window TF-IDF Cosine Similarity (TextTiling-style) detects topic shifts and snaps them to nearest FFmpeg silence pauses, paired with per-window WPM pacing.
+- **Long-Video Hierarchical Map-Reduce SEO:** Videos `>= 12 min` (or `>= 2,200` words) split strictly along topic + silence boundaries into 6–10 minute chunks, synthesizing **3–5 High-CTR Title Variants**, **silence/topic-snapped YouTube Chapters**, and **Top 3 Audio-Energy Viral Shorts Clips**.
+- **Resumable Batch Queue Checkpoints:** Atomic `pipeline_state.json` stages (`audio_analyze → transcribe → topic_segment → seo_mapreduce → thumbnail → intro_merge → done`) let interrupted runs resume with zero duplicate work.
+
+---
+
 ## Supported Languages & Unsupported-Language Fallback
 
 TubeDesk dynamically detects each video's spoken language by default — so a creator publishing English, Bengali, and Spanish videos on the same channel gets matching captions and SEO automatically.

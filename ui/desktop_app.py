@@ -204,6 +204,8 @@ class ProcessingWorker(QThread):
     cloud_error_signal = pyqtSignal(int, str)
     # Live credit balance updates emitted mid-queue after transcribe/SEO/thumbnail
     credits_updated_signal = pyqtSignal(int)
+    # Granular per-video stage updates for Queue table Status column
+    stage_signal = pyqtSignal(int, str)
 
     def _emit_credits(self, value: Any) -> None:
         if value is None:
@@ -246,6 +248,9 @@ class ProcessingWorker(QThread):
         thumbnail_local_backend: str = "auto",
         video_language_mode: str = "auto_dynamic",
         pin_seo_language_to_dna: bool = False,
+        deep_audio_analysis: bool = True,
+        speech_audio_cleanup: bool = True,
+        force_fresh_run: bool = False,
     ):
         super().__init__()
         self.video_queue = video_queue
@@ -278,6 +283,9 @@ class ProcessingWorker(QThread):
         self.thumbnail_local_backend = thumbnail_local_backend or "auto"
         self.video_language_mode = video_language_mode or "auto_dynamic"
         self.pin_seo_language_to_dna = bool(pin_seo_language_to_dna)
+        self.deep_audio_analysis = bool(deep_audio_analysis)
+        self.speech_audio_cleanup = bool(speech_audio_cleanup)
+        self.force_fresh_run = bool(force_fresh_run)
         self._is_cancelled = False
         self._last_cloud_error: Optional[Exception] = None
 
@@ -344,46 +352,123 @@ class ProcessingWorker(QThread):
                     self.log_signal.emit("⏹️ Processing cancelled by user.", "warning")
                     break
 
+                import gc
+                from core.audio_analyzer import (
+                    analyze_audio,
+                    build_whisper_initial_prompt,
+                    cleanup_temp_audio,
+                    prepare_clean_speech_audio,
+                    segment_audio_topics,
+                )
+                from core.channel_dna import load_channel_dna
+                from core.job_checkpoint import JobCheckpoint
+                from core.long_video_pipeline import run_audio_seo_pipeline
+                from core.transcriber import sanitize_transcript_segments
+
+                checkpoint = JobCheckpoint(video_path)
+                if self.force_fresh_run:
+                    checkpoint.reset()
+
                 t0 = time.time()
                 cloud_mode = self.execution_mode == EXECUTION_MODE_CLOUD
-                if cloud_mode:
-                    self.log_signal.emit("☁️ Transcribing via TubeDesk Cloud (compressed audio upload)…", "info")
-                else:
-                    self.log_signal.emit(
-                        f"🎙️ Transcribing audio ({self.whisper_device.upper()} / {self.whisper_compute_type})...",
-                        "info",
-                    )
+                audio_analysis: Dict[str, Any] = {}
+                topic_analysis: Dict[str, Any] = {}
+                try:
+                    dna_loaded = load_channel_dna()
+                    dna_data = dna_loaded.get("dna") if isinstance(dna_loaded, dict) else {}
+                except Exception:
+                    dna_data = {}
 
-                def _step_progress(pct, msg):
-                    overall_pct = (idx / total_videos) + (pct / total_videos) * 0.5
-                    self.progress_signal.emit(overall_pct, msg)
-                    tag = "[Cloud]" if cloud_mode else "[Whisper]"
-                    self.log_signal.emit(f"{tag} {msg}", "info")
-
-                def _live_stream(seg_idx, start_t, end_t, text):
-                    preview = (text[:45] + "...") if len(text) > 45 else text
-                    self.log_signal.emit(f"└─ Transcribing [{start_t}]: {preview}", "info")
-
-                transcript_result, transcriber = transcribe_for_mode(
-                    mode=self.execution_mode,
-                    video_path=video_path,
-                    whisper_model=self.whisper_model,
-                    whisper_device=self.whisper_device,
-                    whisper_compute_type=self.whisper_compute_type,
-                    language=lang_arg,
-                    initial_prompt=prompt_arg,
-                    tubedesk_api_key=self.tubedesk_api_key,
-                    cloud_url=self.cloud_url,
-                    progress_callback=_step_progress,
-                    check_cancel=lambda: self._is_cancelled,
-                    stream_callback=_live_stream if not cloud_mode else None,
-                    transcriber=transcriber,
+                # Build concise Channel DNA + filename glossary prompt for Whisper (<=220 chars)
+                glossary_prompt = build_whisper_initial_prompt(
+                    file_name,
+                    language=explicit_lang,
+                    channel_dna=dna_data,
                 )
+                if glossary_prompt:
+                    prompt_arg = glossary_prompt
+
+                # 0. Local 0-credit Audio-Only Intelligence Analysis (-vn, resumable)
+                if self.deep_audio_analysis:
+                    if checkpoint.is_stage_done("audio_analyze"):
+                        audio_analysis = checkpoint.get_stage_data("audio_analyze") or {}
+                        self.log_signal.emit("⏭️ [Checkpoint] Reusing completed audio analysis.", "info")
+                    else:
+                        self.stage_signal.emit(orig_idx, "Analyzing audio…")
+                        self.log_signal.emit("🔊 Analyzing silences, loudness & audio health (-vn, 0 AI credits)…", "info")
+                        try:
+                            cp_dir = checkpoint.path.parent / f"{checkpoint.path.stem}_assets"
+                            audio_analysis = analyze_audio(video_path, cp_dir)
+                            checkpoint.mark_stage_done("audio_analyze", audio_analysis)
+                        except Exception as ana_err:
+                            self.log_signal.emit(f"⚠️ Audio analysis notice: {ana_err}. Continuing normally.", "warning")
+                            audio_analysis = {}
+
+                # 1. Speech Cleanup + Transcription (Silero VAD + Glossary Prompt + resumable checkpoint)
+                if checkpoint.is_stage_done("transcribe"):
+                    transcript_result = checkpoint.get_stage_data("transcribe") or {}
+                    self.log_signal.emit("⏭️ [Checkpoint] Reusing completed transcription.", "info")
+                else:
+                    self.stage_signal.emit(orig_idx, "Cleaning & Transcribing (VAD)…")
+                    if cloud_mode:
+                        self.log_signal.emit("☁️ Cleaning speech & transcribing via TubeDesk Cloud…", "info")
+                    else:
+                        self.log_signal.emit(
+                            f"🎙️ Cleaning speech & transcribing ({self.whisper_device.upper()} / {self.whisper_compute_type})...",
+                            "info",
+                        )
+
+                    def _step_progress(pct, msg):
+                        overall_pct = (idx / total_videos) + (pct / total_videos) * 0.5
+                        self.progress_signal.emit(overall_pct, msg)
+                        tag = "[Cloud]" if cloud_mode else "[Whisper]"
+                        self.log_signal.emit(f"{tag} {msg}", "info")
+
+                    def _live_stream(seg_idx, start_t, end_t, text):
+                        preview = (text[:45] + "...") if len(text) > 45 else text
+                        self.log_signal.emit(f"└─ Transcribing [{start_t}]: {preview}", "info")
+
+                    clean_wav_path: Optional[str] = None
+                    try:
+                        transcribe_input = video_path
+                        if self.speech_audio_cleanup:
+                            try:
+                                clean_wav_path = prepare_clean_speech_audio(
+                                    video_path,
+                                    enable_cleanup=True,
+                                )
+                                transcribe_input = clean_wav_path
+                            except Exception as clean_err:
+                                self.log_signal.emit(
+                                    f"⚠️ Speech cleanup skipped ({clean_err}); using original media.",
+                                    "warning",
+                                )
+                                clean_wav_path = None
+                                transcribe_input = video_path
+
+                        transcript_result, transcriber = transcribe_for_mode(
+                            mode=self.execution_mode,
+                            video_path=transcribe_input,
+                            whisper_model=self.whisper_model,
+                            whisper_device=self.whisper_device,
+                            whisper_compute_type=self.whisper_compute_type,
+                            language=lang_arg,
+                            initial_prompt=prompt_arg,
+                            tubedesk_api_key=self.tubedesk_api_key,
+                            cloud_url=self.cloud_url,
+                            progress_callback=_step_progress,
+                            check_cancel=lambda: self._is_cancelled,
+                            stream_callback=_live_stream if not cloud_mode else None,
+                            transcriber=transcriber,
+                            job_title=file_name,
+                        )
+                    finally:
+                        cleanup_temp_audio(clean_wav_path)
 
                 detected_lang = normalize_language_code(transcript_result.get("language")) or explicit_lang
 
                 # Smart Bengali/Hindi Devanagari disambiguation guard (auto-detect only)
-                if explicit_lang is None and should_retry_bengali_disambiguation(
+                if explicit_lang is None and not checkpoint.is_stage_done("transcribe") and should_retry_bengali_disambiguation(
                     detected_lang,
                     str(transcript_result.get("text") or ""),
                     dna_lang,
@@ -413,6 +498,20 @@ class ProcessingWorker(QThread):
                         transcript_result = retry_res
                         detected_lang = "bn"
 
+                # Lightweight hallucination sanitizer on Cloud transcripts as well
+                if isinstance(transcript_result.get("segments"), list) and transcript_result["segments"]:
+                    cleaned_segs, dropped = sanitize_transcript_segments(
+                        transcript_result["segments"],
+                        detected_lang or "auto",
+                    )
+                    if cleaned_segs:
+                        transcript_result["segments"] = cleaned_segs
+                        if dropped > 0:
+                            transcript_result["text"] = " ".join(s["text"] for s in cleaned_segs)
+                            transcript_result["timestamped_text"] = "\n".join(
+                                f"[{s.get('timestamp') or '00:00'}] {s['text']}" for s in cleaned_segs
+                            )
+
                 transcript_result["detected_language"] = detected_lang or "auto"
                 transcript_result["language"] = detected_lang or transcript_result.get("language") or "auto"
                 self.log_signal.emit(
@@ -422,18 +521,41 @@ class ProcessingWorker(QThread):
                 seo_lang = dna_lang if (self.pin_seo_language_to_dna and dna_lang) else detected_lang
 
                 t_dur = time.time() - t0
-                self.log_signal.emit(f"✅ Transcription completed in {t_dur:.1f}s!", "success")
-                if cloud_mode:
-                    self._emit_credits(transcript_result.get("credits_remaining"))
-                    self.log_signal.emit(
-                        format_cost_receipt(
-                            job_title=file_name,
-                            action="transcribe",
-                            credits_charged=transcript_result.get("credits_charged"),
-                            credits_remaining=transcript_result.get("credits_remaining"),
-                        ),
-                        "info",
-                    )
+                if not checkpoint.is_stage_done("transcribe"):
+                    checkpoint.mark_stage_done("transcribe", transcript_result)
+                    self.log_signal.emit(f"✅ Transcription completed in {t_dur:.1f}s!", "success")
+                    if cloud_mode:
+                        self._emit_credits(transcript_result.get("credits_remaining"))
+                        self.log_signal.emit(
+                            format_cost_receipt(
+                                job_title=file_name,
+                                action="transcribe",
+                                credits_charged=transcript_result.get("credits_charged"),
+                                credits_remaining=transcript_result.get("credits_remaining"),
+                            ),
+                            "info",
+                        )
+
+                if self._is_cancelled:
+                    break
+
+                # 1.2. Post-transcript Prosody & Pure-Python TF-IDF Topic Segmentation
+                if self.deep_audio_analysis:
+                    if checkpoint.is_stage_done("topic_segment"):
+                        topic_analysis = checkpoint.get_stage_data("topic_segment") or {}
+                    else:
+                        try:
+                            meta_dur = float(((audio_analysis or {}).get("metadata") or {}).get("duration_sec") or 0.0)
+                            topic_analysis = segment_audio_topics(
+                                transcript_result.get("segments") or [],
+                                (audio_analysis or {}).get("silences") or [],
+                                duration_sec=max(meta_dur, float(transcript_result.get("duration") or 0.0)),
+                                energy_peaks=(audio_analysis or {}).get("energy_peaks") or [],
+                            )
+                            checkpoint.mark_stage_done("topic_segment", topic_analysis)
+                        except Exception as ts_err:
+                            self.log_signal.emit(f"⚠️ Topic segmentation notice: {ts_err}", "warning")
+                            topic_analysis = {}
 
                 if self._is_cancelled:
                     break
@@ -495,7 +617,7 @@ class ProcessingWorker(QThread):
                 if self._is_cancelled:
                     break
 
-                # 2. AI SEO Generation (Local BYO or TubeDesk Cloud) — gracefully skipped if no AI key
+                # 2. AI SEO Generation (Single-pass or Long-Video Map-Reduce, resumable)
                 if self.skip_ai and not cloud_mode:
                     seo_result = {
                         "title": raw_title,
@@ -510,7 +632,12 @@ class ProcessingWorker(QThread):
                         "ℹ️ Captions ready · Click ✨ Optimize Video to generate AI SEO",
                         "info",
                     )
+                elif checkpoint.is_stage_done("seo_mapreduce"):
+                    seo_result = checkpoint.get_stage_data("seo_mapreduce") or {}
+                    seo_title = seo_result.get("title", raw_title)
+                    self.log_signal.emit("⏭️ [Checkpoint] Reusing completed SEO metadata.", "info")
                 else:
+                    self.stage_signal.emit(orig_idx, "Topic & SEO Map-Reduce…")
                     if cloud_mode:
                         self.log_signal.emit("🧠 Generating SEO via TubeDesk Cloud…", "info")
                     else:
@@ -520,13 +647,12 @@ class ProcessingWorker(QThread):
                     def _seo_progress(pct, msg):
                         self.log_signal.emit(f"[SEO] {msg}", "info")
 
-                    seo_result, seo_gen = generate_seo_for_mode(
+                    seo_result, seo_gen = run_audio_seo_pipeline(
                         mode=self.execution_mode,
                         filename=file_name,
-                        timestamped_transcript=transcript_result.get(
-                            "timestamped_text", transcript_result.get("text", "")
-                        ),
-                        video_duration_seconds=transcript_result.get("duration", 0),
+                        transcript_result=transcript_result,
+                        audio_analysis=audio_analysis or None,
+                        topic_analysis=topic_analysis or None,
                         extra_instructions=self.custom_instructions,
                         groq_keys=self.groq_keys,
                         groq_model=self.groq_model,
@@ -536,8 +662,10 @@ class ProcessingWorker(QThread):
                         cloud_url=self.cloud_url,
                         seo_gen=seo_gen,
                         progress_callback=_seo_progress,
+                        seo_caller_fn=generate_seo_for_mode,
                     )
 
+                    checkpoint.mark_stage_done("seo_mapreduce", seo_result)
                     seo_title = seo_result.get("title", raw_title)
                     self.log_signal.emit(f"✨ SEO Title: {seo_title}", "success")
                     if cloud_mode:
@@ -590,6 +718,7 @@ class ProcessingWorker(QThread):
                 if self.auto_thumbnail and not (self.skip_ai and not cloud_mode):
                     prompt = seo_result.get("thumbnail_prompt", "")
                     if prompt:
+                        self.stage_signal.emit(orig_idx, "Thumbnail…")
                         t_mode_norm = str(self.thumbnail_mode or "browser").strip().lower()
                         t_api_norm = str(self.thumbnail_api_provider or "cloud").strip().lower()
                         using_cloud_thumb = (t_mode_norm == "api" and t_api_norm in ("", "cloud"))
@@ -736,6 +865,28 @@ class ProcessingWorker(QThread):
                     if self.skip_ai and not cloud_mode
                     else ""
                 )
+                if target_folder and os.path.isdir(target_folder):
+                    if audio_analysis:
+                        try:
+                            merged_audio = dict(audio_analysis)
+                            if topic_analysis:
+                                merged_audio["avg_wpm"] = topic_analysis.get("avg_wpm")
+                                merged_audio["topic_boundaries"] = topic_analysis.get("topic_boundaries")
+                                merged_audio["pacing_summary"] = topic_analysis.get("pacing_summary")
+                                if topic_analysis.get("energy_peaks"):
+                                    merged_audio["energy_peaks"] = topic_analysis.get("energy_peaks")
+                            (Path(target_folder) / "audio_analysis.json").write_text(
+                                json.dumps(merged_audio, indent=2, ensure_ascii=False),
+                                encoding="utf-8",
+                            )
+                        except Exception:
+                            pass
+                    try:
+                        checkpoint.mark_stage_done("done", {"bundle_folder": target_folder})
+                        checkpoint.sync_to_bundle(target_folder)
+                    except Exception:
+                        pass
+
                 result_payload = {
                     "video_index": orig_idx,
                     "original_path": video_path,
@@ -746,13 +897,19 @@ class ProcessingWorker(QThread):
                     "seo": seo_result,
                     "seo_notice": seo_notice,
                     "thumbnail_image": thumbnail_image_path,
+                    "audio_analysis": audio_analysis,
+                    "topic_analysis": topic_analysis,
+                    "title_variants": seo_result.get("title_variants") or [],
+                    "viral_clips": seo_result.get("viral_clips") or [],
                     "captions_srt": caption_info.get("srt") or "",
                     "captions_vtt": caption_info.get("vtt") or "",
                     "caption_language": caption_info.get("language") or "en",
                     "status": "Captions ready" if seo_notice else "Success",
                 }
 
+                self.stage_signal.emit(orig_idx, "Done")
                 self.video_done_signal.emit(result_payload)
+                gc.collect()
 
             except CloudAPIError as e:
                 self._last_cloud_error = e
@@ -2481,6 +2638,8 @@ class DesktopMainWindow(QMainWindow):
             self.lbl_inspect_status.setText(res["seo_notice"])
         else:
             self.lbl_inspect_status.setText(f"Viewing: {res.get('filename', '')}")
+        if hasattr(self, "audio_intel_panel"):
+            self.audio_intel_panel.update_from_result(res)
         self._refresh_cloud_skills_panel()
 
     def _open_current_video_folder(self):
@@ -3338,10 +3497,26 @@ class DesktopMainWindow(QMainWindow):
                 if hasattr(self, "chk_pin_seo_language")
                 else settings.get("pin_seo_language_to_dna", False)
             ),
+            deep_audio_analysis=bool(
+                self.deep_audio_analysis_cb.isChecked()
+                if hasattr(self, "deep_audio_analysis_cb")
+                else settings.get("deep_audio_analysis", True)
+            ),
+            speech_audio_cleanup=bool(
+                self.speech_audio_cleanup_cb.isChecked()
+                if hasattr(self, "speech_audio_cleanup_cb")
+                else settings.get("speech_audio_cleanup", True)
+            ),
+            force_fresh_run=bool(
+                self.chk_force_fresh_run.isChecked()
+                if hasattr(self, "chk_force_fresh_run")
+                else False
+            ),
         )
 
         self.worker.progress_signal.connect(self._on_progress_update)
         self.worker.log_signal.connect(self._log)
+        self.worker.stage_signal.connect(self._on_worker_stage)
         self.worker.video_done_signal.connect(self._on_video_done)
         self.worker.queue_done_signal.connect(self._on_queue_finished)
         self.worker.error_signal.connect(self._on_error)
@@ -3577,6 +3752,10 @@ class DesktopMainWindow(QMainWindow):
         if hasattr(self, "lbl_status_job"):
             self.lbl_status_job.setText(msg or f"Processing {int(pct * 100)}%")
 
+    def _on_worker_stage(self, idx: int, label: str):
+        if hasattr(self, "table") and 0 <= idx < self.table.rowCount():
+            self.table.setItem(idx, 2, QTableWidgetItem(str(label or "")))
+
     def _on_video_done(self, result: dict):
         idx = result["video_index"]
         self.processed_results[idx] = result
@@ -3714,6 +3893,16 @@ class DesktopMainWindow(QMainWindow):
                 self.chk_pin_seo_language.isChecked()
                 if hasattr(self, "chk_pin_seo_language")
                 else False
+            ),
+            deep_audio_analysis=bool(
+                self.deep_audio_analysis_cb.isChecked()
+                if hasattr(self, "deep_audio_analysis_cb")
+                else True
+            ),
+            speech_audio_cleanup=bool(
+                self.speech_audio_cleanup_cb.isChecked()
+                if hasattr(self, "speech_audio_cleanup_cb")
+                else True
             ),
         )
 
