@@ -249,6 +249,7 @@ class MultiChannelAndSecurityTests(unittest.TestCase):
         self.assertEqual(upload_sig.parameters["privacy_status"].default, "private")
         self.assertEqual(upload_sig.parameters["contains_synthetic_media"].default, False)
         self.assertEqual(upload_sig.parameters["made_for_kids"].default, False)
+        self.assertEqual(upload_sig.parameters["user_confirmed"].default, False)
 
     def test_contains_synthetic_media_retry_on_invalid_field(self):
         uploader = YouTubeUploader()
@@ -287,6 +288,7 @@ class MultiChannelAndSecurityTests(unittest.TestCase):
                     title="Demo",
                     description="Desc",
                     contains_synthetic_media=True,
+                    user_confirmed=True,
                 )
         self.assertTrue(result["success"])
         self.assertGreaterEqual(calls["n"], 2)

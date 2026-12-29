@@ -345,16 +345,140 @@ def _format_chapters_block(chapters: Sequence[Dict[str, Any]], duration_sec: flo
     return "\n".join(lines)
 
 
+_INTRO_MARKERS = (
+    "[intro]",
+    "[চ্যানেল ইন্ট্রো",
+    "channel intro",
+    "চ্যানেল ইন্ট্রো",
+)
+
+
+def _is_intro_text(text: str) -> bool:
+    low = str(text or "").strip().lower()
+    return any(m in low for m in _INTRO_MARKERS)
+
+
+def shift_audio_intelligence_for_intro(
+    audio_analysis: Optional[Dict[str, Any]],
+    topic_analysis: Optional[Dict[str, Any]],
+    split_point: float,
+    intro_duration: float,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Shift silences, energy peaks, and topic boundaries by +intro_duration after intro merge.
+
+    Also records ``intro_window = {start, end}`` so Viral Clips strictly exclude the intro.
+    """
+    aa = dict(audio_analysis) if isinstance(audio_analysis, dict) else {}
+    ta = dict(topic_analysis) if isinstance(topic_analysis, dict) else {}
+    sp = max(0.0, float(split_point or 0.0))
+    dur_add = max(0.0, float(intro_duration or 0.0))
+    if dur_add <= 0.0:
+        return aa, ta
+
+    intro_window = {"start": round(sp, 2), "end": round(sp + dur_add, 2)}
+    aa["intro_window"] = intro_window
+
+    meta = dict(aa.get("metadata") or {}) if isinstance(aa.get("metadata"), dict) else {}
+    if meta.get("duration_sec"):
+        meta["duration_sec"] = round(float(meta["duration_sec"]) + dur_add, 2)
+    aa["metadata"] = meta
+
+    def _shift_ts(val: float) -> float:
+        return round(val + dur_add, 2) if val >= sp else round(val, 2)
+
+    if isinstance(aa.get("silences"), list):
+        shifted_sil = []
+        for s in aa["silences"]:
+            if not isinstance(s, dict):
+                continue
+            item = dict(s)
+            item["start"] = _shift_ts(float(item.get("start") or 0.0))
+            item["end"] = _shift_ts(float(item.get("end") or 0.0))
+            if item.get("mid") is not None:
+                item["mid"] = _shift_ts(float(item["mid"]))
+            shifted_sil.append(item)
+        aa["silences"] = shifted_sil
+
+    def _shift_peaks(peaks: Any) -> List[Dict[str, Any]]:
+        out = []
+        for p in peaks or []:
+            if not isinstance(p, dict):
+                continue
+            item = dict(p)
+            old_t = float(item.get("seconds") if item.get("seconds") is not None else item.get("time") or 0.0)
+            new_t = _shift_ts(old_t)
+            item["seconds"] = new_t
+            item["time"] = new_t
+            item["timestamp"] = _fmt(int(round(new_t)))
+            out.append(item)
+        return out
+
+    if isinstance(aa.get("energy_peaks"), list):
+        aa["energy_peaks"] = _shift_peaks(aa["energy_peaks"])
+    if isinstance(ta.get("energy_peaks"), list):
+        ta["energy_peaks"] = _shift_peaks(ta["energy_peaks"])
+
+    if isinstance(ta.get("topic_boundaries"), list):
+        shifted_tb = []
+        for tb in ta["topic_boundaries"]:
+            if not isinstance(tb, dict):
+                continue
+            item = dict(tb)
+            new_t = _shift_ts(float(item.get("seconds") or 0.0))
+            item["seconds"] = new_t
+            item["timestamp"] = _fmt(int(round(new_t)))
+            shifted_tb.append(item)
+        ta["topic_boundaries"] = shifted_tb
+
+    return aa, ta
+
+
+def shift_viral_clips_for_intro(
+    viral_clips: Optional[Sequence[Dict[str, Any]]],
+    split_point: float,
+    intro_duration: float,
+    *,
+    max_duration: float = 0.0,
+) -> List[Dict[str, Any]]:
+    """Shift viral clip start/end windows by +intro_duration when intro merge is applied."""
+    sp = max(0.0, float(split_point or 0.0))
+    dur_add = max(0.0, float(intro_duration or 0.0))
+    out: List[Dict[str, Any]] = []
+    for c in viral_clips or []:
+        if not isinstance(c, dict):
+            continue
+        item = dict(c)
+        st = float(item.get("start") or 0.0)
+        en = float(item.get("end") or st + 30.0)
+        if dur_add > 0.0 and st >= sp:
+            st += dur_add
+            en += dur_add
+        if max_duration > 0.0:
+            en = min(max_duration, en)
+        if en <= st + 1.0:
+            continue
+        item["start"] = round(st, 2)
+        item["end"] = round(en, 2)
+        item["start_ts"] = _fmt(int(round(st)))
+        item["end_ts"] = _fmt(int(round(en)))
+        out.append(item)
+    return out
+
+
 def extract_deterministic_viral_clips(
     audio_analysis: Optional[Dict[str, Any]],
     segments: Optional[Sequence[Dict[str, Any]]] = None,
     *,
     topic_analysis: Optional[Dict[str, Any]] = None,
+    intro_window: Optional[Dict[str, float]] = None,
     max_clips: int = 3,
     min_clip_sec: float = 25.0,
     max_clip_sec: float = 55.0,
 ) -> List[Dict[str, Any]]:
-    """0-credit audio-energy + WPM Shorts clip finder snapped cleanly to FFmpeg silences."""
+    """0-credit audio-energy + WPM Shorts clip finder snapped cleanly to FFmpeg silences.
+
+    Strictly excludes the channel intro window and any ``[Intro]`` / ``চ্যানেল ইন্ট্রো`` marker.
+    """
     aa = audio_analysis if isinstance(audio_analysis, dict) else {}
     ta = topic_analysis if isinstance(topic_analysis, dict) else {}
     meta = aa.get("metadata") if isinstance(aa.get("metadata"), dict) else {}
@@ -363,6 +487,29 @@ def extract_deterministic_viral_clips(
         dur = float(segments[-1].get("end") or segments[-1].get("start") or 0.0)
     if dur <= 0:
         return []
+
+    iw = intro_window if isinstance(intro_window, dict) else (
+        aa.get("intro_window") if isinstance(aa.get("intro_window"), dict) else None
+    )
+    intro_start = float(iw.get("start") or 0.0) if iw else 0.0
+    intro_end = float(iw.get("end") or 0.0) if iw else 0.0
+    has_intro = bool(iw and intro_end > intro_start)
+    excl_end = intro_end + 5.0 if has_intro else 0.0
+
+    # Also detect inline [Intro] marker segments inside the transcript
+    if not has_intro:
+        for seg in segments or []:
+            if isinstance(seg, dict) and _is_intro_text(str(seg.get("text") or "")):
+                intro_start = float(seg.get("start") or 0.0)
+                intro_end = float(seg.get("end") or intro_start + 5.0)
+                has_intro = True
+                excl_end = intro_end + 5.0
+                break
+
+    def _overlaps_intro(st_t: float, en_t: float) -> bool:
+        if not has_intro:
+            return False
+        return st_t < excl_end and en_t > intro_start
 
     peaks = list(ta.get("energy_peaks") or aa.get("energy_peaks") or [])
     silences = list(aa.get("silences") or [])
@@ -376,6 +523,8 @@ def extract_deterministic_viral_clips(
             if not isinstance(p, dict):
                 continue
             t_mid = float(p.get("seconds") if p.get("seconds") is not None else p.get("time") or 0.0)
+            if has_intro and intro_start <= t_mid < excl_end:
+                continue
             loud_score = float(p.get("score") or 60.0)
             local_wpm = float(p.get("wpm") or avg_wpm)
             wpm_boost = min(20.0, max(-10.0, ((local_wpm - avg_wpm) / max(avg_wpm, 60.0)) * 30.0))
@@ -388,19 +537,24 @@ def extract_deterministic_viral_clips(
                 }
             )
         candidates.sort(key=lambda x: x["score"], reverse=True)
-    elif topic_bounds:
+    if not candidates and topic_bounds:
         for tb in topic_bounds[:6]:
             if isinstance(tb, dict) and tb.get("seconds") is not None:
+                tb_sec = float(tb["seconds"])
+                if has_intro and intro_start <= tb_sec < excl_end:
+                    continue
                 candidates.append(
                     {
-                        "center": float(tb["seconds"]) + 15.0,
+                        "center": tb_sec + 15.0,
                         "score": 68.0,
                         "reason": f"Topic transition hook: {tb.get('title') or 'New section'}",
                     }
                 )
-    else:
+    if not candidates:
+        safe_start = excl_end + 10.0 if has_intro else 0.0
+        span = max(10.0, dur - safe_start)
         for frac in (0.15, 0.45, 0.75):
-            candidates.append({"center": dur * frac, "score": 55.0, "reason": "Key pacing highlight"})
+            candidates.append({"center": safe_start + span * frac, "score": 55.0, "reason": "Key pacing highlight"})
 
     def _snippet_at(start_t: float, end_t: float) -> str:
         for seg in segments or []:
@@ -409,8 +563,11 @@ def extract_deterministic_viral_clips(
             s_t = float(seg.get("start") or 0.0)
             if start_t <= s_t <= end_t:
                 txt = str(seg.get("text") or "").strip()
-                if txt:
-                    return txt[:72]
+                if not txt or _is_intro_text(txt):
+                    continue
+                clean = re.sub(r"\[[^\]]*\]", "", txt).strip(" -,:;।")
+                if len(clean) >= 8:
+                    return clean[:72]
         return ""
 
     clips: List[Dict[str, Any]] = []
@@ -418,25 +575,36 @@ def extract_deterministic_viral_clips(
         if len(clips) >= max_clips:
             break
         target_len = min(max_clip_sec, max(min_clip_sec, min(42.0, dur * 0.6)))
-        raw_start = max(0.0, cand["center"] - target_len * 0.35)
+        min_allowed_start = excl_end if has_intro else 0.0
+        raw_start = max(min_allowed_start, cand["center"] - target_len * 0.35)
         raw_end = min(dur, raw_start + target_len)
         if raw_end - raw_start < min(15.0, dur * 0.5):
-            raw_start = max(0.0, dur - target_len)
+            raw_start = max(min_allowed_start, dur - target_len)
             raw_end = dur
+        if _overlaps_intro(raw_start, raw_end) or raw_end <= raw_start + 5.0:
+            continue
 
         snapped_start = _nearest_boundary(raw_start, bounds, tolerance=3.5) if bounds else raw_start
         snapped_end = _nearest_boundary(raw_end, bounds, tolerance=3.5) if bounds else raw_end
+        if snapped_start < min_allowed_start:
+            snapped_start = raw_start
         if snapped_end - snapped_start < min(15.0, dur * 0.5) or snapped_end > dur:
             snapped_start, snapped_end = raw_start, raw_end
+        if _overlaps_intro(snapped_start, snapped_end):
+            continue
 
         if any(not (snapped_end <= c["start"] + 4.0 or snapped_start >= c["end"] - 4.0) for c in clips):
             continue
 
         snip = _snippet_at(snapped_start, snapped_end)
+        if snip and len(snip) > 48:
+            title = (snip[:48].rsplit(" ", 1)[0].strip(" ,;:-") or snip[:48]) + "…"
+        else:
+            title = snip or f"Key Highlight #{len(clips) + 1}"
         score_val = round(cand["score"], 1)
         clips.append(
             {
-                "title": (snip[:48] + "…") if len(snip) > 48 else (snip or f"Highlight {len(clips) + 1}"),
+                "title": title,
                 "start": round(snapped_start, 2),
                 "end": round(snapped_end, 2),
                 "start_ts": _fmt(int(round(snapped_start))),
@@ -484,9 +652,12 @@ def _build_title_variants(base_title: str, raw_variants: Any = None) -> List[str
     if clean_base and clean_base not in out:
         out.insert(0, clean_base[:100])
     if len(out) < 3 and clean_base:
+        # Clean, grammatical fallback angles (never emit broken "How to Fast...")
+        base_core = re.sub(r"\s*[—–|:]\s*.*$", "", clean_base).strip() or clean_base
         extras = [
-            f"How to {clean_base} (Step-by-Step)",
-            f"{clean_base} — What Most People Miss",
+            f"{base_core} — Complete Guide",
+            f"{base_core} (Step-by-Step Breakdown)",
+            f"{base_core}: Common Mistakes to Avoid",
         ]
         for ex in extras:
             if len(out) >= 5:
@@ -537,6 +708,18 @@ def run_audio_seo_pipeline(
     long_mode = is_long_video(duration_sec, full_text)
     chunk_summaries: List[Dict[str, Any]] = []
 
+    duration_rule = ""
+    if duration_sec > 0:
+        d_mins = int(duration_sec // 60)
+        d_secs = int(round(duration_sec % 60))
+        duration_label = f"{d_mins} min {d_secs} sec" if d_mins > 0 else f"{d_secs} sec"
+        duration_rule = (
+            f"EXACT VIDEO DURATION: {duration_label} ({duration_sec:.0f}s). "
+            "DURATION HONESTY RULE: NEVER invent a shorter time promise (e.g. 'in 5 Minutes') "
+            f"when the actual video is {duration_label}. "
+            "Return 3-5 distinct high-CTR title_variants (Curiosity, Benefit/Result, Contrarian/Mistake, Direct Search)."
+        )
+
     if long_mode:
         if progress_callback:
             progress_callback(0.15, "Splitting long audio along topic & silence boundaries…")
@@ -579,17 +762,18 @@ def run_audio_seo_pipeline(
                 + (f" | HookScore: {score}" if score is not None else "")
             )
         reduce_transcript = "\n".join(digest_lines)[:11000]
-        extra_bits = [str(extra_instructions or "").strip()]
+        extra_bits = [str(extra_instructions or "").strip(), duration_rule]
         extra_bits.append(
             f"LONG VIDEO AUDIO MAP-REDUCE ({len(chunk_summaries)} sections, total duration {_fmt(int(duration_sec))}). "
             "Use the exact section timestamps above for YouTube chapters (strictly ascending, starting at 00:00, "
-            f"and NEVER exceeding {_fmt(int(duration_sec))}). Return 3-5 title_variants with distinct hooks "
-            "and a thumbnail_prompt derived purely from the strongest spoken hook/contrast (no text, no equations)."
+            f"and NEVER exceeding {_fmt(int(duration_sec))}). "
+            "Write thumbnail_prompt derived purely from the strongest spoken hook/contrast (no text, no equations)."
         )
         effective_extra = " ".join(b for b in extra_bits if b).strip()
         effective_transcript = reduce_transcript
     else:
-        effective_extra = str(extra_instructions or "").strip()
+        extra_bits = [str(extra_instructions or "").strip(), duration_rule]
+        effective_extra = " ".join(b for b in extra_bits if b).strip()
         effective_transcript = timestamped_text
 
     if progress_callback:
@@ -631,6 +815,10 @@ def run_audio_seo_pipeline(
         seo_result.get("title_variants"),
     )
 
+    intro_win = (audio_analysis or {}).get("intro_window") if isinstance(audio_analysis, dict) else None
+    intro_start = float(intro_win.get("start") or 0.0) if isinstance(intro_win, dict) else 0.0
+    intro_excl_end = (float(intro_win.get("end") or 0.0) + 5.0) if isinstance(intro_win, dict) else 0.0
+
     raw_clips = seo_result.get("viral_clips")
     if isinstance(raw_clips, list) and raw_clips:
         clean_clips = []
@@ -641,6 +829,10 @@ def run_audio_seo_pipeline(
             en = float(c.get("end") or (st + 30.0))
             if duration_sec > 0:
                 en = min(duration_sec, en)
+            if intro_excl_end > intro_start and st < intro_excl_end and en > intro_start:
+                continue
+            if _is_intro_text(str(c.get("title") or "")):
+                continue
             if en > st + 5.0:
                 sc = round(float(c.get("energy_wpm_score") or c.get("energy_score") or 75.0), 1)
                 clean_clips.append(
@@ -655,11 +847,11 @@ def run_audio_seo_pipeline(
                     }
                 )
         seo_result["viral_clips"] = clean_clips or extract_deterministic_viral_clips(
-            audio_analysis, segments, topic_analysis=topic_analysis
+            audio_analysis, segments, topic_analysis=topic_analysis, intro_window=intro_win
         )
     else:
         seo_result["viral_clips"] = extract_deterministic_viral_clips(
-            audio_analysis, segments, topic_analysis=topic_analysis
+            audio_analysis, segments, topic_analysis=topic_analysis, intro_window=intro_win
         )
 
     seo_result["mapreduce_used"] = bool(long_mode)

@@ -302,10 +302,12 @@ class ProcessingWorker(QThread):
 
         transcriber = None
         seo_gen = None
-        uploader = None
 
-        if "Auto-Pilot" in self.workflow_mode:
-            uploader = YouTubeUploader()
+        if "Auto-Pilot" in str(self.workflow_mode or ""):
+            self.log_signal.emit(
+                "ℹ️ Safety lock: Queue processing saves local bundles only — review and upload from the Publish tab.",
+                "info",
+            )
 
         for idx, video in enumerate(self.video_queue):
             if self._is_cancelled:
@@ -605,11 +607,16 @@ class ProcessingWorker(QThread):
                         video_path = merge_out
                         file_name = Path(merge_out).name
 
-                        # Sync transcript timestamps with intro duration so SEO description chapters match
+                        # Sync transcript + audio intelligence timestamps with intro duration so chapters & viral clips match
                         intro_dur = merge_info.get("intro_duration", 0.0)
                         if intro_dur > 0:
                             transcript_result = adjust_transcript_timestamps_for_intro(
                                 transcript_result, split_t, intro_dur
+                            )
+                            from core.long_video_pipeline import shift_audio_intelligence_for_intro
+
+                            audio_analysis, topic_analysis = shift_audio_intelligence_for_intro(
+                                audio_analysis, topic_analysis, split_t, intro_dur
                             )
                     else:
                         self.log_signal.emit(f"⚠️ Intro merge notice: {merge_out}. Continuing with original video.", "warning")
@@ -836,30 +843,8 @@ class ProcessingWorker(QThread):
                                             "warning",
                                         )
 
-                if "Auto-Pilot" in self.workflow_mode and uploader:
-                    self.log_signal.emit("🚀 Auto-Pilot: Uploading to YouTube...", "info")
-                    
-                    def _upload_cb(pct, msg):
-                        self.log_signal.emit(f"[YouTube Upload] {msg}", "info")
-
-                    try:
-                        upload_res = uploader.upload_video(
-                            video_path=final_video_path,
-                            title=seo_title,
-                            description=seo_result.get("description", ""),
-                            tags=seo_result.get("tags", ""),
-                            privacy_status="private",
-                            thumbnail_path=thumbnail_image_path,
-                            progress_callback=_upload_cb,
-                            captions_path=caption_info.get("srt") or "",
-                            caption_language=caption_info.get("language")
-                            or (transcript_result.get("language") if isinstance(transcript_result, dict) else "en"),
-                            upload_captions=bool(self.auto_upload_captions),
-                        )
-                        self.log_signal.emit(f"🎉 Auto-Pilot Upload Succeeded: {upload_res['video_url']}", "success")
-                    except Exception as yt_err:
-                        self.log_signal.emit(f"❌ Auto-Pilot Upload Failed: {str(yt_err)}", "error")
-
+                # Safety lock: ProcessingWorker MUST NEVER upload to YouTube automatically.
+                # Creators explicitly review and upload from the Publish tab with ConfirmUploadDialog.
                 seo_notice = (
                     "Captions ready · Click ✨ Optimize Video to generate AI SEO"
                     if self.skip_ai and not cloud_mode
@@ -996,9 +981,17 @@ class YouTubeUploadWorker(QThread):
     queue_done_signal = pyqtSignal()
     error_signal = pyqtSignal(str, str)
 
-    def __init__(self, upload_queue: List[Dict[str, Any]]):
+    def __init__(
+        self,
+        upload_queue: List[Dict[str, Any]],
+        *,
+        user_confirmed: bool = False,
+        trigger_source: str = "",
+    ):
         super().__init__()
         self.upload_queue = upload_queue
+        self.user_confirmed = bool(user_confirmed)
+        self.trigger_source = str(trigger_source or "").strip()
         self._is_cancelled = False
         self.uploader = YouTubeUploader()
 
@@ -1010,8 +1003,18 @@ class YouTubeUploadWorker(QThread):
         if total == 0:
             self.log_signal.emit("No items in YouTube upload queue.", "warning")
             return
+        if not self.user_confirmed:
+            self.log_signal.emit(
+                "🚫 Upload blocked: explicit user confirmation is required before uploading to YouTube.",
+                "error",
+            )
+            return
 
-        self.log_signal.emit(f"🚀 Initiating YouTube batch upload for {total} video(s)...", "info")
+        src_label = self.trigger_source or "unknown_confirmed_source"
+        self.log_signal.emit(
+            f"🚀 Initiating confirmed YouTube batch upload for {total} video(s) (trigger: {src_label})...",
+            "info",
+        )
 
         for idx, item in enumerate(self.upload_queue):
             if self._is_cancelled:
@@ -1049,6 +1052,7 @@ class YouTubeUploadWorker(QThread):
                     captions_path=item.get("captions_srt") or "",
                     caption_language=item.get("caption_language") or "",
                     upload_captions=bool(item.get("upload_captions")),
+                    user_confirmed=self.user_confirmed,
                 )
                 pl_id = item.get("playlist_id")
                 pl_msg = ""
@@ -2795,10 +2799,13 @@ class DesktopMainWindow(QMainWindow):
             self.youtube_upload_items.append(item)
             self._refresh_youtube_table()
             self._switch_workspace("publish")
-            self._log(f"Added '{item['title']}' to Publish queue.", "success")
+            self._log(
+                f"Staged '{item['title']}' in Publish tab (not uploaded yet — click 'Upload to YouTube' to publish).",
+                "success",
+            )
         else:
             self._switch_workspace("publish")
-            self._log("Item is already in the Publish queue.", "info")
+            self._log("Item is already staged in the Publish tab.", "info")
 
     # ----------------------------------------------------------------------
     # YOUTUBE UPLOADER QUEUE HANDLERS
@@ -3249,37 +3256,38 @@ class DesktopMainWindow(QMainWindow):
                     item.get("caption_language") or found.get("language")
                 )
 
-        if any(str(i.get("privacy") or "").lower() == "public" for i in self.youtube_upload_items):
-            confirm = QMessageBox.question(
-                self,
-                "Public upload",
-                "One or more videos are set to Public. Continue with a public upload?",
-            )
-            if confirm != QMessageBox.StandardButton.Yes:
-                return
+        from ui.confirm_upload_dialog import ConfirmUploadDialog
 
-        from core.chapter_validator import autofix_chapters, validate_chapters
+        channel_display = ""
+        if hasattr(self, "lbl_channel_name"):
+            channel_display = self.lbl_channel_name.text().strip()
+        if not channel_display:
+            channel_display = "Connected YouTube Channel"
 
-        auto_fix = False
-        for item in self.youtube_upload_items:
-            report = validate_chapters(str(item.get("description") or ""))
-            if report.get("has_timestamps") and not report.get("ok"):
-                issues = "\n".join(report.get("issues") or [])
-                choice = QMessageBox.question(
-                    self,
-                    "Chapter timestamps",
-                    f"{item.get('title')}:\n{issues}\n\nAuto-fix chapters before upload?",
-                )
-                if choice == QMessageBox.StandardButton.Yes:
-                    auto_fix = True
-                    item["description"] = autofix_chapters(str(item.get("description") or ""))
-                break
+        confirm_dlg = ConfirmUploadDialog(
+            self.youtube_upload_items,
+            channel_display=channel_display,
+            parent=self,
+        )
+        if confirm_dlg.exec() != QDialog.DialogCode.Accepted:
+            self._log("Upload cancelled by user at confirmation dialog.", "info")
+            return
+
+        self._log(
+            f"[YouTube Upload Confirmed] Trigger: Publish Tab -> Confirm Upload dialog | "
+            f"Channel: {channel_display} | Videos: {len(self.youtube_upload_items)}",
+            "info",
+        )
 
         self.btn_start_upload.setEnabled(False)
         self.btn_stop_upload.setEnabled(True)
         self.yt_progress_bar.setValue(0)
 
-        self.upload_worker = YouTubeUploadWorker(self.youtube_upload_items)
+        self.upload_worker = YouTubeUploadWorker(
+            self.youtube_upload_items,
+            user_confirmed=True,
+            trigger_source="publish_tab_confirm_dialog",
+        )
         self.upload_worker.progress_signal.connect(self._on_yt_progress)
         self.upload_worker.log_signal.connect(self._log)
         self.upload_worker.item_done_signal.connect(self._on_yt_item_done)

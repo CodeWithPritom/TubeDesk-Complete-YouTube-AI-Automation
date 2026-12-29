@@ -206,6 +206,7 @@ def run_self_check() -> int:
         "ui.channel_dna_widget",
         "ui.cloud_dialogs",
         "ui.cloud_skills_widget",
+        "ui.confirm_upload_dialog",
         "ui.ctr_preview_dialog",
         "ui.desktop_app",
         "ui.feedback_dialog",

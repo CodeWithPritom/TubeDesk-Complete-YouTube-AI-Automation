@@ -213,7 +213,9 @@ ADDITIONAL CREATOR INSTRUCTIONS:
 {' '.join(creator_bits)}
 
 Match the channel entity, flavour, and index terms in <channel_profile> while respecting this video's detected spoken language for title, tags, and description.
+DURATION HONESTY RULE: Exact video duration is {duration_str}. NEVER invent a shorter time promise (e.g. 'in 5 Minutes') when the actual video is longer.
 If VIDEO DURATION is known, never generate chapter timestamps beyond it.
+Also return "title_variants": an array of 3-5 genuinely distinct high-CTR title angles (Curiosity, Benefit/Result, Contrarian/Mistake, Direct Search).
 GENERATE THE JSON RESPONSE STRICTLY FOLLOWING THE SPECIFIED PROFESSIONAL FORMULAS.
 """
 

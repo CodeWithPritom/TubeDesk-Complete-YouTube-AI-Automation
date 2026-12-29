@@ -45,6 +45,10 @@ def _synthetic_field_rejected(err: Exception) -> bool:
     return "containssyntheticmedia" in text.replace("_", "") or "invalid" in text
 
 
+class UploadNotConfirmedError(PermissionError):
+    """Raised when upload_video is invoked without explicit user_confirmed=True."""
+
+
 class YouTubeUploader:
     def __init__(
         self,
@@ -376,15 +380,29 @@ class YouTubeUploader:
         captions_path: Optional[str] = None,
         caption_language: Optional[str] = None,
         upload_captions: bool = False,
+        user_confirmed: bool = False,
     ) -> Dict[str, Any]:
         """
         Uploads a video to YouTube with resumable chunking, applies full SEO metadata,
         sets custom AI thumbnail, adds to target playlist, and schedules release if requested.
+
+        SAFETY: ``user_confirmed=True`` is mandatory so no rogue/background path can upload silently.
         """
+        if not user_confirmed:
+            raise UploadNotConfirmedError(
+                "YouTube upload blocked: explicit user confirmation (user_confirmed=True) is required."
+            )
         if not os.path.exists(video_path):
             raise FileNotFoundError(f"Video file not found: {video_path}")
 
         channel_id = self._active_id()
+        logger.info(
+            "Confirmed YouTube upload starting: title=%r privacy=%s schedule=%s channel_id=%s",
+            str(title or "")[:80],
+            str(privacy_status or "private"),
+            str(publish_at_iso or "none"),
+            str(channel_id or ""),
+        )
         if self.service is not None and self._bound_channel_id and self._bound_channel_id != channel_id:
             self.reset_service()
         if self.service is None:

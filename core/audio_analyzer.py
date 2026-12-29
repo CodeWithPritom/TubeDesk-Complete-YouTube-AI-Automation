@@ -35,7 +35,8 @@ from core.win_process import windows_no_window_kwargs
 
 ProgressCb = Optional[Callable[[float, str], None]]
 
-CLEAN_SPEECH_FILTER_FULL = "highpass=f=80,afftdn=nr=10:nf=-40:tn=1,dynaudnorm=f=150:g=15:m=5"
+CLEAN_SPEECH_FILTER_FULL = "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11"
+CLEAN_SPEECH_FILTER_DENOISE_GENTLE = "highpass=f=80,afftdn=nr=4:nf=-45,loudnorm=I=-16:TP=-1.5:LRA=11"
 CLEAN_SPEECH_FILTER_LITE = "highpass=f=80,dynaudnorm=f=150:g=15:m=5"
 
 _UNICODE_PUNCT_TRANS = str.maketrans(
@@ -73,12 +74,25 @@ _STOPWORDS = frozenset(
         "let", "our", "its", "been", "being", "does", "did", "done", "yes", "now",
         "so", "if", "or", "an", "as", "at", "by", "in", "is", "it", "of", "on", "to",
         "we", "he", "she", "my", "me", "do", "up", "no", "ok", "okay", "right",
-        # Bengali stopwords
-        "এবং", "কিন্তু", "তবে", "যে", "এই", "সেই", "ওই", "একটি", "একটা", "করে",
-        "করা", "হবে", "হয়", "হয়ে", "হয়েছে", "আছে", "নেই", "ছিল", "থেকে", "জন্য",
-        "দিয়ে", "নিয়ে", "সাথে", "আমি", "আমরা", "আপনি", "আপনারা", "তুমি", "তোমরা",
-        "এটা", "ওটা", "সেটা", "কি", "কী", "কেন", "কিভাবে", "কখন", "কোথায়", "আর",
-        "না", "হ্যাঁ", "খুব", "এখন", "তাহলে", "কারণ", "যদি", "বা", "ও", "তো",
+        # Bengali stopwords & spoken fillers
+        "এবং", "কিন্তু", "তবে", "যে", "জে", "এই", "সেই", "ওই", "এর", "একটি", "একটা",
+        "করে", "করা", "করো", "করি", "করব", "করবেন", "করতে", "করছেন", "দেখি", "দেখুন",
+        "দেখতে", "দেখবো", "হবে", "হয়", "হয়ে", "হয়েছে", "হচ্ছে", "হছে", "হলো", "আছে",
+        "নেই", "ছিল", "থেকে", "জন্য", "দিয়ে", "নিয়ে", "সাথে", "আমি", "আমরা", "আমাদের",
+        "আপনি", "আপনে", "আপনারা", "আপনার", "তুমি", "তোমার", "তোমরা", "এটা", "ওটা",
+        "সেটা", "কি", "কী", "কেন", "কিভাবে", "কখন", "কোথায়", "আর", "না", "হ্যাঁ",
+        "খুব", "এখন", "তাহলে", "কারণ", "যদি", "বা", "ও", "তো", "আছা", "আচ্ছা", "এখানে",
+        "ওখানে", "সেখানে", "মানে", "তাই", "একটু", "অনেক", "ধরুন", "বলছি", "বলে", "বলতে",
+        "আসলে", "এবার", "তারপর", "যখন", "তখন", "ভালো", "এভাবে", "ওকে", "ঠিক", "হ্যালো",
+        "আজকে", "ভিডিও", "ভিডিওতে", "গেলো", "গেছে", "হয়ে", "কোনো", "কোন", "সব", "কিছু",
+        "কেমন", "বেশি", "কম", "নিজে", "মতো", "পাবে", "পাবেন", "পারেন", "পারো", "পারি",
+        "চলো", "চলুন", "শুরু", "শেষ",
+        # Hindi stopwords & spoken fillers
+        "और", "लेकिन", "तो", "यह", "वह", "इस", "उस", "एक", "है", "हैं", "था", "थे",
+        "थी", "कर", "करो", "करते", "करना", "देखी", "देखो", "देखते", "आप", "मैं", "हम",
+        "तुम", "क्या", "क्यों", "कैसे", "कब", "कहाँ", "नहीं", "हाँ", "अब", "फिर", "यहाँ",
+        "वहाँ", "मतलब", "इसलिए", "अच्छा", "ठीक", "हैलो", "वीडियो", "बहुत", "थोड़ा", "के",
+        "की", "का", "को", "में", "से", "पर", "ने", "भी", "ही", "हो", "रहा", "रही", "रहे",
     }
 )
 
@@ -179,14 +193,17 @@ def prepare_clean_speech_audio(
     media_path: str,
     *,
     enable_cleanup: bool = True,
+    gentle_denoise: bool = False,
     temp_dir: Optional[str] = None,
     timeout: float = 240.0,
 ) -> str:
     """Extract a temporary ASCII-named 16 kHz mono WAV optimized for Whisper speech recognition.
 
-    When ``enable_cleanup=True``, applies adaptive noise reduction & leveling:
-      ``highpass=f=80,afftdn=nr=10:nf=-40:tn=1,dynaudnorm=f=150:g=15:m=5``
-    with safe automatic fallbacks so stripped FFmpeg builds never fail.
+    When ``enable_cleanup=True``, applies speech-preserving broadcast normalization:
+      ``highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11``
+    (or optional ``gentle_denoise=True`` adding light ``afftdn=nr=4:nf=-45``)
+    so quiet creator microphones (-28 to -22 LUFS) and soft Bengali consonants
+    are preserved cleanly before Whisper runs.
 
     Caller MUST remove the returned file via ``cleanup_temp_audio(path)`` in a ``finally`` block.
     """
@@ -199,11 +216,11 @@ def prepare_clean_speech_audio(
     out_wav = out_dir / f"tubedesk_clean_{uuid.uuid4().hex[:10]}.wav"
 
     ffmpeg = _get_ffmpeg_exe()
-    filter_chain_candidates: List[Optional[str]] = (
-        [CLEAN_SPEECH_FILTER_FULL, CLEAN_SPEECH_FILTER_LITE, None]
-        if enable_cleanup
-        else [None]
-    )
+    if enable_cleanup:
+        primary = CLEAN_SPEECH_FILTER_DENOISE_GENTLE if gentle_denoise else CLEAN_SPEECH_FILTER_FULL
+        filter_chain_candidates: List[Optional[str]] = [primary, CLEAN_SPEECH_FILTER_LITE, None]
+    else:
+        filter_chain_candidates = [None]
 
     last_err = ""
     for flt in filter_chain_candidates:
@@ -248,6 +265,23 @@ def cleanup_temp_audio(path: Optional[str]) -> None:
         pass
 
 
+_NON_LATIN_LANG_CODES = frozenset(
+    {"bn", "hi", "ar", "ja", "ko", "zh", "ur", "ru", "th", "ta", "ne", "fa", "te", "ml"}
+)
+
+
+def _is_non_latin_language(code: Optional[str]) -> bool:
+    raw = str(code or "").strip().lower()
+    if not raw or raw in ("auto", "auto-detect"):
+        return False
+    m = re.search(r"\(([a-z]{2})\)", raw)
+    if m:
+        raw = m.group(1)
+    if raw in _NON_LATIN_LANG_CODES:
+        return True
+    return any(tok in raw for tok in ("bengali", "bangla", "hindi", "arabic", "urdu", "japanese", "korean", "chinese", "nepali", "tamil"))
+
+
 def build_whisper_initial_prompt(
     filename: str,
     *,
@@ -255,26 +289,40 @@ def build_whisper_initial_prompt(
     channel_dna: Optional[Dict[str, Any]] = None,
     max_chars: int = 220,
 ) -> str:
-    """Build a compact Channel DNA + filename glossary prompt for Whisper (<= 220 chars)."""
-    cap = max(40, min(int(max_chars or 220), 220))
+    """Build a script-aware Channel DNA + filename glossary prompt for Whisper.
+
+    For non-Latin targets (e.g. Bengali, Hindi, Arabic), keeps the prompt strictly
+    ``<= 120`` chars containing only short domain terms/proper nouns (no English
+    prose sentences) so Whisper is never pulled toward phonetic transliteration.
+    """
     dna = channel_dna if isinstance(channel_dna, dict) else {}
     if isinstance(dna.get("dna"), dict):
         dna = dna["dna"]
+
+    non_latin = _is_non_latin_language(language) or (
+        not language and _is_non_latin_language(dna.get("primary_language"))
+    )
+    cap = max(40, min(int(max_chars or 220), 120 if non_latin else 220))
 
     candidates: List[str] = []
 
     # 1. Channel identity & keyword pillars (high value for spelling accuracy)
     ch_name = str(dna.get("channel_name") or "").strip()
-    if ch_name:
+    if ch_name and (not non_latin or len(ch_name.split()) <= 3):
         candidates.append(ch_name)
 
     raw_pillars = dna.get("seo_keyword_pillars") or dna.get("keyword_pillars") or ""
     if isinstance(raw_pillars, list):
-        candidates.extend(str(x).strip() for x in raw_pillars if str(x).strip())
+        pillars = [str(x).strip() for x in raw_pillars if str(x).strip()]
     elif isinstance(raw_pillars, str) and raw_pillars.strip():
-        candidates.extend(
-            p.strip() for p in re.split(r"[,;|\n]+", raw_pillars) if p.strip()
-        )
+        pillars = [p.strip() for p in re.split(r"[,;|\n]+", raw_pillars) if p.strip()]
+    else:
+        pillars = []
+
+    for p in pillars:
+        if non_latin and len(p.split()) > 3:
+            continue
+        candidates.append(p)
 
     # 2. Cleaned filename stem terms
     stem = Path(str(filename or "")).stem
@@ -283,22 +331,26 @@ def build_whisper_initial_prompt(
         stem = re.sub(r"[_]+", " ", stem)
         stem = _FILENAME_NOISE_RE.sub(" ", stem)
         stem = re.sub(r"\s{2,}", " ", stem).strip(" -.,")
-        if len(stem) >= 3:
+        if len(stem) >= 3 and (not non_latin or len(stem.split()) <= 4):
             candidates.append(stem)
 
-    # 3. Short positioning phrase if budget permits
-    positioning = str(dna.get("positioning") or "").strip()
-    if positioning:
-        pos_first = re.split(r"[.!?\n—–]+", positioning)[0].strip()
-        if 3 <= len(pos_first) <= 72:
-            candidates.append(pos_first)
+    # 3. Short positioning phrase ONLY for Latin-script targets (never pull Bengali toward English prose)
+    if not non_latin:
+        positioning = str(dna.get("positioning") or "").strip()
+        if positioning:
+            pos_first = re.split(r"[.!?\n—–]+", positioning)[0].strip()
+            if 3 <= len(pos_first) <= 72:
+                candidates.append(pos_first)
 
     # Deduplicate case-insensitively and strip control chars / prompt tags
     seen = set()
     kept: List[str] = []
     cur_len = 0
+    max_tokens = 5 if non_latin else 16
 
     for raw in candidates:
+        if len(kept) >= max_tokens:
+            break
         clean = unicodedata.normalize("NFC", str(raw).translate(_UNICODE_PUNCT_TRANS))
         clean = re.sub(r"[\x00-\x1f\x7f<>]+", " ", clean)
         clean = re.sub(r"\s{2,}", " ", clean).strip(" ,;:-")
@@ -307,14 +359,12 @@ def build_whisper_initial_prompt(
         key = clean.lower()
         if key in seen:
             continue
-        # Reserve space for ", " separator
         sep_len = 2 if kept else 0
         if cur_len + sep_len + len(clean) <= cap:
             kept.append(clean)
             seen.add(key)
             cur_len += sep_len + len(clean)
         elif not kept:
-            # Truncate single over-long anchor cleanly on a word boundary
             trimmed = clean[:cap].rsplit(" ", 1)[0].strip(" ,;:-") or clean[:cap]
             kept.append(trimmed)
             seen.add(key)
@@ -322,8 +372,6 @@ def build_whisper_initial_prompt(
         else:
             break
 
-    # Suppress unused-parameter warnings while keeping signature explicit for future script hints
-    _ = language
     return ", ".join(kept)[:cap].strip(" ,")
 
 

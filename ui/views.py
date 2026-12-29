@@ -7,7 +7,25 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QEvent, QObject, Qt
+
+
+class _NoWheelFilter(QObject):
+    """Ignore mouse-wheel events on QComboBox inside QScrollArea so scrolling never flips settings."""
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        if event.type() == QEvent.Type.Wheel:
+            event.ignore()
+            return True
+        return super().eventFilter(obj, event)
+
+
+def _protect_combo_wheel(combo: QComboBox) -> QComboBox:
+    combo.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    filt = _NoWheelFilter(combo)
+    combo._no_wheel_filter = filt  # keep reference alive
+    combo.installEventFilter(filt)
+    return combo
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -21,6 +39,7 @@ from PyQt6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QTabWidget,
@@ -406,11 +425,22 @@ def build_seo_workspace(win: Any) -> QWidget:
     insp_right_layout.addWidget(win.insp_transcript)
     inspector_splitter.addWidget(insp_right)
     inspector_splitter.setSizes([560, 440])
-    layout.addWidget(inspector_splitter, 1)
+    inspector_splitter.setMinimumHeight(340)
+
+    # Outer scroll area prevents Audio Intelligence or Cloud Creator Skills from crushing Description/Transcript
+    seo_scroll = QScrollArea()
+    seo_scroll.setWidgetResizable(True)
+    seo_scroll.setFrameShape(QFrame.Shape.NoFrame)
+    seo_body = QWidget()
+    seo_body_layout = QVBoxLayout(seo_body)
+    seo_body_layout.setContentsMargins(0, 0, 4, 8)
+    seo_body_layout.setSpacing(10)
+    seo_body_layout.addWidget(inspector_splitter)
 
     from ui.audio_intelligence_panel import AudioIntelligencePanel
 
-    win.audio_intel_panel = AudioIntelligencePanel(win)
+    win.audio_intel_panel = AudioIntelligencePanel(seo_body)
+    win.audio_intel_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     win.audio_intel_panel.title_selected.connect(
         lambda t: win.insp_title.setText(t) if hasattr(win, "insp_title") else None
     )
@@ -419,12 +449,17 @@ def build_seo_workspace(win: Any) -> QWidget:
         if hasattr(win, "_open_shorts_cutter")
         else None
     )
-    layout.addWidget(win.audio_intel_panel)
+    seo_body_layout.addWidget(win.audio_intel_panel)
 
     from ui.cloud_skills_widget import CloudSkillsPanel
 
-    win.cloud_skills_panel = CloudSkillsPanel(win)
-    layout.addWidget(win.cloud_skills_panel)
+    win.cloud_skills_panel = CloudSkillsPanel(win, parent=seo_body)
+    win.cloud_skills_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    seo_body_layout.addWidget(win.cloud_skills_panel)
+    seo_body_layout.addStretch(1)
+
+    seo_scroll.setWidget(seo_body)
+    layout.addWidget(seo_scroll, 1)
     return page
 
 
@@ -573,10 +608,13 @@ def build_publish_workspace(win: Any) -> QWidget:
     layout.addWidget(win.yt_table, 2)
 
     yt_action_layout = QHBoxLayout()
-    win.btn_start_upload = QPushButton("Upload && Schedule")
+    win.btn_start_upload = QPushButton("Upload to YouTube")
     win.btn_start_upload.setObjectName("primaryBtn")
     win.btn_start_upload.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_start_upload.setFixedHeight(40)
+    win.btn_start_upload.setMinimumHeight(42)
+    win.btn_start_upload.setToolTip(
+        "Review target channel, visibility, and thumbnail before uploading to YouTube"
+    )
     win.btn_start_upload.clicked.connect(win._start_youtube_upload)
     yt_action_layout.addWidget(win.btn_start_upload, 3)
     win.btn_stop_upload = QPushButton("Cancel upload")
@@ -851,6 +889,7 @@ def build_settings_workspace(win: Any) -> QWidget:
     win.execution_mode_combo.addItem("TubeDesk Cloud (Zero Setup)", EXECUTION_MODE_CLOUD)
     idx = win.execution_mode_combo.findData(_settings.get("execution_mode") or EXECUTION_MODE_LOCAL)
     win.execution_mode_combo.setCurrentIndex(max(0, idx))
+    _protect_combo_wheel(win.execution_mode_combo)
     engine_layout.addWidget(win.execution_mode_combo)
     win.execution_mode_combo.currentIndexChanged.connect(win._on_execution_mode_changed)
     ai_lay.addWidget(engine_box)
@@ -892,10 +931,18 @@ def build_settings_workspace(win: Any) -> QWidget:
     auto_layout = QVBoxLayout(auto_box)
     win.mode_combo = QComboBox()
     win.mode_combo.addItems([
-        "Review first (generate SEO & captions before uploading)",
-        "Full Auto-Pilot (generate + upload private)",
+        "Review first (local bundle only — never uploads automatically)",
     ])
+    win.mode_combo.setCurrentIndex(0)
+    _protect_combo_wheel(win.mode_combo)
     auto_layout.addWidget(win.mode_combo)
+    safe_wf_note = QLabel(
+        "Queue processing saves local bundles only. All YouTube uploads happen exclusively "
+        "from the Publish tab after explicit confirmation."
+    )
+    safe_wf_note.setObjectName("statusLabel")
+    safe_wf_note.setWordWrap(True)
+    auto_layout.addWidget(safe_wf_note)
     win.chk_auto_bundle = QCheckBox("Organize each video into its own ready folder")
     win.chk_auto_bundle.setChecked(True)
     auto_layout.addWidget(win.chk_auto_bundle)

@@ -122,11 +122,13 @@ class ThumbnailEngineCard(QGroupBox):
         current_mode = str(settings.get("thumbnail_mode") or "browser").lower()
 
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 16, 12, 12)
         lay.setSpacing(10)
 
         # ── Mode 1: Visible Browser Automation (Free) ────────────
         self.radio_browser = QRadioButton("1. Visible Browser Automation (Free — Gemini / ChatGPT)")
-        self.radio_browser.setStyleSheet("font-weight: 700;")
+        self.radio_browser.setMinimumHeight(24)
+        self.radio_browser.setStyleSheet("font-weight: 700; padding: 2px 0;")
         lay.addWidget(self.radio_browser)
 
         self.panel_browser = QFrame()
@@ -154,12 +156,12 @@ class ThumbnailEngineCard(QGroupBox):
         win.thumb_engine_combo.setCurrentIndex(idx if idx >= 0 else 0)
         win.thumb_engine_combo.currentIndexChanged.connect(self._persist)
         brow.addWidget(win.thumb_engine_combo, 1)
+        blay.addLayout(brow)
 
         win.chk_show_browser = QCheckBox("Show live browser window while generating")
         win.chk_show_browser.setChecked(not bool(settings.get("thumbnail_headless", False)))
         win.chk_show_browser.toggled.connect(self._persist)
-        brow.addWidget(win.chk_show_browser)
-        blay.addLayout(brow)
+        blay.addWidget(win.chk_show_browser)
 
         # Honest two-part session status badges
         status_row = QHBoxLayout()
@@ -230,7 +232,8 @@ class ThumbnailEngineCard(QGroupBox):
 
         # ── Mode 2: Fast Image API ───────────────────────────────
         self.radio_api = QRadioButton("2. Fast Image API (TubeDesk Cloud or Your Own Key)")
-        self.radio_api.setStyleSheet("font-weight: 700;")
+        self.radio_api.setMinimumHeight(24)
+        self.radio_api.setStyleSheet("font-weight: 700; padding: 2px 0;")
         lay.addWidget(self.radio_api)
 
         self.panel_api = QFrame()

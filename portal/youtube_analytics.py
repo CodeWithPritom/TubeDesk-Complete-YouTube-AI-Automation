@@ -1,11 +1,38 @@
 import os
 import json
 import re
+import shlex
 import threading
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from collections import Counter
+
+
+def parse_channel_keywords(raw: Any) -> List[str]:
+    """Parse YouTube brandingSettings.channel.keywords cleanly (handles quoted multi-word phrases)."""
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    try:
+        tokens = shlex.split(text)
+    except ValueError:
+        tokens = [
+            m.strip().strip('"').strip("'")
+            for m in re.findall(r'"[^"]+"|\'[^\']+\'|\S+', text)
+        ]
+    seen = set()
+    out: List[str] = []
+    for tok in tokens:
+        clean = tok.strip().strip('"').strip("'").strip()
+        if not clean:
+            continue
+        low = clean.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        out.append(clean)
+    return out
 
 import httpx
 
@@ -254,6 +281,7 @@ class YouTubeAnalytics:
                             channel_info["description"] = meta.get("description")
                         if meta.get("keywords"):
                             channel_info["keywords"] = meta.get("keywords")
+                            channel_info["keywords_list"] = parse_channel_keywords(meta.get("keywords"))
                         
                         avatar_list = meta.get("avatar", {}).get("thumbnails", [])
                         if avatar_list:
@@ -424,6 +452,7 @@ class YouTubeAnalytics:
                         "country": snippet.get("country", ""),
                         "published_at": snippet.get("publishedAt", ""),
                         "keywords": branding.get("keywords", ""),
+                        "keywords_list": parse_channel_keywords(branding.get("keywords", "")),
                         "uploads_playlist_id": uploads_playlist_id
                     }
                     self.cached_channel = channel_data
@@ -541,6 +570,7 @@ class YouTubeAnalytics:
                 "avatar": channel.get("avatar", ""),
                 "description": channel.get("description", ""),
                 "keywords": channel.get("keywords", ""),
+                "keywords_list": parse_channel_keywords(channel.get("keywords", "")),
                 "subscriber_count": channel.get("subscriber_count", 0),
                 "total_lifetime_views": channel.get("view_count", 0),
                 "total_videos": channel.get("video_count", 0),
@@ -605,6 +635,7 @@ class YouTubeAnalytics:
             "avatar": channel.get("avatar", ""),
             "description": channel.get("description", ""),
             "keywords": channel.get("keywords", ""),
+            "keywords_list": parse_channel_keywords(channel.get("keywords", "")),
             "subscriber_count": channel.get("subscriber_count", 0),
             "total_lifetime_views": channel.get("view_count", 0),
             "total_videos": channel.get("video_count", 0),

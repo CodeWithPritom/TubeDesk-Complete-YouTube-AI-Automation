@@ -14,13 +14,54 @@ Key guarantees:
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterator, Optional, Tuple
+
+
+@contextlib.contextmanager
+def safe_playwright_stdio() -> Iterator[None]:
+    """Ensure stdin/stdout/stderr expose valid OS file descriptors while Playwright spawns Node.
+
+    PyInstaller ``--noconsole`` builds replace stdio with ``None`` or a custom
+    ``AppLogStream`` whose ``fileno()`` raises ``io.UnsupportedOperation``.
+    Temporarily swapping only invalid streams to ``os.devnull`` prevents the
+    ``TubeDesk log stream has no fileno`` crash and restores everything cleanly.
+    """
+    saved: list[tuple[str, Any, Any]] = []
+    try:
+        for name, mode in (("stdin", "r"), ("stdout", "w"), ("stderr", "w")):
+            cur = getattr(sys, name, None)
+            needs_swap = True
+            if cur is not None and hasattr(cur, "fileno"):
+                try:
+                    fd = cur.fileno()
+                    if isinstance(fd, int) and fd >= 0:
+                        needs_swap = False
+                except Exception:
+                    needs_swap = True
+            if needs_swap:
+                fh = open(os.devnull, mode, encoding="utf-8", errors="ignore")
+                setattr(sys, name, fh)
+                saved.append((name, cur, fh))
+        yield
+    finally:
+        for name, orig, fh in saved:
+            try:
+                setattr(sys, name, orig)
+            except Exception:
+                pass
+            try:
+                fh.close()
+            except Exception:
+                pass
 
 _LOGIN_PROCS_LOCK = threading.Lock()
 _ACTIVE_LOGIN_PROCS: Dict[str, subprocess.Popen] = {}
@@ -371,7 +412,8 @@ def verify_session_live(
     pw = None
     context = None
     try:
-        pw = sync_playwright().start()
+        with safe_playwright_stdio():
+            pw = sync_playwright().start()
         kwargs = stealth_launch_kwargs(str(profile_dir), headless=headless)
         last_err = None
         for channel in ("chrome", "msedge", None):

@@ -266,16 +266,19 @@ def probe_media_duration(path: str) -> float:
     return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
 
+CHUNK_OVERLAP_SECONDS = 2.0
+
+
 def extract_audio_for_cloud(
     video_path: str,
     *,
     preferred_format: str = "opus",
     sample_rate: int = 16000,
-    bitrate_kbps: int = 18,
+    bitrate_kbps: int = 24,
     progress_callback: ProgressCb = None,
 ) -> str:
     """
-    Extract lightweight 16 kHz mono audio (~16–20 kbps) for cloud upload.
+    Extract lightweight 16 kHz mono audio (~24 kbps Opus / 28 kbps MP3) for cloud upload.
     Prefer Opus; fall back to MP3. Caller must delete the file.
     """
     ffmpeg = get_ffmpeg_path()
@@ -293,7 +296,7 @@ def extract_audio_for_cloud(
     if progress_callback:
         progress_callback(0.05, "Extracting compressed audio for cloud upload…")
 
-    bitrate_kbps = max(16, min(20, int(bitrate_kbps)))
+    bitrate_kbps = max(16, min(32, int(bitrate_kbps)))
     use_opus = preferred_format != "mp3"
     suffix = ".opus" if use_opus else ".mp3"
     fd, out_path = tempfile.mkstemp(prefix="tubedesk_audio_", suffix=suffix)
@@ -311,7 +314,7 @@ def extract_audio_for_cloud(
             cmd = [
                 ffmpeg, "-y", "-i", str(video),
                 "-vn", "-ac", "1", "-ar", str(sample_rate),
-                "-c:a", "libmp3lame", "-b:a", "20k",
+                "-c:a", "libmp3lame", "-b:a", "28k",
                 out_path,
             ]
 
@@ -357,7 +360,7 @@ def _encode_chunk(
         "-t", f"{max(0.1, duration):.3f}",
         "-i", source_path,
         "-vn", "-ac", "1", "-ar", str(sample_rate),
-        "-c:a", "libopus", "-b:a", "16k",
+        "-c:a", "libopus", "-b:a", "24k",
         out_path,
     ]
     result = _run_ffmpeg(cmd)
@@ -372,7 +375,7 @@ def _encode_chunk(
             "-t", f"{max(0.1, duration):.3f}",
             "-i", source_path,
             "-vn", "-ac", "1", "-ar", str(sample_rate),
-            "-c:a", "libmp3lame", "-b:a", "20k",
+            "-c:a", "libmp3lame", "-b:a", "28k",
             out_path,
         ]
         result = _run_ffmpeg(cmd)
@@ -457,16 +460,19 @@ def split_audio_for_cloud(
                 )
 
             actual_dur = probe_media_duration(path) or length
+            has_more = (start + length) < (duration - 0.05)
+            overlap_sec = CHUNK_OVERLAP_SECONDS if (has_more and length > CHUNK_OVERLAP_SECONDS + 2.0) else 0.0
             chunks.append(
                 {
                     "path": path,
                     "offset_seconds": start,
                     "duration_seconds": actual_dur,
+                    "overlap_seconds": overlap_sec,
                     "index": index,
                     "owned": True,
                 }
             )
-            start += length
+            start += max(4.0, length - overlap_sec) if has_more else length
             index += 1
             if progress_callback:
                 progress_callback(
@@ -493,7 +499,7 @@ def _format_ts(seconds: float) -> str:
 
 
 def merge_chunk_transcripts(parts: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
-    """Merge sequential chunk transcripts, offsetting timestamps by each chunk start."""
+    """Merge sequential chunk transcripts, offsetting timestamps and deduplicating overlap zones."""
     texts: List[str] = []
     segments: List[Dict[str, Any]] = []
     duration = 0.0
@@ -501,13 +507,14 @@ def merge_chunk_transcripts(parts: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     credits_charged = 0
     credits_remaining = None
     charged_any = False
+    prev_max_end = 0.0
 
-    for part in parts:
+    def _norm_txt(val: str) -> str:
+        return re.sub(r"\s+", " ", str(val or "").strip().lower()).strip(" .,!?;:")
+
+    for p_idx, part in enumerate(parts):
         offset = float(part.get("offset_seconds") or 0.0)
         payload = part.get("result") or {}
-        text = (payload.get("text") or "").strip()
-        if text:
-            texts.append(text)
         language = payload.get("language") or language
         chunk_dur = float(payload.get("duration") or part.get("duration_seconds") or 0.0)
         duration = max(duration, offset + chunk_dur)
@@ -519,16 +526,42 @@ def merge_chunk_transcripts(parts: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
                 pass
         if payload.get("credits_remaining") is not None:
             credits_remaining = payload.get("credits_remaining")
-        for seg in payload.get("segments") or []:
+
+        raw_segs = payload.get("segments") or []
+        part_added_text: List[str] = []
+        chunk_end_high = prev_max_end
+        for seg in raw_segs:
             if not isinstance(seg, dict):
                 continue
             start = float(seg.get("start") or 0.0) + offset
             end = float(seg.get("end") or start) + offset
+            seg_text = str(seg.get("text") or "").strip()
+            mid = 0.5 * (start + end)
+
+            # Deduplicate 2s overlap zone cleanly without dropping real quiet speech
+            if p_idx > 0 and prev_max_end > 0.0:
+                if mid <= prev_max_end - 0.35:
+                    continue
+                if segments and start <= prev_max_end + 1.0:
+                    if _norm_txt(seg_text) and _norm_txt(seg_text) == _norm_txt(segments[-1].get("text") or ""):
+                        continue
+
             item = dict(seg)
             item["start"] = start
             item["end"] = end
             item["timestamp"] = _format_ts(start)
             segments.append(item)
+            if seg_text:
+                part_added_text.append(seg_text)
+            chunk_end_high = max(chunk_end_high, end)
+
+        prev_max_end = chunk_end_high
+        if part_added_text:
+            texts.append(" ".join(part_added_text))
+        elif not raw_segs:
+            text = (payload.get("text") or "").strip()
+            if text:
+                texts.append(text)
 
     timestamped = "\n".join(
         f"{seg.get('timestamp') or _format_ts(float(seg.get('start') or 0))} - {seg.get('text') or ''}".rstrip()

@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -231,13 +232,14 @@ class CloudSkillsPanel(QFrame):
 
         self.cards_host = QWidget()
         self.cards_layout = QVBoxLayout(self.cards_host)
-        self.cards_layout.setContentsMargins(0, 0, 0, 0)
-        self.cards_layout.setSpacing(6)
+        self.cards_layout.setContentsMargins(0, 0, 4, 0)
+        self.cards_layout.setSpacing(8)
+        self.cards_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.cards_host)
-        scroll.setMinimumHeight(168)
-        scroll.setMaximumHeight(280)
+        scroll.setMinimumHeight(220)
+        scroll.setMaximumHeight(360)
         root.addWidget(scroll)
 
         self.lbl_attribution = QLabel("Select a skill to see which key will be billed.")
@@ -376,9 +378,10 @@ class CloudSkillsPanel(QFrame):
     def _skill_card(self, skill: Dict[str, Any], *, runnable: bool) -> QFrame:
         card = QFrame()
         card.setObjectName("panelCard")
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(8, 6, 8, 6)
-        layout.setSpacing(6)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
 
         top = QHBoxLayout()
         name = QLabel(str(skill.get("name") or skill.get("slug") or "Skill"))
@@ -404,12 +407,14 @@ class CloudSkillsPanel(QFrame):
             else "Available after you connect 1 Cloud Key."
         )
         billed.setWordWrap(True)
+        billed.setMinimumHeight(24)
         billed.setObjectName("engineBillingBanner")
         billed.setProperty("skillCost", cost)
         layout.addWidget(billed)
 
         btn = QPushButton("Run Skill")
         btn.setObjectName("primaryBtn")
+        btn.setMinimumHeight(32)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setEnabled(runnable)
         if runnable:

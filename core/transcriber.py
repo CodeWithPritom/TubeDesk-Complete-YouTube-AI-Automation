@@ -374,10 +374,10 @@ class VideoTranscriber:
         lang_param = None if (language in (None, "auto", "Auto-Detect")) else language
 
         vad_params = dict(
-            threshold=0.5,
-            min_speech_duration_ms=250,
-            min_silence_duration_ms=500,
-            speech_pad_ms=400,
+            threshold=0.38,
+            min_speech_duration_ms=200,
+            min_silence_duration_ms=700,
+            speech_pad_ms=450,
         )
         base_kwargs = dict(
             beam_size=beam_size,

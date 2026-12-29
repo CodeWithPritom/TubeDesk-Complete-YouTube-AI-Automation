@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -51,6 +52,7 @@ class AudioIntelligencePanel(QFrame):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("audioIntelligencePanel")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._expanded = False
         self._title_variants: List[str] = []
         self._viral_clips: List[Dict[str, Any]] = []
@@ -177,7 +179,9 @@ class AudioIntelligencePanel(QFrame):
         if self._title_variants:
             for idx, title in enumerate(self._title_variants, start=1):
                 btn = QPushButton(f"{idx}. {title}")
-                btn.setStyleSheet("text-align: left; padding: 4px 8px;")
+                btn.setMinimumHeight(32)
+                btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+                btn.setStyleSheet("text-align: left; padding: 6px 10px;")
                 btn.clicked.connect(lambda _checked=False, t=title: self.title_selected.emit(t))
                 self.variants_box.addWidget(btn)
         else:
@@ -206,6 +210,8 @@ class AudioIntelligencePanel(QFrame):
                 row.addWidget(info, 1)
 
                 btn_cut = QPushButton("Send to Shorts Cutter")
+                btn_cut.setMinimumHeight(32)
+                btn_cut.setStyleSheet("padding: 6px 12px;")
                 btn_cut.clicked.connect(
                     lambda _checked=False, s=st, e=en, t=title: self.send_clip_to_shorts.emit(s, e, t)
                 )
@@ -215,6 +221,3 @@ class AudioIntelligencePanel(QFrame):
             empty_c = QLabel("No viral clips detected yet.")
             empty_c.setObjectName("mutedLabel")
             self.clips_box.addWidget(empty_c)
-
-        if (self._title_variants or self._viral_clips) and not self._expanded:
-            self._toggle_expanded()

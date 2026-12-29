@@ -404,6 +404,65 @@ async function loadAuthStatus() {
   }
 }
 
+function channelInitials(name) {
+  const parts = String(name || "").trim().replace(/[_-]+/g, " ").split(/\s+/).filter(Boolean);
+  if (!parts.length) return "TD";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+function setAvatarWithFallback(imgEl, url, channelName, sizeClass) {
+  if (!imgEl) return;
+  const fallbackId = `${imgEl.id}-monogram`;
+  let mono = document.getElementById(fallbackId);
+  if (!mono) {
+    mono = document.createElement("span");
+    mono.id = fallbackId;
+    mono.className = `avatar-monogram ${sizeClass || ""}`.trim();
+    imgEl.parentNode?.insertBefore(mono, imgEl.nextSibling);
+  }
+  mono.textContent = channelInitials(channelName);
+
+  const showMono = () => {
+    imgEl.hidden = true;
+    mono.hidden = false;
+  };
+  const cleanUrl = String(url || "").trim();
+  if (!cleanUrl) {
+    showMono();
+    return;
+  }
+  imgEl.setAttribute("referrerpolicy", "no-referrer");
+  imgEl.onerror = showMono;
+  imgEl.onload = () => {
+    imgEl.hidden = false;
+    mono.hidden = true;
+  };
+  imgEl.src = cleanUrl;
+  imgEl.hidden = false;
+  mono.hidden = true;
+}
+
+function parseKeywordsSafe(channel) {
+  if (Array.isArray(channel?.keywords_list) && channel.keywords_list.length) {
+    return channel.keywords_list.map((t) => String(t).replace(/^["']+|["']+$/g, "").trim()).filter((t) => t.length > 1);
+  }
+  const raw = String(channel?.keywords || "").trim();
+  if (!raw) return [];
+  const matches = raw.match(/"[^"]+"|'[^']+'|\S+/g) || [];
+  const seen = new Set();
+  const out = [];
+  for (const m of matches) {
+    const clean = m.replace(/^["']+|["']+$/g, "").trim();
+    if (clean.length < 2) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
 function paintAccountChrome(channel, authStatus) {
   const connected = !!channel.connected && !!(channel.title || channel.id);
   const chip = document.getElementById("account-chip");
@@ -425,11 +484,12 @@ function paintAccountChrome(channel, authStatus) {
       : "Channel DNA active";
   }
   if (avatar) {
-    if (connected && channel.avatar) {
-      avatar.src = channel.avatar;
-      avatar.hidden = false;
+    if (connected) {
+      setAvatarWithFallback(avatar, channel.avatar, channel.title || "Channel", "sm");
     } else {
       avatar.hidden = true;
+      const mono = document.getElementById("header-avatar-monogram");
+      if (mono) mono.hidden = true;
     }
   }
   if (badge) {
@@ -513,21 +573,11 @@ function paintHero(channel) {
   );
   const avatar = document.getElementById("hero-avatar");
   if (avatar) {
-    if (channel.avatar) {
-      avatar.src = channel.avatar;
-      avatar.hidden = false;
-    } else {
-      avatar.hidden = true;
-    }
+    setAvatarWithFallback(avatar, channel.avatar, channel.title || "Channel", "lg");
   }
   const tags = document.getElementById("hero-tags");
   if (tags) {
-    const raw = String(channel.keywords || "")
-      .replace(/'/g, " ")
-      .split(/\s+/)
-      .map((t) => t.trim())
-      .filter((t) => t.length > 2)
-      .slice(0, 10);
+    const raw = parseKeywordsSafe(channel).slice(0, 10);
     tags.innerHTML = raw.map((t) => `<span class="tag" onclick="copyText('${esc(t)}','Tag')">#${esc(t)}</span>`).join("");
   }
 }
@@ -584,7 +634,7 @@ function renderAnalytics(summary) {
     } else {
       ovOut.innerHTML = outs.slice(0, 4).map((v) => `
         <div class="list-item clickable" onclick="openAuditDrawerById('${esc(v.id)}')">
-          <img src="${esc(v.thumbnail || "")}" alt="" onerror="this.style.display='none'">
+          <img src="${esc(v.thumbnail || "")}" referrerpolicy="no-referrer" alt="" onerror="this.style.display='none'">
           <div class="meta">
             <div class="title" title="${esc(v.title)}">${esc(v.title)}</div>
             <div class="sub">${fmt(v.view_count)} views · ${esc(v.age_label || "")} · ${scoreBadgeHtml(v.audit?.score)}</div>
@@ -672,7 +722,7 @@ function renderVideoList(containerId, videos, ranked) {
   el.innerHTML = videos.map((v, idx) => `
     <div class="list-item clickable" onclick="openAuditDrawerById('${esc(v.id)}')">
       <span class="rank">${ranked ? idx + 1 : "!"}</span>
-      <img src="${esc(v.thumbnail || "")}" alt="" onerror="this.style.display='none'">
+      <img src="${esc(v.thumbnail || "")}" referrerpolicy="no-referrer" alt="" onerror="this.style.display='none'">
       <div class="meta">
         <div class="title" title="${esc(v.title)}">${esc(v.title)}</div>
         <div class="sub">${fmt(v.view_count)} views · ${v.engagement_rate || 0}% eng ${outlierBadgeHtml(v.outlier_multiplier)}</div>
@@ -693,7 +743,7 @@ function renderAuditTable(videos) {
     <tr onclick="openAuditDrawerById('${esc(v.id)}')">
       <td>
         <div class="tbl-video-cell">
-          <img src="${esc(v.thumbnail || "")}" alt="" onerror="this.style.display='none'">
+          <img src="${esc(v.thumbnail || "")}" referrerpolicy="no-referrer" alt="" onerror="this.style.display='none'">
           <div>
             <div class="tbl-video-title">${esc(v.title)}</div>
             <div class="muted" style="font-size:11px;">${esc(v.duration || "")} · ${esc(v.age_label || "")}</div>
@@ -722,7 +772,7 @@ function renderVideos(videos) {
   container.innerHTML = videos.map((v) => `
     <article class="video-card clickable ${v.is_outlier ? "is-outlier" : ""}" onclick="openAuditDrawerById('${esc(v.id)}')">
       <div class="video-thumb-wrap">
-        <img class="video-thumb" src="${esc(v.thumbnail || "")}" alt="" loading="lazy">
+        <img class="video-thumb" src="${esc(v.thumbnail || "")}" referrerpolicy="no-referrer" alt="" loading="lazy" onerror="this.style.display='none'">
         ${v.outlier_multiplier >= 1.25 ? `<span class="thumb-badge-tl">${Number(v.outlier_multiplier).toFixed(1)}x</span>` : ""}
         ${v.audit ? `<span class="thumb-badge-tr">${v.audit.score}/100</span>` : ""}
         <span class="video-duration">${esc(v.duration || "")}</span>
@@ -890,7 +940,7 @@ async function runCompetitorSpy() {
     document.getElementById("comp-title").textContent = ch.title || query;
     document.getElementById("comp-handle").textContent = ch.custom_url || "";
     const av = document.getElementById("comp-avatar");
-    if (av) { if (ch.avatar) { av.src = ch.avatar; av.hidden = false; } else { av.hidden = true; } }
+    if (av) { setAvatarWithFallback(av, ch.avatar, ch.title || query, "lg"); }
     document.getElementById("comp-subs").textContent = fmt(ch.subscriber_count);
     document.getElementById("comp-median").textContent = fmt(payload.median_views);
     document.getElementById("comp-avg").textContent = fmt(payload.avg_views);
@@ -911,7 +961,7 @@ async function runCompetitorSpy() {
     grid.innerHTML = sorted.map((v, idx) => `
       <article class="video-card ${v.is_outlier ? "is-outlier" : ""}">
         <div class="video-thumb-wrap">
-          <img class="video-thumb" src="${esc(v.thumbnail || "")}" alt="" loading="lazy">
+          <img class="video-thumb" src="${esc(v.thumbnail || "")}" referrerpolicy="no-referrer" alt="" loading="lazy" onerror="this.style.display='none'">
           ${v.outlier_multiplier ? `<span class="thumb-badge-tl">${Number(v.outlier_multiplier).toFixed(1)}x</span>` : ""}
           <span class="video-duration">${esc(v.duration || "")}</span>
         </div>

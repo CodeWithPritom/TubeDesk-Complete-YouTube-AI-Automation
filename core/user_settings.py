@@ -40,6 +40,7 @@ def _defaults() -> Dict[str, Any]:
         "pin_seo_language_to_dna": False,
         "deep_audio_analysis": True,
         "speech_audio_cleanup": True,
+        "workflow_mode": "review_first",
         "auto_upload_captions": False,
         "ai_provider": "groq",
         "ai_model": "",
@@ -116,6 +117,9 @@ def load_user_settings() -> Dict[str, Any]:
         if raw_sac is None
         else (raw_sac is True or str(raw_sac).strip().lower() in ("1", "true", "yes"))
     )
+    raw_wf = str(data.get("workflow_mode") or "review_first").strip().lower()
+    # Safety lock: Queue workflow is strictly local review_first (uploads only from Publish tab).
+    data["workflow_mode"] = "review_first" if raw_wf != "review_first" else "review_first"
     raw_caps = data.get("auto_upload_captions")
     data["auto_upload_captions"] = raw_caps is True or str(raw_caps).strip().lower() in (
         "1",

@@ -125,7 +125,9 @@ class FeedCard(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 8)
         layout.setSpacing(6)
-        thumb_w, thumb_h = (220, 124) if compact else (280, 158)
+        thumb_w, thumb_h = (316, 178) if compact else (280, 158)
+        if compact:
+            self.setFixedWidth(332)
         thumb = QLabel()
         thumb.setFixedSize(thumb_w, thumb_h)
         thumb.setPixmap(_thumb_pixmap(thumb_path, thumb_w, thumb_h, duration or "Preview"))
@@ -295,43 +297,53 @@ class CtrPreviewDialog(QDialog):
         for ref in REFERENCE_CARDS:
             cards.append({**ref, "thumb_path": "", "avatar_path": "", "highlight": False})
 
-        columns = 1 if compact else 3
-        for i, card in enumerate(cards[: 1 if compact else 3] if compact else cards[:3]):
-            widget = FeedCard(
-                title=card["title"],
-                channel=card["channel"],
-                views=card["views"],
-                age=card["age"],
-                duration=card["duration"],
-                thumb_path=card.get("thumb_path") or "",
-                avatar_path=card.get("avatar_path") or "",
-                theme=theme,
-                compact=compact,
-                highlight=bool(card.get("highlight")),
-            )
-            self.feed_layout.addWidget(widget, i // columns, i % columns)
         if compact:
-            # Mobile shows the creator card plus one local reference underneath.
-            ref = REFERENCE_CARDS[0]
-            widget = FeedCard(
-                title=ref["title"],
-                channel=ref["channel"],
-                views=ref["views"],
-                age=ref["age"],
-                duration=ref["duration"],
-                theme=theme,
-                compact=True,
-            )
-            self.feed_layout.addWidget(widget, 1, 0)
-        elif len(cards) > 3:
-            for i, card in enumerate(cards[3:], start=0):
+            # Center the mobile feed column cleanly without an awkward blank right area.
+            self.feed_layout.setColumnStretch(0, 1)
+            self.feed_layout.setColumnStretch(1, 0)
+            self.feed_layout.setColumnStretch(2, 1)
+            for i in range(min(2, len(cards))):
+                card = cards[i]
                 widget = FeedCard(
                     title=card["title"],
                     channel=card["channel"],
                     views=card["views"],
                     age=card["age"],
                     duration=card["duration"],
+                    thumb_path=card.get("thumb_path") or "",
+                    avatar_path=card.get("avatar_path") or "",
+                    theme=theme,
+                    compact=True,
+                    highlight=bool(card.get("highlight")),
+                )
+                self.feed_layout.addWidget(widget, i, 1, Qt.AlignmentFlag.AlignHCenter)
+        else:
+            self.feed_layout.setColumnStretch(0, 0)
+            self.feed_layout.setColumnStretch(1, 0)
+            self.feed_layout.setColumnStretch(2, 0)
+            for i, card in enumerate(cards[:3]):
+                widget = FeedCard(
+                    title=card["title"],
+                    channel=card["channel"],
+                    views=card["views"],
+                    age=card["age"],
+                    duration=card["duration"],
+                    thumb_path=card.get("thumb_path") or "",
+                    avatar_path=card.get("avatar_path") or "",
                     theme=theme,
                     compact=False,
+                    highlight=bool(card.get("highlight")),
                 )
-                self.feed_layout.addWidget(widget, 1, i)
+                self.feed_layout.addWidget(widget, 0, i)
+            if len(cards) > 3:
+                for i, card in enumerate(cards[3:], start=0):
+                    widget = FeedCard(
+                        title=card["title"],
+                        channel=card["channel"],
+                        views=card["views"],
+                        age=card["age"],
+                        duration=card["duration"],
+                        theme=theme,
+                        compact=False,
+                    )
+                    self.feed_layout.addWidget(widget, 1, i)

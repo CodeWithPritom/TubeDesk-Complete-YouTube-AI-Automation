@@ -7,6 +7,7 @@ crash on .write() or .isatty() unless those streams are replaced early.
 
 from __future__ import annotations
 
+import io
 import logging
 import sys
 import threading
@@ -77,7 +78,14 @@ class AppLogStream:
         return False
 
     def fileno(self) -> int:
-        raise OSError("TubeDesk log stream has no fileno")
+        if self._fallback is not None:
+            try:
+                fd = self._fallback.fileno()
+                if isinstance(fd, int) and fd >= 0:
+                    return fd
+            except Exception:
+                pass
+        raise io.UnsupportedOperation("TubeDesk log stream has no fileno")
 
     def readable(self) -> bool:
         return False

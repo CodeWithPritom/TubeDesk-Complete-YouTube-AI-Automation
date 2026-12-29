@@ -147,7 +147,10 @@ class ChatGPTThumbnailGenerator:
             raise RuntimeError(_playwright_unavailable_message())
 
         from playwright.sync_api import sync_playwright
-        self._pw = sync_playwright().start()
+        from core.browser_session import safe_playwright_stdio
+
+        with safe_playwright_stdio():
+            self._pw = sync_playwright().start()
         
         launch_kwargs = stealth_launch_kwargs(self.profile_dir, headless=self.headless)
 
