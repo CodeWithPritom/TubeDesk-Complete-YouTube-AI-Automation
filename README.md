@@ -1,12 +1,13 @@
 # TubeDesk — Open-Source YouTube Automation & Growth Studio
 
-**Free VidIQ & 1of10 Alternative + Complete Local/Hybrid YouTube Automation Studio for Windows**
+**Free, open-source VidIQ / 1of10 alternative + Audio-First YouTube Automation Studio**  
+Local `faster-whisper`, 100-pt SEO audits, competitor outlier spy, 9:16 Shorts & batch uploader for Windows x64.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Latest Release](https://img.shields.io/github/v/release/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation?color=1473e6&label=Release)](https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/latest)
+[![Tests: 208 passing](https://img.shields.io/badge/Tests-208%20passing-2d9d78.svg)](tests/)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4.svg)](build/BUILD_WINDOWS.md)
 [![Python 3.11+ · PyQt6](https://img.shields.io/badge/Python%203.11%2B-PyQt6-3776AB.svg)](requirements.txt)
-[![Tests Passing](https://img.shields.io/badge/Tests-Passing-2d9d78.svg)](tests/)
-[![Latest Release](https://img.shields.io/github/v/release/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation?color=1473e6&label=Release)](https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/latest)
 
 **TubeDesk** is an open-source **YouTube automation studio** built as a **PyQt6 desktop app** for Windows — and a **free 1of10 alternative** and **open-source VidIQ alternative** with a built-in **local AI Growth Studio**. Run local **faster-whisper transcription** (GPU or CPU) paired with **Audio-First video intelligence**, generate high-CTR AI YouTube SEO packages, create 16:9 thumbnails, cut 9:16 Shorts, audit uploads with a **100-point packaging scorer**, spy on competitor **outlier videos (≥2.0x)**, and batch upload/schedule to YouTube while keeping your files and API keys under your control.
 
@@ -253,11 +254,17 @@ Cloud API contract: [`docs/CLOUD_API_CONTRACT.md`](docs/CLOUD_API_CONTRACT.md) �
 
 ---
 
-## Security & Community
+## Contributing & Community
 
-- **Contributing:** See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
-- **Security vulnerabilities:** Please report privately per [`SECURITY.md`](SECURITY.md).
-- **Never commit secrets** (`.env`, OAuth JSON, tokens, or personal channel memory). Release builds run `build/scan_release.py` automatically to prevent leaks.
+TubeDesk is built in the open for creators and developers. Contributions of all sizes are welcome!
+
+- **Start contributing:** Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for fork/branch setup, Zero-Bloat & Zero Silent Upload guardrails, and test commands.
+- **Good first issues:** Browse open [`good first issue`](https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) tasks to make your first PR.
+- **Questions & ideas:** Join [GitHub Discussions](https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/discussions) or open a structured [Bug Report / Feature Request](https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/issues/new/choose).
+- **Community & security:** Follow [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) and report vulnerabilities privately per [`SECURITY.md`](SECURITY.md).
+- **Never commit secrets:** Release builds and pull-request CI run `build/scan_release.py` automatically to prevent leaking `.env`, OAuth tokens, or personal channel memory.
+
+> If TubeDesk saves you editing, transcription, or SEO time, consider starring the repo so other creators can find it.
 
 ## License
 

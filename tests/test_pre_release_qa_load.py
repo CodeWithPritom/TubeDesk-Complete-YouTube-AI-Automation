@@ -471,8 +471,11 @@ class TestNonJsonOfflineUnicodeAndOpenSource(unittest.TestCase):
             "CODE_OF_CONDUCT.md",
             "CONTRIBUTING.md",
             "README.md",
-            ".github/ISSUE_TEMPLATE/bug_report.md",
-            ".github/ISSUE_TEMPLATE/feature_request.md",
+            ".github/ISSUE_TEMPLATE/bug_report.yml",
+            ".github/ISSUE_TEMPLATE/feature_request.yml",
+            ".github/ISSUE_TEMPLATE/config.yml",
+            ".github/CODEOWNERS",
+            ".github/workflows/ci.yml",
             ".github/PULL_REQUEST_TEMPLATE.md",
         ]
         for rel in required:

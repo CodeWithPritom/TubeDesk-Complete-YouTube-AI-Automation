@@ -1,0 +1,60 @@
+name: Feature Request
+description: Suggest an improvement aligned with TubeDesk's zero-bloat, local-first creator studio philosophy.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        We love creator-driven ideas! TubeDesk stays fast and lightweight by focusing on **Audio-First video intelligence**, **local-first workflows**, and **CPU-friendly dependencies**.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of TubeDesk does this idea improve?
+      options:
+        - Desktop Queue / Audio-First Intelligence
+        - Local AI Growth Studio (127.0.0.1:8000)
+        - SEO / Channel DNA
+        - Thumbnails (Browser / Fast API / Local)
+        - Batch Uploader / Scheduler
+        - Models Hub (Ollama / Whisper)
+        - Documentation / UX
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What workflow pain point or creator bottleneck are you running into?
+      placeholder: As a creator uploading long tutorials, I spend too much time doing...
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the ideal workflow, UI, or command — keep it simple and creator-first.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered (Optional)
+      description: Have you tried a workaround or existing TubeDesk setting?
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: architecture_alignment
+    attributes:
+      label: Architecture Alignment
+      options:
+        - label: This idea avoids heavy PyTorch / Vision LLM installer bloat (Zero-Bloat / CPU-friendly).
+          required: true
+        - label: This idea respects the Zero Silent Upload rule (no automatic public uploads without user confirmation).
+          required: true
