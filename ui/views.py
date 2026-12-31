@@ -214,6 +214,15 @@ def build_queue_workspace(win: Any) -> QWidget:
     win.queue_view_stack.setCurrentIndex(0)
     layout.addWidget(win.queue_view_stack, 1)
 
+    # Active Pipeline Strip (always visible in Queue — exact live routing before Process Queue)
+    win.lbl_queue_pipeline_strip = QLabel("")
+    win.lbl_queue_pipeline_strip.setObjectName("statusLabel")
+    win.lbl_queue_pipeline_strip.setWordWrap(True)
+    win.lbl_queue_pipeline_strip.setStyleSheet(
+        "padding: 6px 10px; border: 1px solid #3e3e3e; border-radius: 6px; font-size: 11.5px;"
+    )
+    layout.addWidget(win.lbl_queue_pipeline_strip)
+
     # Cloud-only estimate (hidden when empty or free local mode)
     win.lbl_queue_cost_estimate = QLabel("")
     win.lbl_queue_cost_estimate.setObjectName("statusLabel")
@@ -882,49 +891,204 @@ def build_settings_workspace(win: Any) -> QWidget:
     ai_hero_lay.addWidget(win.btn_connect_ai_quick)
     ai_lay.addWidget(ai_hero)
 
-    engine_box = QGroupBox("AI Provider")
+    # Live 1-line Active Pipeline Strip
+    win.lbl_ai_pipeline_strip = QLabel("")
+    win.lbl_ai_pipeline_strip.setWordWrap(True)
+    win.lbl_ai_pipeline_strip.setStyleSheet(
+        "padding: 8px 12px; border: 1px solid #2d9d78; border-radius: 6px; "
+        "font-weight: 600; font-size: 12px;"
+    )
+    ai_lay.addWidget(win.lbl_ai_pipeline_strip)
+
+    # 3 Mutually Exclusive Engine Mode Cards
+    engine_box = QGroupBox("Choose Engine Mode (Mutually Exclusive)")
     engine_layout = QVBoxLayout(engine_box)
+    engine_layout.setSpacing(8)
+    cards_row = QHBoxLayout()
+    cards_row.setSpacing(10)
+
+    def _make_mode_card(title: str, subtitle: str, mode_key: str) -> QPushButton:
+        btn = QPushButton(f"{title}\n{subtitle}")
+        btn.setCheckable(True)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setMinimumHeight(68)
+        btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        btn.setStyleSheet(
+            "QPushButton { text-align: left; padding: 10px 12px; border: 1px solid #3e3e3e; "
+            "border-radius: 8px; font-weight: 600; font-size: 12px; }"
+            "QPushButton:checked { border: 2px solid #1473e6; background-color: #1473e622; }"
+        )
+        btn.clicked.connect(lambda _=False, mk=mode_key: getattr(win, "_select_engine_mode", lambda *_: None)(mk))
+        return btn
+
+    win.btn_mode_cloud = _make_mode_card(
+        "1. TubeDesk Cloud",
+        "All-in-one managed · Transcribe + SEO + Thumbnails",
+        "cloud",
+    )
+    win.btn_mode_hybrid = _make_mode_card(
+        "2. Own API Key + Local",
+        "Cloud PAUSED (0 cr) · Local Whisper + BYO SEO",
+        "hybrid_byo",
+    )
+    win.btn_mode_offline = _make_mode_card(
+        "3. 100% Offline PC",
+        "Cloud && APIs PAUSED · Local Whisper + Ollama",
+        "offline_local",
+    )
+    for _mc in (win.btn_mode_cloud, win.btn_mode_hybrid, win.btn_mode_offline):
+        cards_row.addWidget(_mc, 1)
+    engine_layout.addLayout(cards_row)
+
+    # Hidden legacy combo kept synced for backward compatibility with existing slots/tests
     win.execution_mode_combo = QComboBox()
     win.execution_mode_combo.addItem("Your Own Free AI Key / Local Ollama", EXECUTION_MODE_LOCAL)
     win.execution_mode_combo.addItem("TubeDesk Cloud (Zero Setup)", EXECUTION_MODE_CLOUD)
     idx = win.execution_mode_combo.findData(_settings.get("execution_mode") or EXECUTION_MODE_LOCAL)
     win.execution_mode_combo.setCurrentIndex(max(0, idx))
     _protect_combo_wheel(win.execution_mode_combo)
+    win.execution_mode_combo.setVisible(False)
     engine_layout.addWidget(win.execution_mode_combo)
     win.execution_mode_combo.currentIndexChanged.connect(win._on_execution_mode_changed)
     ai_lay.addWidget(engine_box)
 
-    # Single unified Account & Plan card (1-Click browser login + Trial/Paid analytics + collapsed manual fallback)
+    win.lbl_cloud_managed_note = QLabel(
+        "Managed by TubeDesk Cloud — local models and personal API keys are paused."
+    )
+    win.lbl_cloud_managed_note.setObjectName("statusLabel")
+    win.lbl_cloud_managed_note.setWordWrap(True)
+    ai_lay.addWidget(win.lbl_cloud_managed_note)
+
+    # Single unified Account & Plan card (collapses to compact PAUSED strip in Modes 2 & 3)
     win.account_plan_card = AccountPlanCard(win)
     ai_lay.addWidget(win.account_plan_card)
 
-    # Local AI Key panel (clean, encrypted via DPAPI on Save)
-    groq_box = QGroupBox("Your Free AI Key (Stored Encrypted on This PC)")
+    # Mode 2 (Hybrid): BYO API Key SEO + Local Whisper Transcription
+    groq_box = QGroupBox("Mode 2 — Own API Key + Local Models (Hybrid)")
     groq_layout = QVBoxLayout(groq_box)
+    groq_layout.setSpacing(8)
     win.lbl_groq_hint = QLabel()
     win.lbl_groq_hint.setWordWrap(True)
     groq_layout.addWidget(win.lbl_groq_hint)
-    groq_layout.addWidget(QLabel("Primary key (Groq default)"))
+
+    prov_row = QHBoxLayout()
+    prov_row.addWidget(QLabel("SEO Provider:"))
+    win.byo_provider_combo = QComboBox()
+    win.byo_provider_combo.addItem("Groq (Free & Fast)", "groq")
+    win.byo_provider_combo.addItem("Google Gemini", "gemini")
+    win.byo_provider_combo.addItem("OpenAI", "openai")
+    _saved_byo_prov = str(_settings.get("ai_provider") or "groq").strip().lower()
+    if _saved_byo_prov not in ("groq", "gemini", "openai"):
+        _saved_byo_prov = "groq"
+    win.byo_provider_combo.setCurrentIndex(max(0, win.byo_provider_combo.findData(_saved_byo_prov)))
+    _protect_combo_wheel(win.byo_provider_combo)
+    win.byo_provider_combo.currentIndexChanged.connect(
+        lambda *_: getattr(win, "_on_byo_provider_changed", lambda *_: None)()
+    )
+    prov_row.addWidget(win.byo_provider_combo, 1)
+    groq_layout.addLayout(prov_row)
+
+    groq_layout.addWidget(QLabel("SEO / Titles / Descriptions — Primary API Key"))
+    pk_row = QHBoxLayout()
     win.key_input = QLineEdit()
     win.key_input.setEchoMode(QLineEdit.EchoMode.Password)
-    win.key_input.setPlaceholderText("Optional — paste a free Groq key (gsk_…)")
+    win.key_input.setPlaceholderText("Paste your Groq, Gemini, or OpenAI API key")
     win.key_input.setText(_byo.get("api_key") or os.getenv("GROQ_API_KEY", PRIMARY_GROQ_KEY or ""))
     win.key_input.textChanged.connect(win._update_groq_hint)
-    groq_layout.addWidget(win.key_input)
-    groq_layout.addWidget(QLabel("Fallback key (optional)"))
+    pk_row.addWidget(win.key_input, 1)
+    win.btn_test_primary_key = QPushButton("Test API Key")
+    win.btn_test_primary_key.setObjectName("actionBtn")
+    win.btn_test_primary_key.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_test_primary_key.clicked.connect(
+        lambda: getattr(win, "_test_byo_key_async", lambda **_: None)(is_fallback=False)
+    )
+    pk_row.addWidget(win.btn_test_primary_key)
+    groq_layout.addLayout(pk_row)
+    win.lbl_primary_key_test = QLabel("")
+    win.lbl_primary_key_test.setObjectName("statusLabel")
+    win.lbl_primary_key_test.setWordWrap(True)
+    groq_layout.addWidget(win.lbl_primary_key_test)
+
+    groq_layout.addWidget(QLabel("Fallback API Key (optional)"))
+    fk_row = QHBoxLayout()
     win.fallback_key_input = QLineEdit()
     win.fallback_key_input.setEchoMode(QLineEdit.EchoMode.Password)
     win.fallback_key_input.setText(_byo.get("fallback_key") or os.getenv("GROQ_FALLBACK_KEY", FALLBACK_GROQ_KEY or ""))
-    groq_layout.addWidget(win.fallback_key_input)
+    fk_row.addWidget(win.fallback_key_input, 1)
+    win.btn_test_fallback_key = QPushButton("Test Fallback")
+    win.btn_test_fallback_key.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_test_fallback_key.clicked.connect(
+        lambda: getattr(win, "_test_byo_key_async", lambda **_: None)(is_fallback=True)
+    )
+    fk_row.addWidget(win.btn_test_fallback_key)
+    groq_layout.addLayout(fk_row)
+    win.lbl_fallback_key_test = QLabel("")
+    win.lbl_fallback_key_test.setObjectName("statusLabel")
+    win.lbl_fallback_key_test.setWordWrap(True)
+    groq_layout.addWidget(win.lbl_fallback_key_test)
+
     ai_model_row = QHBoxLayout()
-    ai_model_row.addWidget(QLabel("AI Model:"))
+    ai_model_row.addWidget(QLabel("SEO Model:"))
     win.groq_model_combo = QComboBox()
     _default_groq = DEFAULT_GROQ_MODEL or "openai/gpt-oss-20b"
-    win.groq_model_combo.addItem("Fast Cloud SEO (Default)", _default_groq)
+    win.groq_model_combo.addItem("Groq Fast SEO (GPT-OSS 20B)", _default_groq)
+    win.groq_model_combo.addItem("Groq Fast SEO (Llama 3.3 70B)", "llama-3.3-70b-versatile")
+    _protect_combo_wheel(win.groq_model_combo)
     ai_model_row.addWidget(win.groq_model_combo, 1)
     groq_layout.addLayout(ai_model_row)
+
+    # Transcription Row (Local Whisper)
+    hw_row = QHBoxLayout()
+    win.lbl_hybrid_whisper_status = QLabel("Video Transcription: Local Whisper")
+    win.lbl_hybrid_whisper_status.setWordWrap(True)
+    hw_row.addWidget(win.lbl_hybrid_whisper_status, 1)
+    btn_hyb_models = QPushButton("Manage Models")
+    btn_hyb_models.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn_hyb_models.clicked.connect(lambda: getattr(win, "_switch_workspace", lambda *_: None)("models"))
+    hw_row.addWidget(btn_hyb_models)
+    groq_layout.addLayout(hw_row)
+
     win.local_byok_panel = groq_box
     ai_lay.addWidget(groq_box)
+
+    # Mode 3 (100% Offline PC): Local Whisper + Local Ollama
+    offline_box = QGroupBox("Mode 3 — 100% Offline / Local PC (Whisper + Ollama)")
+    off_lay = QVBoxLayout(offline_box)
+    off_lay.setSpacing(8)
+    off_note = QLabel(
+        "TubeDesk Cloud and external BYO API keys are strictly PAUSED. Everything runs locally on your PC."
+    )
+    off_note.setObjectName("statusLabel")
+    off_note.setWordWrap(True)
+    off_lay.addWidget(off_note)
+
+    off_w_row = QHBoxLayout()
+    win.lbl_offline_whisper_status = QLabel("Transcription: Local Whisper")
+    win.lbl_offline_whisper_status.setWordWrap(True)
+    off_w_row.addWidget(win.lbl_offline_whisper_status, 1)
+    btn_off_w_models = QPushButton("Check / Manage Whisper")
+    btn_off_w_models.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn_off_w_models.clicked.connect(lambda: getattr(win, "_switch_workspace", lambda *_: None)("models"))
+    off_w_row.addWidget(btn_off_w_models)
+    off_lay.addLayout(off_w_row)
+
+    off_o_row = QHBoxLayout()
+    win.lbl_ollama_check_status = QLabel("SEO (Local Ollama): Click Check Ollama to test 127.0.0.1:11434.")
+    win.lbl_ollama_check_status.setWordWrap(True)
+    off_o_row.addWidget(win.lbl_ollama_check_status, 1)
+    win.btn_check_ollama = QPushButton("Check Ollama")
+    win.btn_check_ollama.setObjectName("actionBtn")
+    win.btn_check_ollama.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_check_ollama.clicked.connect(lambda: getattr(win, "_check_ollama_async", lambda: None)())
+    off_o_row.addWidget(win.btn_check_ollama)
+    btn_off_o_models = QPushButton("Open Models Tab")
+    btn_off_o_models.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn_off_o_models.clicked.connect(lambda: getattr(win, "_switch_workspace", lambda *_: None)("models"))
+    off_o_row.addWidget(btn_off_o_models)
+    off_lay.addLayout(off_o_row)
+
+    win.offline_local_panel = offline_box
+    ai_lay.addWidget(offline_box)
 
     # Simple Automation Preferences
     auto_box = QGroupBox("Workflow Defaults")

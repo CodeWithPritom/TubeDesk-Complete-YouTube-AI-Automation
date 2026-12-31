@@ -3911,6 +3911,7 @@ class DesktopMainWindow(QMainWindow):
                 else True
             ),
         )
+        self._refresh_pipeline_strips()
 
     def _apply_saved_whisper_settings(self):
         if not hasattr(self, "model_combo"):
@@ -4021,21 +4022,238 @@ class DesktopMainWindow(QMainWindow):
             self.lbl_groq_hint.setStyleSheet("color: #e68619;")
         self._refresh_ai_status_ui()
 
+    def _select_engine_mode(self, mode_key: str):
+        """Switch mutually exclusively between 'cloud', 'hybrid_byo', and 'offline_local'."""
+        key = str(mode_key or "hybrid_byo").strip().lower()
+        if key not in ("cloud", "hybrid_byo", "offline_local"):
+            key = "hybrid_byo"
+        if key == "cloud":
+            save_user_settings(execution_mode=EXECUTION_MODE_CLOUD)
+            if hasattr(self, "execution_mode_combo"):
+                self.execution_mode_combo.blockSignals(True)
+                self.execution_mode_combo.setCurrentIndex(
+                    max(0, self.execution_mode_combo.findData(EXECUTION_MODE_CLOUD))
+                )
+                self.execution_mode_combo.blockSignals(False)
+        elif key == "offline_local":
+            save_user_settings(execution_mode=EXECUTION_MODE_LOCAL, ai_provider="ollama")
+            if hasattr(self, "execution_mode_combo"):
+                self.execution_mode_combo.blockSignals(True)
+                self.execution_mode_combo.setCurrentIndex(
+                    max(0, self.execution_mode_combo.findData(EXECUTION_MODE_LOCAL))
+                )
+                self.execution_mode_combo.blockSignals(False)
+        else:
+            prov = "groq"
+            if hasattr(self, "byo_provider_combo"):
+                prov = str(self.byo_provider_combo.currentData() or "groq").strip().lower()
+            if prov not in ("groq", "gemini", "openai"):
+                prov = "groq"
+            save_user_settings(execution_mode=EXECUTION_MODE_LOCAL, ai_provider=prov)
+            if hasattr(self, "execution_mode_combo"):
+                self.execution_mode_combo.blockSignals(True)
+                self.execution_mode_combo.setCurrentIndex(
+                    max(0, self.execution_mode_combo.findData(EXECUTION_MODE_LOCAL))
+                )
+                self.execution_mode_combo.blockSignals(False)
+        self._apply_engine_mode_visibility(key)
+        self._refresh_cloud_status_bar()
+        self._refresh_engine_billing_ui()
+        self._refresh_pipeline_strips()
+        self._refresh_queue_cost_estimate()
+        self._refresh_cloud_skills_panel()
+
+    def _current_engine_mode_key(self) -> str:
+        st = load_user_settings()
+        if str(st.get("execution_mode") or "").strip().lower() == EXECUTION_MODE_CLOUD:
+            return "cloud"
+        if str(st.get("ai_provider") or "").strip().lower() == "ollama":
+            return "offline_local"
+        return "hybrid_byo"
+
+    def _apply_engine_mode_visibility(self, mode_key: str) -> None:
+        is_cloud = mode_key == "cloud"
+        is_hybrid = mode_key == "hybrid_byo"
+        is_offline = mode_key == "offline_local"
+        for attr, flag in (
+            ("btn_mode_cloud", is_cloud),
+            ("btn_mode_hybrid", is_hybrid),
+            ("btn_mode_offline", is_offline),
+        ):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.blockSignals(True)
+                btn.setChecked(flag)
+                btn.blockSignals(False)
+        if hasattr(self, "lbl_cloud_managed_note"):
+            self.lbl_cloud_managed_note.setVisible(is_cloud)
+        if hasattr(self, "account_plan_card") and hasattr(self.account_plan_card, "set_paused_mode"):
+            self.account_plan_card.set_paused_mode(not is_cloud)
+        if hasattr(self, "local_byok_panel"):
+            self.local_byok_panel.setVisible(is_hybrid)
+            self.local_byok_panel.setEnabled(is_hybrid)
+        if hasattr(self, "offline_local_panel"):
+            self.offline_local_panel.setVisible(is_offline)
+            self.offline_local_panel.setEnabled(is_offline)
+        if hasattr(self, "whisper_panel"):
+            self.whisper_panel.setEnabled(not is_cloud)
+
+    def _refresh_pipeline_strips(self, *_args) -> None:
+        from core.ai_gate import get_routing_summary
+        from core.model_manager import model_is_installed
+
+        st = load_user_settings()
+        summary = get_routing_summary(
+            settings=st,
+            cloud_status=getattr(self, "_cloud_account_status", None),
+            cloud_offline=bool(getattr(self, "_cloud_offline", False)),
+        )
+        strip_text = summary["pipeline_strip_text"]
+        for attr in ("lbl_queue_pipeline_strip", "lbl_ai_pipeline_strip"):
+            lbl = getattr(self, attr, None)
+            if lbl is not None:
+                lbl.setText(strip_text)
+        w_model = str(st.get("whisper_model") or "medium").strip()
+        w_dev = str(st.get("whisper_device") or "cpu").strip().upper()
+        w_ready = model_is_installed(w_model)
+        w_msg = (
+            f"Video Transcription: Local Whisper ({w_model} / {w_dev}) — ✓ Ready"
+            if w_ready
+            else f"Video Transcription: Local Whisper ({w_model} / {w_dev}) — Not downloaded yet"
+        )
+        w_color = "#2d9d78" if w_ready else "#e68619"
+        for attr in ("lbl_hybrid_whisper_status", "lbl_offline_whisper_status"):
+            lbl = getattr(self, attr, None)
+            if lbl is not None:
+                lbl.setText(w_msg)
+                lbl.setStyleSheet(f"color: {w_color}; font-weight: 600;")
+
+    def _on_byo_provider_changed(self, *_args) -> None:
+        if not hasattr(self, "byo_provider_combo"):
+            return
+        prov = str(self.byo_provider_combo.currentData() or "groq").strip().lower()
+        model_presets = {
+            "groq": [
+                ("Groq Fast SEO (GPT-OSS 20B)", DEFAULT_GROQ_MODEL or "openai/gpt-oss-20b"),
+                ("Groq Fast SEO (Llama 3.3 70B)", "llama-3.3-70b-versatile"),
+            ],
+            "gemini": [
+                ("Google Gemini 2.0 Flash (BYO)", "gemini-2.0-flash"),
+                ("Google Gemini 2.5 Flash (BYO)", "gemini-2.5-flash"),
+            ],
+            "openai": [
+                ("OpenAI GPT-4o Mini (BYO)", "gpt-4o-mini"),
+                ("OpenAI GPT-4.1 Mini (BYO)", "gpt-4.1-mini"),
+            ],
+        }
+        if hasattr(self, "groq_model_combo"):
+            self.groq_model_combo.blockSignals(True)
+            self.groq_model_combo.clear()
+            for lbl, mid in model_presets.get(prov, model_presets["groq"]):
+                self.groq_model_combo.addItem(lbl, mid)
+            self.groq_model_combo.blockSignals(False)
+        if self._current_engine_mode_key() == "hybrid_byo":
+            first_model = model_presets.get(prov, model_presets["groq"])[0][1]
+            save_user_settings(execution_mode=EXECUTION_MODE_LOCAL, ai_provider=prov, ai_model=first_model)
+        self._refresh_pipeline_strips()
+
+    def _test_byo_key_async(self, *, is_fallback: bool = False) -> None:
+        from core.ai_gate import test_byo_key_with_timing
+
+        key_edit = getattr(self, "fallback_key_input" if is_fallback else "key_input", None)
+        btn = getattr(self, "btn_test_fallback_key" if is_fallback else "btn_test_primary_key", None)
+        lbl = getattr(self, "lbl_fallback_key_test" if is_fallback else "lbl_primary_key_test", None)
+        prov = str(self.byo_provider_combo.currentData() or "groq") if hasattr(self, "byo_provider_combo") else "groq"
+        raw_key = key_edit.text().strip() if key_edit is not None else ""
+        if not raw_key:
+            if lbl is not None:
+                lbl.setText("Paste an API key first.")
+                lbl.setStyleSheet("color: #e68619;")
+            return
+        if btn is not None:
+            btn.setEnabled(False)
+        if lbl is not None:
+            lbl.setText("Testing connection…")
+            lbl.setStyleSheet("color: #94a3b8;")
+
+        class _KeyTestWorker(QThread):
+            done = pyqtSignal(bool, str)
+
+            def run(self_w):
+                ok, msg, _ms = test_byo_key_with_timing(prov, raw_key, timeout=10.0)
+                self_w.done.emit(ok, msg)
+
+        def _finish(ok: bool, msg: str):
+            if btn is not None:
+                btn.setEnabled(True)
+            if lbl is not None:
+                lbl.setText(msg)
+                lbl.setStyleSheet(f"color: {'#2d9d78' if ok else '#e34850'}; font-weight: 600;")
+
+        worker = _KeyTestWorker(self)
+        worker.done.connect(_finish)
+        if not hasattr(self, "_conn_test_workers"):
+            self._conn_test_workers = []
+        self._conn_test_workers.append(worker)
+        worker.finished.connect(lambda w=worker: self._conn_test_workers.remove(w) if w in self._conn_test_workers else None)
+        worker.start()
+
+    def _check_ollama_async(self) -> None:
+        from core.ollama_client import is_running as ollama_is_running, list_installed_models
+
+        btn = getattr(self, "btn_check_ollama", None)
+        lbl = getattr(self, "lbl_ollama_check_status", None)
+        if btn is not None:
+            btn.setEnabled(False)
+        if lbl is not None:
+            lbl.setText("Checking local Ollama (127.0.0.1:11434)…")
+            lbl.setStyleSheet("color: #94a3b8;")
+
+        class _OllamaWorker(QThread):
+            done = pyqtSignal(bool, str)
+
+            def run(self_w):
+                running, ver = ollama_is_running(timeout=1.0)
+                if not running:
+                    self_w.done.emit(False, "Ollama is stopped. Open the Models tab to start it.")
+                    return
+                models = list_installed_models(timeout=1.5)
+                names = [str(m.get("name") or "") for m in models if isinstance(m, dict) and m.get("name")]
+                summary = f"✓ Ollama v{ver} running · {len(names)} model(s)"
+                if names:
+                    summary += f": {', '.join(names[:3])}"
+                self_w.done.emit(True, summary)
+
+        def _finish(ok: bool, msg: str):
+            if btn is not None:
+                btn.setEnabled(True)
+            if lbl is not None:
+                lbl.setText(msg)
+                lbl.setStyleSheet(f"color: {'#2d9d78' if ok else '#e68619'}; font-weight: 600;")
+            self._refresh_pipeline_strips()
+
+        worker = _OllamaWorker(self)
+        worker.done.connect(_finish)
+        if not hasattr(self, "_conn_test_workers"):
+            self._conn_test_workers = []
+        self._conn_test_workers.append(worker)
+        worker.finished.connect(lambda w=worker: self._conn_test_workers.remove(w) if w in self._conn_test_workers else None)
+        worker.start()
+
     def _on_execution_mode_changed(self, *_args):
         if not hasattr(self, "execution_mode_combo"):
             return
         mode = self.execution_mode_combo.currentData() or EXECUTION_MODE_LOCAL
-        cloud = mode == EXECUTION_MODE_CLOUD
-        if hasattr(self, "cloud_engine_panel"):
-            manual_open = bool(getattr(getattr(self, "account_plan_card", None), "_manual_open", False))
-            self.cloud_engine_panel.setVisible(manual_open)
-        if hasattr(self, "local_byok_panel"):
-            self.local_byok_panel.setEnabled(not cloud)
-        if hasattr(self, "whisper_panel"):
-            self.whisper_panel.setEnabled(not cloud)
         self._persist_execution_settings()
+        if mode == EXECUTION_MODE_CLOUD:
+            self._apply_engine_mode_visibility("cloud")
+        else:
+            st = load_user_settings()
+            mk = "offline_local" if str(st.get("ai_provider") or "").lower() == "ollama" else "hybrid_byo"
+            self._apply_engine_mode_visibility(mk)
         self._refresh_cloud_status_bar()
         self._refresh_engine_billing_ui()
+        self._refresh_pipeline_strips()
         self._refresh_queue_cost_estimate()
         self._refresh_cloud_skills_panel()
 

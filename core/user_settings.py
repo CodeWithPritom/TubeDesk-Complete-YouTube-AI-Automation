@@ -33,6 +33,7 @@ def _defaults() -> Dict[str, Any]:
         "tubedesk_cloud_url": TUBEDESK_CLOUD_URL or "https://tubedesk-cloud.vercel.app",
         "onboarding_completed": False,
         "whisper_model": DEFAULT_WHISPER_MODEL or "medium",
+        "models_dir": "",
         "whisper_device": DEFAULT_WHISPER_DEVICE or "cuda",
         "whisper_compute_type": DEFAULT_WHISPER_COMPUTE_TYPE or "float16",
         "whisper_language": "Auto-Detect",
@@ -92,6 +93,7 @@ def load_user_settings() -> Dict[str, Any]:
         "yes",
     )
     data["whisper_model"] = str(data.get("whisper_model") or DEFAULT_WHISPER_MODEL)
+    data["models_dir"] = str(data.get("models_dir") or "").strip()
     data["whisper_device"] = str(data.get("whisper_device") or DEFAULT_WHISPER_DEVICE)
     data["whisper_compute_type"] = str(
         data.get("whisper_compute_type") or DEFAULT_WHISPER_COMPUTE_TYPE
@@ -191,6 +193,7 @@ def save_user_settings(
     tubedesk_cloud_url: str | None = None,
     onboarding_completed: bool | None = None,
     whisper_model: str | None = None,
+    models_dir: str | None = None,
     whisper_device: str | None = None,
     whisper_compute_type: str | None = None,
     whisper_language: str | None = None,
@@ -229,6 +232,8 @@ def save_user_settings(
         data["onboarding_completed"] = bool(onboarding_completed)
     if whisper_model is not None:
         data["whisper_model"] = str(whisper_model).strip()
+    if models_dir is not None:
+        data["models_dir"] = str(models_dir).strip()
     if whisper_device is not None:
         data["whisper_device"] = str(whisper_device).strip()
     if whisper_compute_type is not None:

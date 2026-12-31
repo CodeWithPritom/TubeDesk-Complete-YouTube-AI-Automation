@@ -215,6 +215,12 @@ def generate_thumbnail_for_mode(
 
     api_prov = str(thumbnail_api_provider or settings.get("thumbnail_api_provider") or "cloud").lower()
     if t_mode == "api" and api_prov in ("", "cloud"):
+        if resolved != EXECUTION_MODE_CLOUD:
+            return (
+                False,
+                "TubeDesk Cloud is PAUSED (0 credits used). Switch to Mode 1: TubeDesk Cloud "
+                "in Settings → AI & Connections, or pick a local/BYO thumbnail engine.",
+            )
         client = TubeDeskCloudClient(api_key=tubedesk_api_key, base_url=cloud_url)
         ok, path = client.generate_thumbnail(
             prompt=thumbnail_prompt or seo_title,

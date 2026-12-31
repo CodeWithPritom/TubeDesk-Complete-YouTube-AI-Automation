@@ -151,6 +151,7 @@ class AccountPlanCard(QGroupBox):
         self._auth_worker: Optional[CloudBrowserAuthWorker] = None
         self._refresh_worker: Optional[_AccountRefreshWorker] = None
         self._manual_open = False
+        self._paused_mode = False
         self._is_offline = False
         self._last_refresh_attempt_monotonic = 0.0
         self._last_refresh_silent = False
@@ -161,6 +162,32 @@ class AccountPlanCard(QGroupBox):
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
+
+        # ── Paused Compact Strip (shown in Mode 2 Hybrid & Mode 3 Offline) ──
+        self.paused_strip = QFrame()
+        self.paused_strip.setObjectName("panelCard")
+        ps_lay = QHBoxLayout(self.paused_strip)
+        ps_lay.setContentsMargins(12, 10, 12, 10)
+        ps_lay.setSpacing(10)
+        ps_col = QVBoxLayout()
+        ps_col.setSpacing(2)
+        self.lbl_paused_title = QLabel("TubeDesk Cloud: PAUSED (0 credits used)")
+        self.lbl_paused_title.setStyleSheet("font-weight: 700; color: #94a3b8;")
+        ps_col.addWidget(self.lbl_paused_title)
+        self.lbl_paused_sub = QLabel(
+            "No Cloud credits are being used while in Local/BYO mode."
+        )
+        self.lbl_paused_sub.setObjectName("statusLabel")
+        self.lbl_paused_sub.setWordWrap(True)
+        ps_col.addWidget(self.lbl_paused_sub)
+        ps_lay.addLayout(ps_col, 1)
+        self.btn_switch_to_cloud = QPushButton("Switch to Cloud")
+        self.btn_switch_to_cloud.setObjectName("actionBtn")
+        self.btn_switch_to_cloud.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_switch_to_cloud.clicked.connect(self._request_switch_to_cloud)
+        ps_lay.addWidget(self.btn_switch_to_cloud)
+        self.paused_strip.setVisible(False)
+        root.addWidget(self.paused_strip)
 
         # ── Signed-Out Panel ─────────────────────────────────────
         self.signed_out_panel = QFrame()
@@ -384,7 +411,38 @@ class AccountPlanCard(QGroupBox):
             "Or paste Cloud Key manually ▾" if self._manual_open else "Or paste Cloud Key manually ▸"
         )
 
+    def _request_switch_to_cloud(self) -> None:
+        if hasattr(self.win, "_select_engine_mode"):
+            self.win._select_engine_mode("cloud")
+
+    def set_paused_mode(self, paused: bool) -> None:
+        """Collapse Cloud card into a muted PAUSED strip with zero background polling."""
+        self._paused_mode = bool(paused)
+        has_key = bool((load_user_settings().get("tubedesk_api_key") or "").strip())
+        if self._paused_mode:
+            self.stop_auto_refresh()
+            self.paused_strip.setVisible(True)
+            self.lbl_paused_sub.setText(
+                "Signed in — staying ready if you switch back. Zero credits used."
+                if has_key
+                else "Not signed in. Switch to Mode 1 anytime for zero-setup Cloud AI."
+            )
+            self.signed_out_panel.setVisible(False)
+            self.signed_in_panel.setVisible(False)
+            self.btn_toggle_manual.setVisible(False)
+            if hasattr(self.win, "cloud_engine_panel"):
+                self.win.cloud_engine_panel.setVisible(False)
+        else:
+            self.paused_strip.setVisible(False)
+            self.btn_toggle_manual.setVisible(True)
+            self._sync_signed_in_visibility()
+            if hasattr(self.win, "cloud_engine_panel"):
+                self.win.cloud_engine_panel.setVisible(self._manual_open)
+            self.start_auto_refresh()
+
     def _sync_signed_in_visibility(self) -> None:
+        if self._paused_mode:
+            return
         has_key = bool((load_user_settings().get("tubedesk_api_key") or "").strip())
         self.signed_out_panel.setVisible(not has_key)
         self.signed_in_panel.setVisible(has_key)

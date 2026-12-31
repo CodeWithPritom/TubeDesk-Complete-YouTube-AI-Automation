@@ -9,6 +9,7 @@ from PyQt6.QtCore import QSize, QThread, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QFileDialog,
     QFrame,
     QGroupBox,
     QHBoxLayout,
@@ -187,6 +188,7 @@ class ModelsHubView(QWidget):
         sub.setWordWrap(True)
         layout.addWidget(sub)
 
+        layout.addWidget(self._build_storage_card())
         layout.addWidget(self._build_system_card())
         layout.addWidget(self._build_live_card())
         layout.addWidget(self._build_ollama_card())
@@ -198,6 +200,97 @@ class ModelsHubView(QWidget):
 
         self._populate_ollama_table()
         self._populate_running_table()
+
+    # ── Model Storage Location Bar ───────────────────────────────
+    def _build_storage_card(self) -> QGroupBox:
+        box = QGroupBox("Model Storage Location")
+        lay = QHBoxLayout(box)
+        lay.setSpacing(10)
+
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        self.lbl_models_dir_path = QLabel("")
+        self.lbl_models_dir_path.setStyleSheet("font-weight: 600;")
+        self.lbl_models_dir_path.setWordWrap(True)
+        col.addWidget(self.lbl_models_dir_path)
+        self.lbl_models_dir_free = QLabel("")
+        self.lbl_models_dir_free.setObjectName("statusLabel")
+        col.addWidget(self.lbl_models_dir_free)
+        lay.addLayout(col, 1)
+
+        self.btn_change_models_dir = QPushButton("Change Folder...")
+        self.btn_change_models_dir.setObjectName("actionBtn")
+        self.btn_change_models_dir.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_change_models_dir.clicked.connect(self._choose_models_dir)
+        lay.addWidget(self.btn_change_models_dir)
+
+        self.btn_open_models_dir = QPushButton("Open Folder")
+        self.btn_open_models_dir.setObjectName("ghostBtn")
+        self.btn_open_models_dir.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_models_dir.clicked.connect(self._open_models_dir)
+        lay.addWidget(self.btn_open_models_dir)
+
+        self.btn_reset_models_dir = QPushButton("Reset Default")
+        self.btn_reset_models_dir.setObjectName("ghostBtn")
+        self.btn_reset_models_dir.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset_models_dir.clicked.connect(self._reset_models_dir)
+        lay.addWidget(self.btn_reset_models_dir)
+
+        self._refresh_storage_bar()
+        return box
+
+    def _refresh_storage_bar(self) -> None:
+        from pathlib import Path
+        from core.hardware_profiler import disk_free_bytes
+        from core.model_manager import get_models_dir
+        from core.user_settings import load_user_settings
+
+        cur = get_models_dir()
+        is_custom = bool(str(load_user_settings().get("models_dir") or "").strip())
+        self.lbl_models_dir_path.setText(str(cur) + ("  (Custom)" if is_custom else "  (Default)"))
+        try:
+            probe = cur if cur.exists() else cur.parent
+            free_gb = disk_free_bytes(Path(probe)) / (1024 ** 3)
+            self.lbl_models_dir_free.setText(f"{free_gb:.1f} GB free on this drive")
+        except Exception:
+            self.lbl_models_dir_free.setText("Disk free space unavailable")
+        self.btn_reset_models_dir.setEnabled(is_custom)
+
+    def _choose_models_dir(self) -> None:
+        from core.model_manager import get_models_dir, set_custom_models_dir
+
+        start_dir = str(get_models_dir())
+        picked = QFileDialog.getExistingDirectory(self, "Choose Whisper Models Folder", start_dir)
+        if not picked:
+            return
+        try:
+            target = set_custom_models_dir(picked)
+        except Exception as exc:
+            QMessageBox.warning(self, "Folder Error", f"Could not use that folder:\n{exc}")
+            return
+        self._refresh_storage_bar()
+        self.model_manager.refresh_table()
+        if hasattr(self.win, "_refresh_pipeline_strips"):
+            self.win._refresh_pipeline_strips()
+        if hasattr(self.win, "_log"):
+            self.win._log(f"Whisper model storage moved to: {target}", "info")
+
+    def _open_models_dir(self) -> None:
+        from core.model_manager import get_models_dir
+        from core.win_process import open_local_path
+
+        folder = get_models_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        open_local_path(folder)
+
+    def _reset_models_dir(self) -> None:
+        from core.model_manager import reset_models_dir
+
+        reset_models_dir()
+        self._refresh_storage_bar()
+        self.model_manager.refresh_table()
+        if hasattr(self.win, "_refresh_pipeline_strips"):
+            self.win._refresh_pipeline_strips()
 
     # ── Card A: System & Dependency Check ────────────────────────
     def _build_system_card(self) -> QGroupBox:

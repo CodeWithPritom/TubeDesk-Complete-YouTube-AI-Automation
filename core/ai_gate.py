@@ -427,14 +427,22 @@ def _extract_json_object(raw_text: str) -> Dict[str, Any]:
         raise ValueError("AI response did not contain valid JSON.")
 
 
-def test_byo_key(provider: str, api_key: str, *, timeout: float = 15.0) -> Tuple[bool, str]:
-    """Validate a BYO API key against the provider's /models endpoint."""
+def test_byo_key_with_timing(
+    provider: str,
+    api_key: str,
+    *,
+    timeout: float = 10.0,
+) -> Tuple[bool, str, int]:
+    """Validate a BYO API key against /models and return (ok, message, elapsed_ms)."""
+    import time
+
     prov = normalize_provider(provider)
     clean_key = str(api_key or "").strip()
     if not clean_key:
-        return False, "Please paste an API key first."
+        return False, "Please paste an API key first.", 0
     meta = PROVIDERS[prov]
     url = f"{meta['base_url'].rstrip('/')}/models"
+    t0 = time.perf_counter()
     try:
         resp = httpx.get(
             url,
@@ -442,12 +450,95 @@ def test_byo_key(provider: str, api_key: str, *, timeout: float = 15.0) -> Tuple
             timeout=timeout,
         )
     except Exception as exc:
-        return False, f"Could not reach {meta['label']}: {exc}"
+        ms = int((time.perf_counter() - t0) * 1000)
+        return False, f"Could not reach {meta['label']}: {exc}", ms
+    ms = int((time.perf_counter() - t0) * 1000)
+    short_name = {"groq": "Groq", "gemini": "Gemini", "openai": "OpenAI"}.get(prov, meta["label"])
     if resp.status_code == 200:
-        return True, f"{meta['label']} key verified and ready!"
+        return True, f"✓ Connected ({short_name} · {ms}ms)", ms
     if resp.status_code in (401, 403):
-        return False, f"{meta['label']} rejected this key (HTTP {resp.status_code}). Check the key and try again."
-    return False, f"{meta['label']} returned HTTP {resp.status_code}. Please try again."
+        return False, f"{short_name} rejected this key (HTTP {resp.status_code}). Check your key.", ms
+    return False, f"{short_name} returned HTTP {resp.status_code}. Please retry.", ms
+
+
+def test_byo_key(provider: str, api_key: str, *, timeout: float = 15.0) -> Tuple[bool, str]:
+    """Validate a BYO API key against the provider's /models endpoint."""
+    ok, msg, _ms = test_byo_key_with_timing(provider, api_key, timeout=timeout)
+    return ok, msg
+
+
+def get_routing_summary(
+    *,
+    settings: Optional[Dict[str, Any]] = None,
+    cloud_status: Optional[Dict[str, Any]] = None,
+    cloud_offline: bool = False,
+) -> Dict[str, Any]:
+    """Return exact active vs. paused routing labels across Cloud, Speech, SEO & Thumbnails."""
+    from config import EXECUTION_MODE_CLOUD
+    from core.user_settings import load_user_settings
+
+    cfg = settings if isinstance(settings, dict) else load_user_settings()
+    exec_mode = str(cfg.get("execution_mode") or "local_byok").strip().lower()
+    ai_prov = normalize_provider(cfg.get("ai_provider") or "groq")
+    whisper_model = str(cfg.get("whisper_model") or "medium").strip()
+    whisper_dev = str(cfg.get("whisper_device") or "cpu").strip().upper()
+    t_mode = str(cfg.get("thumbnail_mode") or "browser").strip().lower()
+    t_bprov = str(cfg.get("thumbnail_browser_provider") or "gemini").strip().lower()
+    t_aprov = str(cfg.get("thumbnail_api_provider") or "cloud").strip().lower()
+    t_loc = str(cfg.get("thumbnail_local_backend") or "auto").strip().lower()
+
+    if exec_mode == EXECUTION_MODE_CLOUD:
+        engine_mode = "cloud"
+        credits = cloud_status.get("credits_remaining") if isinstance(cloud_status, dict) else None
+        if cloud_offline:
+            cloud_label = "Offline"
+        elif credits is not None:
+            cloud_label = f"ACTIVE ({credits} cr)"
+        else:
+            cloud_label = "ACTIVE"
+        speech_label = "TubeDesk Cloud Whisper"
+        seo_label = "TubeDesk Cloud SEO"
+    elif ai_prov == "ollama":
+        engine_mode = "offline_local"
+        cloud_label = "PAUSED (0 cr)"
+        speech_label = f"Local Whisper ({whisper_model} / {whisper_dev})"
+        seo_model = str(cfg.get("ai_model") or PROVIDERS["ollama"]["default_model"]).strip()
+        seo_label = f"Ollama ({seo_model})"
+    else:
+        engine_mode = "hybrid_byo"
+        cloud_label = "PAUSED (0 cr)"
+        speech_label = f"Local Whisper ({whisper_model} / {whisper_dev})"
+        short_seo = {"groq": "Groq API", "gemini": "Gemini API", "openai": "OpenAI API"}.get(ai_prov, ai_prov.title())
+        seo_label = short_seo
+
+    if t_mode == "browser":
+        b_lbl = "ChatGPT" if t_bprov == "chatgpt" else "Gemini"
+        thumb_label = f"Browser ({b_lbl})"
+    elif t_mode == "local":
+        l_lbl = {"comfyui": "ComfyUI", "sd_forge": "SD Forge"}.get(t_loc, "Local Engine")
+        thumb_label = l_lbl
+    elif t_mode == "api":
+        if t_aprov in ("", "cloud"):
+            thumb_label = "TubeDesk Cloud" if engine_mode == "cloud" else "Paused (Cloud)"
+        else:
+            thumb_label = {"fal": "Fal.ai API", "gemini": "Gemini Image API", "openai": "OpenAI Image API"}.get(
+                t_aprov, t_aprov.title()
+            )
+    else:
+        thumb_label = "Off / Local"
+
+    pipeline_strip_text = (
+        f"Cloud: {cloud_label} · Speech: {speech_label} · SEO: {seo_label} · Thumbnails: {thumb_label}"
+    )
+    return {
+        "engine_mode": engine_mode,
+        "cloud_paused": engine_mode != "cloud",
+        "cloud_label": cloud_label,
+        "speech_label": speech_label,
+        "seo_label": seo_label,
+        "thumbnail_label": thumb_label,
+        "pipeline_strip_text": pipeline_strip_text,
+    }
 
 
 def chat_json_byo(

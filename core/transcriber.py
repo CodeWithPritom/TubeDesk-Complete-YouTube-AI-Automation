@@ -1,10 +1,76 @@
 import os
 import re
+import subprocess
 import sys
 import gc
+import wave
 import unicodedata
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable, Tuple
+
+
+def load_audio_float32_16k(audio_path: str, sample_rate: int = 16000):
+    """Decode audio into a mono float32 NumPy array at 16 kHz without PyAV ``metadata_errors``.
+
+    1. For 16-bit PCM ``.wav`` files at ``sample_rate`` (e.g. TubeDesk's cleaned speech WAV),
+       reads directly via Python stdlib ``wave`` + ``numpy`` (zero subprocess, zero PyAV).
+    2. For other formats or sample rates, decodes via bundled FFmpeg piping raw ``s16le`` PCM.
+    """
+    import numpy as np
+
+    path = Path(audio_path)
+    if path.suffix.lower() == ".wav":
+        try:
+            with wave.open(str(path), "rb") as wf:
+                n_channels = wf.getnchannels()
+                sampwidth = wf.getsampwidth()
+                rate = wf.getframerate()
+                if sampwidth == 2 and rate == sample_rate and n_channels in (1, 2):
+                    raw = wf.readframes(wf.getnframes())
+                    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                    if n_channels == 2 and pcm.size >= 2:
+                        pcm = pcm[: (pcm.size // 2) * 2].reshape(-1, 2).mean(axis=1)
+                    return np.ascontiguousarray(pcm, dtype=np.float32)
+        except Exception:
+            pass
+
+    from core.video_editor import get_ffmpeg_path
+    from core.win_process import windows_no_window_kwargs
+
+    ffmpeg = get_ffmpeg_path()
+    if not ffmpeg:
+        raise FileNotFoundError(
+            "FFmpeg not found — cannot decode non-16kHz/non-WAV audio without PyAV."
+        )
+    cmd = [
+        ffmpeg,
+        "-nostdin",
+        "-threads",
+        "0",
+        "-i",
+        str(path),
+        "-f",
+        "s16le",
+        "-ac",
+        "1",
+        "-acodec",
+        "pcm_s16le",
+        "-ar",
+        str(int(sample_rate)),
+        "-",
+    ]
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        check=False,
+        timeout=600,
+        **windows_no_window_kwargs(),
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        err = (proc.stderr or b"").decode("utf-8", errors="replace").strip()[-240:]
+        raise RuntimeError(f"FFmpeg audio decode failed: {err or f'exit {proc.returncode}'}")
+    pcm = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    return np.ascontiguousarray(pcm, dtype=np.float32)
 
 
 def setup_cuda_dlls():
@@ -391,9 +457,22 @@ class VideoTranscriber:
             log_prob_threshold=-1.0,
             no_speech_threshold=0.6,                   # Standard silence threshold
         )
+        # Decode audio to float32 NumPy 16 kHz mono so faster-whisper NEVER invokes
+        # PyAV's av.open(..., metadata_errors="ignore") which crashes on incompatible av builds.
+        audio_input: Any = video_path
+        try:
+            audio_input = load_audio_float32_16k(video_path)
+        except FileNotFoundError:
+            # Only fall back to raw path if FFmpeg is missing on a non-WAV file.
+            audio_input = video_path
+        except Exception as decode_err:
+            if progress_callback:
+                progress_callback(0.055, f"ℹ️ Audio array pre-decode notice ({str(decode_err)[:80]}), using direct path…")
+            audio_input = video_path
+
         try:
             segments_generator, info = self.model.transcribe(
-                video_path,
+                audio_input,
                 vad_filter=True,
                 vad_parameters=vad_params,
                 **base_kwargs,
@@ -403,7 +482,7 @@ class VideoTranscriber:
             if progress_callback:
                 progress_callback(0.06, f"ℹ️ Silero VAD unavailable ({str(vad_err)[:60]}), continuing without VAD…")
             segments_generator, info = self.model.transcribe(
-                video_path,
+                audio_input,
                 vad_filter=False,
                 **base_kwargs,
             )

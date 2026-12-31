@@ -17,8 +17,10 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from config import MODELS_DIR
 from core.hardware_profiler import disk_free_bytes, profile_hardware, recommend_local_profile
-from core.user_settings import save_user_settings
+from core.user_settings import load_user_settings, save_user_settings
 from core.path_guard import safe_child
+
+_DEFAULT_MODELS_DIR = Path(MODELS_DIR)
 
 CHUNK_SIZE = 256 * 1024
 DISK_MARGIN = 1.25
@@ -91,15 +93,70 @@ def catalog_by_id(model_id: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def get_models_dir() -> Path:
+    """Return active Whisper models storage root (custom user folder if configured)."""
+    if Path(MODELS_DIR) != _DEFAULT_MODELS_DIR:
+        return Path(MODELS_DIR)
+    try:
+        custom = str(load_user_settings().get("models_dir") or "").strip()
+    except Exception:
+        custom = ""
+    if custom:
+        return Path(custom).expanduser().resolve()
+    return Path(MODELS_DIR)
+
+
+def set_custom_models_dir(folder: str | Path) -> Path:
+    """Persist and ensure a custom Whisper models storage directory."""
+    target = Path(str(folder or "")).expanduser().resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    save_user_settings(models_dir=str(target))
+    return target
+
+
+def reset_models_dir() -> Path:
+    """Clear custom models_dir and revert to the default app models directory."""
+    save_user_settings(models_dir="")
+    return Path(MODELS_DIR)
+
+
+def _is_complete_model_dir(folder: Path) -> bool:
+    return folder.is_dir() and (folder / "model.bin").is_file() and (folder / "config.json").is_file()
+
+
+def _find_existing_local_model_dir(model_id: str) -> Optional[Path]:
+    """Scan active models_dir for direct, prefixed, or HF-snapshot Whisper model layouts."""
+    item = catalog_by_id(model_id)
+    if not item:
+        return None
+    root = get_models_dir()
+    if not root.is_dir():
+        return None
+    direct_candidates = [
+        safe_child(root, model_id),
+        safe_child(root, f"faster-whisper-{model_id}"),
+    ]
+    for cand in direct_candidates:
+        if _is_complete_model_dir(cand):
+            return cand
+    # Also detect Hugging Face hub snapshot layout inside a custom folder
+    slug = "models--" + item["repo_id"].replace("/", "--")
+    hf_root = root / slug
+    if hf_root.is_dir():
+        for model_bin in hf_root.rglob("model.bin"):
+            if _is_complete_model_dir(model_bin.parent):
+                return model_bin.parent
+    return None
+
+
 def local_model_dir(model_id: str) -> Path:
     if not catalog_by_id(model_id):
         raise ValueError(f"Unknown model id: {model_id}")
-    return safe_child(MODELS_DIR, model_id)
+    return safe_child(get_models_dir(), model_id)
 
 
 def local_model_ready(model_id: str) -> bool:
-    folder = local_model_dir(model_id)
-    return (folder / "model.bin").is_file() and (folder / "config.json").is_file()
+    return _find_existing_local_model_dir(model_id) is not None
 
 
 def _hf_cache_ready(repo_id: str) -> bool:
@@ -120,7 +177,7 @@ def model_is_installed(model_id: str) -> bool:
 
 
 def installed_size_mb(model_id: str) -> float:
-    folder = local_model_dir(model_id)
+    folder = _find_existing_local_model_dir(model_id) or local_model_dir(model_id)
     if not folder.exists():
         return 0.0
     total = 0
@@ -132,8 +189,9 @@ def installed_size_mb(model_id: str) -> float:
 
 def resolve_whisper_model_path(model_id: str) -> str:
     """Prefer a complete local directory so WhisperModel skips HF download/symlinks."""
-    if local_model_ready(model_id):
-        return str(local_model_dir(model_id))
+    found = _find_existing_local_model_dir(model_id)
+    if found is not None:
+        return str(found)
     return model_id
 
 
@@ -144,7 +202,9 @@ def required_download_bytes(model_id: str) -> int:
 
 def ensure_disk_space(model_id: str, extra_bytes: int = 0) -> None:
     needed = max(required_download_bytes(model_id), int(extra_bytes * DISK_MARGIN) if extra_bytes else 0)
-    free = disk_free_bytes(MODELS_DIR)
+    models_root = get_models_dir()
+    models_root.mkdir(parents=True, exist_ok=True)
+    free = disk_free_bytes(models_root)
     if free < needed:
         need_mb = needed / (1024 * 1024)
         free_mb = free / (1024 * 1024)
@@ -205,7 +265,7 @@ def hf_download_headers() -> Dict[str, str]:
 
 
 def delete_local_model(model_id: str) -> None:
-    folder = local_model_dir(model_id)
+    folder = _find_existing_local_model_dir(model_id) or local_model_dir(model_id)
     if not folder.exists():
         return
     for path in sorted(folder.rglob("*"), reverse=True):
