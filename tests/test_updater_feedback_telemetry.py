@@ -157,8 +157,21 @@ class TestUpdaterFeedbackAndTelemetry(unittest.TestCase):
             self.assertEqual(client.flush_sync(), 0)
             self.assertEqual(sent, [])
 
-        # Opt-in: valid random UUIDv4 + strictly zero-PII fields
-        with patch(
+        # Env kill switch: TUBEDESK_DISABLE_TELEMETRY=1 overrides even an opt-in profile
+        with patch.dict(os.environ, {"TUBEDESK_DISABLE_TELEMETRY": "1"}, clear=False), patch(
+            "core.telemetry.load_user_settings",
+            return_value={
+                "telemetry_enabled": True,
+                "install_id": "550e8400-e29b-41d4-a716-446655440000",
+                "execution_mode": "tubedesk_cloud",
+                "tubedesk_cloud_url": "https://tubedesk-cloud.vercel.app",
+            },
+        ):
+            self.assertFalse(client.track("app_started", flush_now=True))
+            self.assertEqual(sent, [])
+
+        # Opt-in: valid random UUIDv4 + strictly zero-PII fields (clear CI disable env)
+        with patch.dict(os.environ, {"TUBEDESK_DISABLE_TELEMETRY": ""}, clear=False), patch(
             "core.telemetry.load_user_settings",
             return_value={
                 "telemetry_enabled": True,

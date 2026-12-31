@@ -119,7 +119,7 @@ class HardwareAndModelsTests(unittest.TestCase):
             (folder / "model.bin").write_bytes(b"abc")
             (folder / "config.json").write_text("{}", encoding="utf-8")
             with patch("core.model_manager.MODELS_DIR", models):
-                self.assertEqual(resolve_whisper_model_path("tiny"), str(folder))
+                self.assertEqual(Path(resolve_whisper_model_path("tiny")).resolve(), folder.resolve())
                 self.assertEqual(resolve_whisper_model_path("medium"), "medium")
 
     def test_disk_space_preflight(self):
