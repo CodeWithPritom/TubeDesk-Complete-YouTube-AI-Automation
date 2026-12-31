@@ -186,8 +186,8 @@ Because TubeDesk is an independent open-source project without a paid EV code-si
 ```powershell
 # Compare this output with the SHA-256 published in the GitHub Release notes:
 Get-FileHash .\TubeDesk-Setup-x64.exe -Algorithm SHA256
-# Latest v0.8.2 SHA-256:
-# 49CF5CFAF22DF6BF089C7AA51AD370B732CDA489F526D39D7A9B87AC89468875
+# Latest v0.8.3 SHA-256:
+# AA8717F7250E46BFFF07783BD3569163D254032D18D6B46C61E3FB824B566BC3
 ```
 
 If the hash matches the official release notes on GitHub, click **More info → Run anyway**.
