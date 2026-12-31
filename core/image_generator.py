@@ -140,12 +140,22 @@ def generate_branded_fallback_thumbnail(
         badge_x, badge_y = 60, 55
         draw.rounded_rectangle([(badge_x, badge_y), (badge_x + 230, badge_y + 44)], radius=8, fill=(239, 68, 68))
 
-        # Font Selection (searches Windows system fonts for ultra-crisp bold rendering)
+        # Font Selection (searches Windows, macOS, and Linux bold fonts cleanly)
         font_bold = None
         font_badge = None
-        for f_name in ["arialbd.ttf", "impact.ttf", "segoeuib.ttf", "tahoma.ttf"]:
-            fp = Path(os.environ.get("WINDIR", "C:\\Windows")) / "Fonts" / f_name
-            if fp.exists():
+        font_candidates = [
+            Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / f_name
+            for f_name in ("arialbd.ttf", "impact.ttf", "segoeuib.ttf", "tahoma.ttf")
+        ] + [
+            Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+            Path("/System/Library/Fonts/Supplemental/Impact.ttf"),
+            Path("/Library/Fonts/Arial Bold.ttf"),
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+            Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+            Path("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"),
+        ]
+        for fp in font_candidates:
+            if fp.is_file():
                 try:
                     font_bold = ImageFont.truetype(str(fp), 52)
                     font_badge = ImageFont.truetype(str(fp), 20)

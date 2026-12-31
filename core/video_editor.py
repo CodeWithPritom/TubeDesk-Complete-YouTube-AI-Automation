@@ -141,10 +141,20 @@ _CACHED_FFMPEG_PATH: Optional[str] = None
 _CACHED_NVENC_AVAILABLE: Optional[bool] = None
 
 
+def ffmpeg_install_hint() -> str:
+    """Return a clear one-line FFmpeg install instruction for the current OS."""
+    if sys.platform == "darwin":
+        return "Install FFmpeg via Homebrew: brew install ffmpeg"
+    if sys.platform.startswith("linux"):
+        return "Install FFmpeg via your package manager: sudo apt install ffmpeg"
+    return "Install FFmpeg or reinstall imageio-ffmpeg"
+
+
 def get_ffmpeg_path() -> Optional[str]:
     """
-    Finds and caches the FFmpeg executable path.
-    Prioritizes imageio-ffmpeg bundled binary, system PATH, then common Windows locations.
+    Finds and caches the FFmpeg executable path across Windows, macOS, and Linux.
+    Prioritizes imageio-ffmpeg bundled binary, system PATH, common Homebrew/Unix
+    locations, then local bundled binaries.
     """
     global _CACHED_FFMPEG_PATH
     if _CACHED_FFMPEG_PATH and os.path.exists(_CACHED_FFMPEG_PATH):
@@ -166,7 +176,19 @@ def get_ffmpeg_path() -> Optional[str]:
         _CACHED_FFMPEG_PATH = str(Path(sys_ffmpeg).resolve())
         return _CACHED_FFMPEG_PATH
 
-    # 3. Check bundled / local ffmpeg without walking an entire install tree
+    # 3. Common Homebrew / Unix locations
+    if sys.platform != "win32":
+        for unix_cand in (
+            "/opt/homebrew/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/usr/bin/ffmpeg",
+        ):
+            p = Path(unix_cand)
+            if p.is_file() and os.access(str(p), os.X_OK):
+                _CACHED_FFMPEG_PATH = str(p.resolve())
+                return _CACHED_FFMPEG_PATH
+
+    # 4. Check bundled / local ffmpeg without walking an entire install tree
     try:
         from core.app_paths import bundle_root
 
@@ -178,14 +200,40 @@ def get_ffmpeg_path() -> Optional[str]:
         root / "imageio_ffmpeg" / "binaries",
         root / "_internal" / "imageio_ffmpeg" / "binaries",
     ]
+    pattern = "ffmpeg*.exe" if sys.platform == "win32" else "ffmpeg*"
     for folder in search_roots:
         if not folder.exists():
             continue
-        for candidate in folder.glob("ffmpeg*.exe"):
-            if candidate.is_file():
+        for candidate in folder.glob(pattern):
+            if candidate.is_file() and (sys.platform == "win32" or os.access(str(candidate), os.X_OK)):
                 _CACHED_FFMPEG_PATH = str(candidate.resolve())
                 return _CACHED_FFMPEG_PATH
 
+    return None
+
+
+def get_ffprobe_path() -> Optional[str]:
+    """Locate ffprobe across Windows, macOS, and Linux (optional — ffmpeg probe fallback exists)."""
+    found = shutil.which("ffprobe")
+    if found and os.path.exists(found):
+        return str(Path(found).resolve())
+
+    ffmpeg_exe = get_ffmpeg_path()
+    if ffmpeg_exe:
+        sibling_name = "ffprobe.exe" if sys.platform == "win32" else "ffprobe"
+        sibling = Path(ffmpeg_exe).with_name(sibling_name)
+        if sibling.is_file() and (sys.platform == "win32" or os.access(str(sibling), os.X_OK)):
+            return str(sibling.resolve())
+
+    if sys.platform != "win32":
+        for unix_cand in (
+            "/opt/homebrew/bin/ffprobe",
+            "/usr/local/bin/ffprobe",
+            "/usr/bin/ffprobe",
+        ):
+            p = Path(unix_cand)
+            if p.is_file() and os.access(str(p), os.X_OK):
+                return str(p.resolve())
     return None
 
 

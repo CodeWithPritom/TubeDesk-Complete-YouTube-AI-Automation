@@ -1,12 +1,12 @@
 # TubeDesk — Open-Source YouTube Automation & Growth Studio
 
 **Free, open-source VidIQ / 1of10 alternative + Audio-First YouTube Automation Studio**  
-Local `faster-whisper`, 100-pt SEO audits, competitor outlier spy, 9:16 Shorts & batch uploader for Windows x64.
+Local `faster-whisper`, 100-pt SEO audits, competitor outlier spy, 9:16 Shorts & batch uploader for **Windows, macOS & Linux**.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Latest Release](https://img.shields.io/github/v/release/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation?color=1473e6&label=Release)](https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/latest)
-[![Tests: 208 passing](https://img.shields.io/badge/Tests-208%20passing-2d9d78.svg)](tests/)
-[![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4.svg)](build/BUILD_WINDOWS.md)
+[![CI — 3-OS Tests & Leak Guard](https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/actions/workflows/ci.yml/badge.svg)](https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/actions/workflows/ci.yml)
+[![Windows · macOS · Linux](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-0078D4.svg)](#quick-install--windows-macos--linux)
 [![Python 3.11+ · PyQt6](https://img.shields.io/badge/Python%203.11%2B-PyQt6-3776AB.svg)](requirements.txt)
 
 **TubeDesk** is an open-source **YouTube automation studio** built as a **PyQt6 desktop app** for Windows — and a **free 1of10 alternative** and **open-source VidIQ alternative** with a built-in **local AI Growth Studio**. Run local **faster-whisper transcription** (GPU or CPU) paired with **Audio-First video intelligence**, generate high-CTR AI YouTube SEO packages, create 16:9 thumbnails, cut 9:16 Shorts, audit uploads with a **100-point packaging scorer**, spy on competitor **outlier videos (≥2.0x)**, and batch upload/schedule to YouTube while keeping your files and API keys under your control.
@@ -171,9 +171,9 @@ TubeDesk dynamically detects each video's spoken language by default — so a cr
 
 ---
 
-## Quick Install — Windows YouTube Automation Studio
+## Quick Install — Windows, macOS & Linux
 
-### Option 1: Release Installer (Recommended)
+### Windows — Release Installer (Recommended)
 
 1. Download **`TubeDesk-Setup-x64.exe`** from [GitHub Releases](https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/latest).
 2. Run the per-user Windows x64 installer (no admin rights required) to launch the PyQt6 desktop app and local AI Growth Studio.
@@ -186,11 +186,13 @@ Because TubeDesk is an independent open-source project without a paid EV code-si
 ```powershell
 # Compare this output with the SHA-256 published in the GitHub Release notes:
 Get-FileHash .\TubeDesk-Setup-x64.exe -Algorithm SHA256
+# Latest v0.8.2 SHA-256:
+# 49CF5CFAF22DF6BF089C7AA51AD370B732CDA489F526D39D7A9B87AC89468875
 ```
 
 If the hash matches the official release notes on GitHub, click **More info → Run anyway**.
 
-### Option 2: Run from Source (Developer)
+### Windows — Run from Source (Developer)
 
 ```powershell
 # Python 3.11 or 3.12 recommended
@@ -198,6 +200,40 @@ python -m venv venv
 .\venv\Scripts\pip install -r requirements.txt
 .\venv\Scripts\python.exe main.py
 ```
+
+### macOS — 1-Command Installer (`install.sh`)
+
+```bash
+# Install system FFmpeg (recommended):
+brew install ffmpeg
+
+# Clone & run the 1-command installer:
+git clone https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation.git
+cd TubeDesk-Complete-YouTube-AI-Automation
+chmod +x install.sh && ./install.sh
+
+# Launch anytime:
+./run_tubedesk.sh
+```
+
+> On macOS, updates open the official GitHub release page or update via `git pull && ./install.sh` (automatic `.exe` downloads are Windows-only). App data lives in `~/Library/Application Support/TubeDesk` when frozen or in the repo folder when run from source.
+
+### Linux — 1-Command Installer (`install.sh`)
+
+```bash
+# Install system FFmpeg (Debian/Ubuntu):
+sudo apt update && sudo apt install -y ffmpeg python3-venv
+
+# Clone & run the 1-command installer:
+git clone https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation.git
+cd TubeDesk-Complete-YouTube-AI-Automation
+chmod +x install.sh && ./install.sh
+
+# Launch anytime:
+./run_tubedesk.sh
+```
+
+> On Linux, updates open the official GitHub release page or update via `git pull && ./install.sh`. Secrets are encrypted with AES-256-GCM using a `0600` per-user key file in `~/.config/tubedesk/.machine_key` (no desktop keyring daemon required).
 
 Copy `.env.example` → `.env` (optional — keys can be configured directly inside the Desktop UI).
 
@@ -215,7 +251,7 @@ TubeDesk is built for creators who want to know **exactly** where their app conn
 | `googleapis.com` / `accounts.google.com` / `www.youtube.com` | YouTube Data API uploads, analytics, OAuth sign-in, and public competitor lookups | Only when you connect YouTube or run Competitor Spy |
 | `api.groq.com` / `generativelanguage.googleapis.com` / `api.openai.com` | Direct BYOK LLM / SEO requests | Only if you enter your own API key in BYOK mode |
 
-- **Encrypted local storage:** API keys and YouTube OAuth tokens are encrypted with **Windows DPAPI** (`ai_keys.dpapi`, `token.dpapi`).
+- **Encrypted local storage:** API keys and YouTube OAuth tokens are encrypted with **Windows DPAPI** on Windows, and **AES-256-GCM** with a `0600` per-user key file on macOS/Linux (`ai_keys.dpapi`, `token.dpapi`).
 - **Opt-out anonymous telemetry:** Enabled by default and can be toggled off anytime in **Settings → Advanced → Privacy & Anonymous Analytics** (or by setting `TUBEDESK_DISABLE_TELEMETRY=1`). It uses a random local UUIDv4 and **never** collects video files, titles, transcripts, channel names, file paths, emails, or API keys.
 
 ---

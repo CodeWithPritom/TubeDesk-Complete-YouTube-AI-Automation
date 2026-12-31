@@ -1,11 +1,12 @@
-"""Windows subprocess helpers so background tools never flash a console."""
+"""Cross-platform subprocess and local-path launcher helpers."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Union
 
 
 def windows_no_window_kwargs() -> Dict[str, Any]:
@@ -14,6 +15,22 @@ def windows_no_window_kwargs() -> Dict[str, Any]:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         return {"creationflags": flags}
     return {}
+
+
+def open_local_path(target_path: Union[str, Path]) -> bool:
+    """Open an existing local file or folder in the OS file manager (zero shell=True)."""
+    raw = str(target_path or "").strip()
+    if not raw or any(ord(ch) < 32 for ch in raw):
+        return False
+    resolved = Path(raw).expanduser().resolve()
+    if not resolved.exists():
+        return False
+    if sys.platform == "win32":
+        os.startfile(str(resolved))  # type: ignore[attr-defined]
+        return True
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
+    subprocess.Popen([opener, str(resolved)], **windows_no_window_kwargs())
+    return True
 
 
 def console_python() -> str:

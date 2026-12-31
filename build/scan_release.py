@@ -19,6 +19,7 @@ FORBIDDEN_NAMES = {
     "token.json",
     "token.dpapi",
     "ai_keys.dpapi",
+    ".machine_key",
     "credentials.json",
     "channel_memory.json",
     "user_settings.json",

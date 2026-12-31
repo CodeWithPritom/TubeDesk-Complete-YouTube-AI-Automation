@@ -113,7 +113,9 @@ class UpdaterUnitTests(unittest.TestCase):
                 headers={"Content-Type": "application/octet-stream", "Content-Length": str(len(FAKE_PE_BYTES))},
             )
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "core.updater.sys.platform", "win32"
+        ):
             progress_events = []
             client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
             try:
@@ -139,7 +141,9 @@ class UpdaterUnitTests(unittest.TestCase):
                 headers={"Content-Type": "application/octet-stream"},
             )
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "core.updater.sys.platform", "win32"
+        ):
             client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
             try:
                 with self.assertRaises(UpdateSecurityError):
@@ -176,7 +180,9 @@ class UpdaterUnitTests(unittest.TestCase):
             ),
             follow_redirects=False,
         )
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "core.updater.sys.platform", "win32"
+        ):
             try:
                 with self.assertRaises(UpdateSecurityError):
                     download_and_verify_installer(
@@ -366,7 +372,9 @@ class UpdaterUnitTests(unittest.TestCase):
         from core import updater
         from ui.update_dialog import UpdateDialog
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "core.updater.sys.platform", "win32"
+        ):
             fake_exe = Path(tmp) / "TubeDesk-Setup-x64.exe"
             fake_exe.write_bytes(FAKE_PE_BYTES)
             with mock.patch("core.updater.subprocess.Popen") as mock_popen:

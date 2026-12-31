@@ -7,8 +7,9 @@ streamlit>=1.38.0
 pydantic>=2.8.0
 python-dotenv>=1.0.1
 tqdm>=4.66.5
-nvidia-cublas-cu12
-nvidia-cudnn-cu12
+nvidia-cublas-cu12; sys_platform == "win32" or (sys_platform == "linux" and platform_machine == "x86_64")
+nvidia-cudnn-cu12; sys_platform == "win32" or (sys_platform == "linux" and platform_machine == "x86_64")
+cryptography>=42.0.0
 google-api-python-client>=2.130.0
 google-auth-oauthlib>=1.2.0
 google-auth-httplib2>=0.2.0

@@ -2651,11 +2651,9 @@ class DesktopMainWindow(QMainWindow):
         if current_idx in self.processed_results:
             bundle_dir = self.processed_results[current_idx].get("bundle_folder", "")
             if bundle_dir and os.path.exists(bundle_dir):
-                if sys.platform == "win32":
-                    os.startfile(bundle_dir)
-                else:
-                    from core.win_process import windows_no_window_kwargs
-                    subprocess.run(["xdg-open", bundle_dir], **windows_no_window_kwargs())
+                from core.win_process import open_local_path
+
+                open_local_path(bundle_dir)
             else:
                 QMessageBox.information(self, "Folder", f"Folder path:\n{bundle_dir}")
         else:

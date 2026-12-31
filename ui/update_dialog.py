@@ -35,6 +35,9 @@ from core.updater import (
     UpdateSecurityError,
     check_for_update_detailed,
     download_and_verify_installer,
+    get_manual_update_url,
+    get_platform_update_instructions,
+    is_windows_installer_supported,
     launch_installer,
     normalize_version,
 )
@@ -140,7 +143,9 @@ class UpdateBanner(QFrame):
         self._label.setWordWrap(False)
         lay.addWidget(self._label, 1)
 
-        self.btn_install = QPushButton("Download && Install")
+        self.btn_install = QPushButton(
+            "Download && Install" if is_windows_installer_supported() else "View Update"
+        )
         self.btn_install.setObjectName("primaryBtn")
         self.btn_install.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_install.clicked.connect(self._on_install)
@@ -242,20 +247,27 @@ class UpdateDialog(QDialog):
         hdr.addWidget(title, 1)
         lay.addLayout(hdr)
 
-        if update.sha256:
-            check_lbl = QLabel(
-                f"SHA-256 verification enabled ({update.sha256[:12]}…{update.sha256[-6:]})."
-            )
-            check_lbl.setStyleSheet("color: #22c55e; font-size: 12px;")
-            lay.addWidget(check_lbl)
+        if is_windows_installer_supported():
+            if update.sha256:
+                check_lbl = QLabel(
+                    f"SHA-256 verification enabled ({update.sha256[:12]}…{update.sha256[-6:]})."
+                )
+                check_lbl.setStyleSheet("color: #22c55e; font-size: 12px;")
+                lay.addWidget(check_lbl)
+            else:
+                warn_lbl = QLabel(
+                    "SHA-256 checksum is missing — automatic download will refuse to run until a digest is published."
+                )
+                warn_lbl.setWordWrap(True)
+                warn_lbl.setStyleSheet("color: #f59e0b; font-size: 12px;")
+                lay.addWidget(warn_lbl)
         else:
-            warn_lbl = QLabel(
-                "Note: No SHA-256 checksum was published for this release. "
-                "The download is still restricted to the official TubeDesk GitHub release."
+            plat_lbl = QLabel(
+                "Source / manual update mode (automatic .exe installer is Windows-only)."
             )
-            warn_lbl.setWordWrap(True)
-            warn_lbl.setStyleSheet("color: #f59e0b; font-size: 12px;")
-            lay.addWidget(warn_lbl)
+            plat_lbl.setWordWrap(True)
+            plat_lbl.setStyleSheet("color: #60a5fa; font-size: 12px;")
+            lay.addWidget(plat_lbl)
 
         notes_lbl = QLabel("What's new")
         notes_lbl.setStyleSheet("font-size: 12px; font-weight: 600;")
@@ -273,6 +285,8 @@ class UpdateDialog(QDialog):
 
         self.lbl_stage = QLabel(
             "Your settings, Channel DNA, and connected YouTube tokens are kept safely during update."
+            if is_windows_installer_supported()
+            else get_platform_update_instructions(update)
         )
         self.lbl_stage.setWordWrap(True)
         self.lbl_stage.setStyleSheet("font-size: 12px;")
@@ -298,13 +312,23 @@ class UpdateDialog(QDialog):
         self.btn_cancel.clicked.connect(self._on_cancel_clicked)
         btns.addWidget(self.btn_cancel)
 
-        self.btn_start = QPushButton("Download && Install")
+        self.btn_start = QPushButton(
+            "Download && Install" if is_windows_installer_supported() else "Open GitHub Release"
+        )
         self.btn_start.setObjectName("primaryBtn")
         self.btn_start.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_start.clicked.connect(self.start_download)
+        self.btn_start.clicked.connect(
+            self.start_download if is_windows_installer_supported() else self._open_manual_release
+        )
         btns.addWidget(self.btn_start)
 
         lay.addLayout(btns)
+
+    def _open_manual_release(self) -> None:
+        from core.net_guard import safe_open_url
+
+        safe_open_url(get_manual_update_url(self._update))
+        self.accept()
 
     def start_download(self) -> None:
         if self._worker is not None and self._worker.isRunning():

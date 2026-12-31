@@ -71,7 +71,7 @@ def _build_qss(t: dict) -> str:
 QMainWindow, QWidget#centralWidget {{
     background-color: {t['bg_app']};
     color: {t['text']};
-    font-family: 'Segoe UI', 'Nirmala UI', 'Noto Sans Bengali', 'Segoe UI Variable', sans-serif;
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Ubuntu', 'Cantarell', 'Noto Sans', 'Nirmala UI', 'Noto Sans Bengali', sans-serif;
     font-size: 13px;
 }}
 
@@ -365,7 +365,7 @@ QPushButton#ghostBtn:hover {{
 }}
 
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QDateTimeEdit, QDateEdit, QTimeEdit, QSpinBox {{
-    font-family: 'Segoe UI', 'Nirmala UI', 'Noto Sans Bengali', sans-serif;
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Ubuntu', 'Cantarell', 'Noto Sans', 'Nirmala UI', 'Noto Sans Bengali', sans-serif;
     background-color: {t['bg_input']};
     border: 1px solid {t['border']};
     border-radius: 3px;
@@ -504,7 +504,7 @@ QTextEdit#consoleLog {{
     color: {t['console_fg']};
     border: 1px solid {t['border']};
     border-radius: 3px;
-    font-family: Consolas, 'Cascadia Mono', monospace;
+    font-family: 'Cascadia Mono', Consolas, 'SF Mono', 'DejaVu Sans Mono', monospace;
     font-size: 12px;
 }}
 

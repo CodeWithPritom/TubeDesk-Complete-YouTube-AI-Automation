@@ -130,7 +130,7 @@ class RedTeamDesktopHardeningTests(unittest.TestCase):
             called["n"] += 1
             return httpx.Response(200, content=b"MZ" + b"\x00" * 64)
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("core.updater.sys.platform", "win32"):
             client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
             try:
                 with self.assertRaises(UpdateSecurityError):

@@ -43,7 +43,9 @@ class FrozenPathTests(unittest.TestCase):
             local.mkdir()
             sys.frozen = True  # type: ignore[attr-defined]
             sys._MEIPASS = str(bundle)  # type: ignore[attr-defined]
-            with patch.dict(os.environ, {"LOCALAPPDATA": str(local)}):
+            with patch.dict(os.environ, {"LOCALAPPDATA": str(local)}), patch.object(
+                sys, "platform", "win32"
+            ):
                 import core.app_paths as app_paths
 
                 importlib.reload(app_paths)

@@ -162,13 +162,7 @@ def get_logger() -> logging.Logger:
 
 
 def open_log_folder() -> None:
+    from core.win_process import open_local_path
+
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        import os
-
-        os.startfile(str(LOG_DIR))  # type: ignore[attr-defined]
-    else:
-        import subprocess
-        from core.win_process import windows_no_window_kwargs
-
-        subprocess.Popen(["xdg-open", str(LOG_DIR)], **windows_no_window_kwargs())
+    open_local_path(LOG_DIR)

@@ -36,10 +36,16 @@ def user_data_root() -> Path:
     if override:
         return Path(override).expanduser().resolve()
     if is_frozen():
-        local = (os.environ.get("LOCALAPPDATA") or "").strip()
-        if not local:
-            local = str(Path.home() / "AppData" / "Local")
-        return Path(local) / "TubeDesk"
+        if sys.platform == "win32":
+            local = (os.environ.get("LOCALAPPDATA") or "").strip()
+            if not local:
+                local = str(Path.home() / "AppData" / "Local")
+            return Path(local) / "TubeDesk"
+        if sys.platform == "darwin":
+            return Path.home() / "Library" / "Application Support" / "TubeDesk"
+        xdg = (os.environ.get("XDG_DATA_HOME") or "").strip()
+        base = Path(xdg).expanduser() if xdg else (Path.home() / ".local" / "share")
+        return base / "tubedesk"
     return _REPO_ROOT
 
 
@@ -71,16 +77,10 @@ def ensure_user_data_dirs(extra: Iterable[str] = ()) -> Path:
 
 
 def open_user_data_folder() -> None:
+    from core.win_process import open_local_path
+
     root = ensure_user_data_dirs()
-    if sys.platform == "win32":
-        os.startfile(str(root))  # type: ignore[attr-defined]
-        return
-    import subprocess
-
-    from core.win_process import windows_no_window_kwargs
-
-    opener = "open" if sys.platform == "darwin" else "xdg-open"
-    subprocess.Popen([opener, str(root)], **windows_no_window_kwargs())
+    open_local_path(root)
 
 
 # Import-time aliases used across the app. Call bundle_root()/user_data_root()

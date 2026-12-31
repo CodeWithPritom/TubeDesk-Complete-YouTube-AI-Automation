@@ -81,14 +81,22 @@ def hardware_fit_badge(size_gb: float, vram_gb: float, ram_gb: float) -> str:
 
 
 def find_ollama_executable() -> Optional[str]:
-    """Locate the local Ollama executable without shell execution."""
+    """Locate the local Ollama executable across Windows, macOS, and Linux."""
     found = shutil.which("ollama")
     if found:
         return found
-    candidates = [
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe",
-        Path(os.environ.get("PROGRAMFILES", "")) / "Ollama" / "ollama.exe",
-    ]
+    if os.name == "nt":
+        candidates = [
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe",
+            Path(os.environ.get("PROGRAMFILES", "")) / "Ollama" / "ollama.exe",
+        ]
+    else:
+        candidates = [
+            Path("/opt/homebrew/bin/ollama"),
+            Path("/usr/local/bin/ollama"),
+            Path("/usr/bin/ollama"),
+            Path("/Applications/Ollama.app/Contents/Resources/ollama"),
+        ]
     for path in candidates:
         if path and path.is_file():
             return str(path)
@@ -122,6 +130,8 @@ def start_ollama(base_url: str = OLLAMA_BASE_URL, *, wait_seconds: float = 5.0) 
         if os.name == "nt":
             # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP so server survives cleanly
             kwargs["creationflags"] = kwargs.get("creationflags", 0) | 0x00000008 | 0x00000200
+        else:
+            kwargs["start_new_session"] = True
         subprocess.Popen(
             [exe, "serve"],
             stdin=subprocess.DEVNULL,

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
+import sys
 from pathlib import Path
 from typing import Any, Dict
 
@@ -28,23 +30,50 @@ COMFYUI_GUIDE_URL = "https://github.com/comfyanonymous/ComfyUI"
 
 
 def find_system_browsers() -> Dict[str, str]:
-    """Detect installed Google Chrome and Microsoft Edge paths on Windows."""
-    local_app = os.environ.get("LOCALAPPDATA", "")
-    prog = os.environ.get("PROGRAMFILES", r"C:\Program Files")
-    prog_x86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
+    """Detect installed Google Chrome, Chromium, and Microsoft Edge paths across OSes."""
+    if sys.platform == "win32":
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        prog = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+        prog_x86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
 
-    chrome_candidates = [
-        Path(prog) / "Google" / "Chrome" / "Application" / "chrome.exe",
-        Path(prog_x86) / "Google" / "Chrome" / "Application" / "chrome.exe",
-        Path(local_app) / "Google" / "Chrome" / "Application" / "chrome.exe",
-    ]
-    edge_candidates = [
-        Path(prog_x86) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
-        Path(prog) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
-    ]
+        chrome_candidates = [
+            Path(prog) / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path(prog_x86) / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path(local_app) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        ]
+        edge_candidates = [
+            Path(prog_x86) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+            Path(prog) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        ]
+        chrome = next((str(p) for p in chrome_candidates if p and p.is_file()), "")
+        edge = next((str(p) for p in edge_candidates if p and p.is_file()), "")
+        return {"chrome": chrome, "edge": edge}
 
-    chrome = next((str(p) for p in chrome_candidates if p and p.is_file()), "")
-    edge = next((str(p) for p in edge_candidates if p and p.is_file()), "")
+    if sys.platform == "darwin":
+        chrome_candidates = [
+            Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            Path.home() / "Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ]
+        edge_candidates = [
+            Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+            Path.home() / "Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ]
+        chrome = next((str(p) for p in chrome_candidates if p.is_file()), "") or (
+            shutil.which("google-chrome") or shutil.which("chromium") or ""
+        )
+        edge = next((str(p) for p in edge_candidates if p.is_file()), "") or (
+            shutil.which("microsoft-edge") or ""
+        )
+        return {"chrome": chrome, "edge": edge}
+
+    chrome = (
+        shutil.which("google-chrome")
+        or shutil.which("google-chrome-stable")
+        or shutil.which("chromium")
+        or shutil.which("chromium-browser")
+        or ""
+    )
+    edge = shutil.which("microsoft-edge") or shutil.which("microsoft-edge-stable") or ""
     return {"chrome": chrome, "edge": edge}
 
 
@@ -60,10 +89,12 @@ def detect_system_dependencies(*, include_hardware: bool = True) -> Dict[str, An
     """Inspect FFmpeg, GPU/CUDA, Ollama, Browser Automation & Local Image engines."""
     # 1. FFmpeg
     ffmpeg_path = ""
+    ffmpeg_hint = "FFmpeg not found"
     try:
-        from core.video_editor import get_ffmpeg_path
+        from core.video_editor import ffmpeg_install_hint, get_ffmpeg_path
 
         ffmpeg_path = get_ffmpeg_path() or ""
+        ffmpeg_hint = ffmpeg_install_hint()
     except Exception:
         ffmpeg_path = ""
     ffmpeg_ok = bool(ffmpeg_path and Path(ffmpeg_path).exists())
@@ -71,7 +102,7 @@ def detect_system_dependencies(*, include_hardware: bool = True) -> Dict[str, An
         "installed": ffmpeg_ok,
         "path": ffmpeg_path,
         "status": "Ready" if ffmpeg_ok else "Missing",
-        "detail": Path(ffmpeg_path).name if ffmpeg_ok else "FFmpeg not found",
+        "detail": Path(ffmpeg_path).name if ffmpeg_ok else ffmpeg_hint,
     }
 
     # 2. GPU / CUDA

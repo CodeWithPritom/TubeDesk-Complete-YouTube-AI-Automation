@@ -16,6 +16,7 @@ import hmac
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -33,7 +34,36 @@ DEFAULT_CLOUD_VERSION_URL = "https://tubedesk-cloud.vercel.app/api/version"
 GITHUB_RELEASES_LATEST_URL = (
     "https://api.github.com/repos/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/latest"
 )
+GITHUB_RELEASES_WEB_BASE = (
+    "https://github.com/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases"
+)
 ALLOWED_DOWNLOAD_HOST = "github.com"
+
+
+def is_windows_installer_supported() -> bool:
+    """Automatic signed/SHA-256 .exe installer updates run on Windows only."""
+    return sys.platform == "win32"
+
+
+def get_manual_update_url(update: Optional["UpdateInfo"] = None) -> str:
+    """Return the official GitHub release page URL for manual macOS/Linux updates."""
+    if update is not None:
+        ver = normalize_version(update.version)
+        if ver and parse_semver(ver):
+            return f"{GITHUB_RELEASES_WEB_BASE}/tag/v{ver}"
+    return f"{GITHUB_RELEASES_WEB_BASE}/latest"
+
+
+def get_platform_update_instructions(update: Optional["UpdateInfo"] = None) -> str:
+    """Human-readable update guidance for macOS and Linux users."""
+    ver = normalize_version(update.version) if update is not None else ""
+    label = f"v{ver}" if ver else "the latest release"
+    return (
+        f"TubeDesk {label} is available.\n\n"
+        "Automatic .exe installers are Windows-only. To update on macOS/Linux:\n"
+        "• From source: run `git pull && ./install.sh`\n"
+        f"• Or download the source archive from GitHub Releases ({get_manual_update_url(update)})."
+    )
 ALLOWED_RELEASE_DOWNLOAD_PREFIX = "/CodeWithPritom/TubeDesk-Complete-YouTube-AI-Automation/releases/download/"
 ALLOWED_REDIRECT_HOSTS = frozenset(
     {
@@ -479,6 +509,12 @@ def download_and_verify_installer(
     Download installer from allowlisted GitHub URL, verify size, PE header,
     and mandatory SHA-256 digest. Always deletes temp artifacts on failure.
     """
+    if not is_windows_installer_supported():
+        raise UpdateSecurityError(
+            "Automatic .exe installer downloads are only supported on Windows. "
+            "Update on macOS/Linux via `git pull && ./install.sh` or GitHub Releases."
+        )
+
     if not is_allowed_update_url(update.download_url):
         raise UpdateSecurityError(
             "Update download blocked: URL is not from the official TubeDesk GitHub release."
@@ -602,6 +638,10 @@ def download_and_verify_installer(
 
 def launch_installer(installer_path: Path) -> subprocess.Popen:
     """Launch the verified Inno Setup installer silently and detached with auto-relaunch."""
+    if not is_windows_installer_supported():
+        raise UpdateSecurityError(
+            "Automatic .exe installer launch is only supported on Windows."
+        )
     raw_path = Path(installer_path)
     if raw_path.is_symlink():
         raise UpdateSecurityError("Refusing to launch symlink installer.")
