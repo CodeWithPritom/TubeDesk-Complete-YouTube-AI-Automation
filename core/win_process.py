@@ -17,6 +17,23 @@ def windows_no_window_kwargs() -> Dict[str, Any]:
     return {}
 
 
+def _posix_lower_priority() -> None:
+    """Lower child process scheduling priority safely on macOS/Linux."""
+    try:
+        os.nice(5)
+    except Exception:
+        pass
+
+
+def low_priority_subprocess_kwargs() -> Dict[str, Any]:
+    """Kwargs for heavy FFmpeg/media subprocesses so UI & OS stay lag-free."""
+    if sys.platform == "win32":
+        no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        below_normal = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x00004000)
+        return {"creationflags": no_win | below_normal}
+    return {"preexec_fn": _posix_lower_priority}
+
+
 def open_local_path(target_path: Union[str, Path]) -> bool:
     """Open an existing local file or folder in the OS file manager (zero shell=True)."""
     raw = str(target_path or "").strip()

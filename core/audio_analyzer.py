@@ -104,6 +104,8 @@ def _get_ffmpeg_exe() -> str:
 
 
 def _run_ffmpeg(cmd: List[str], timeout: float = 120.0) -> subprocess.CompletedProcess:
+    from core.win_process import low_priority_subprocess_kwargs
+
     return subprocess.run(
         cmd,
         capture_output=True,
@@ -111,7 +113,7 @@ def _run_ffmpeg(cmd: List[str], timeout: float = 120.0) -> subprocess.CompletedP
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
-        **windows_no_window_kwargs(),
+        **low_priority_subprocess_kwargs(),
     )
 
 

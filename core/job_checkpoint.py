@@ -8,6 +8,7 @@ without re-running Whisper or burning duplicate Cloud credits.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -43,11 +44,12 @@ def compute_video_fingerprint(video_path: str) -> Dict[str, Any]:
 def _safe_stem(name: str) -> str:
     from core.path_guard import is_windows_reserved_name
 
+    digest = hashlib.sha256(str(name or "").encode("utf-8")).hexdigest()[:8]
     clean = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name).stem).strip("._")
-    clean = (clean or "video")[:80]
+    clean = clean or "video"
     if is_windows_reserved_name(clean):
-        clean = f"video_{clean}"[:80]
-    return clean
+        clean = f"video_{clean}"
+    return f"{clean[:71]}_{digest}"
 
 
 def checkpoint_path_for_video(video_path: str) -> Path:

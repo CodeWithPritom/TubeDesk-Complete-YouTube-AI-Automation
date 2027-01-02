@@ -268,6 +268,8 @@ def build_queue_workspace(win: Any) -> QWidget:
     # Collapsed Activity Log drawer (replaces giant always-open black Console box)
     win.activity_log = CollapsibleActivityLog()
     win.console_log = win.activity_log.console_log
+    if hasattr(win.console_log, "document"):
+        win.console_log.document().setMaximumBlockCount(1500)
     layout.addWidget(win.activity_log)
     return page
 
@@ -776,6 +778,19 @@ def build_settings_workspace(win: Any) -> QWidget:
     header.setStyleSheet("font-size: 18px; font-weight: 700;")
     outer.addWidget(header)
 
+    win.lbl_settings_lock_banner = QLabel(
+        "🔒 Processing in progress — settings and model changes are paused "
+        "until the current queue finishes or you click Cancel."
+    )
+    win.lbl_settings_lock_banner.setObjectName("processingLockBanner")
+    win.lbl_settings_lock_banner.setWordWrap(True)
+    win.lbl_settings_lock_banner.setStyleSheet(
+        "padding: 9px 12px; border: 1px solid #d97706; border-radius: 6px; "
+        "background-color: rgba(245, 158, 11, 0.14); color: #f59e0b; font-weight: 600;"
+    )
+    win.lbl_settings_lock_banner.setVisible(False)
+    outer.addWidget(win.lbl_settings_lock_banner)
+
     win.settings_tabs = QTabWidget()
     win.settings_tabs.setObjectName("settingsTabs")
 
@@ -1146,6 +1161,7 @@ def build_settings_workspace(win: Any) -> QWidget:
     btn_open_yt.setObjectName("actionBtn")
     btn_open_yt.setCursor(Qt.CursorShape.PointingHandCursor)
     btn_open_yt.clicked.connect(win._add_youtube_channel)
+    win.btn_open_yt_settings = btn_open_yt
     yt_card_lay.addWidget(btn_open_yt)
     ai_lay.addWidget(yt_card)
     ai_lay.addStretch(1)
@@ -1270,6 +1286,7 @@ def build_settings_workspace(win: Any) -> QWidget:
     btn_guided_google.setObjectName("actionBtn")
     btn_guided_google.setCursor(Qt.CursorShape.PointingHandCursor)
     btn_guided_google.clicked.connect(win._add_youtube_channel)
+    win.btn_guided_google = btn_guided_google
     ga_lay.addWidget(btn_guided_google)
     btn_adv_secrets = QPushButton("Browse JSON File")
     btn_adv_secrets.setObjectName("ghostBtn")

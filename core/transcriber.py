@@ -1,8 +1,10 @@
+import ctypes
 import os
 import re
 import subprocess
 import sys
 import gc
+import time
 import wave
 import unicodedata
 from pathlib import Path
@@ -35,7 +37,7 @@ def load_audio_float32_16k(audio_path: str, sample_rate: int = 16000):
             pass
 
     from core.video_editor import get_ffmpeg_path
-    from core.win_process import windows_no_window_kwargs
+    from core.win_process import low_priority_subprocess_kwargs
 
     ffmpeg = get_ffmpeg_path()
     if not ffmpeg:
@@ -64,7 +66,7 @@ def load_audio_float32_16k(audio_path: str, sample_rate: int = 16000):
         capture_output=True,
         check=False,
         timeout=600,
-        **windows_no_window_kwargs(),
+        **low_priority_subprocess_kwargs(),
     )
     if proc.returncode != 0 or not proc.stdout:
         err = (proc.stderr or b"").decode("utf-8", errors="replace").strip()[-240:]
@@ -73,38 +75,221 @@ def load_audio_float32_16k(audio_path: str, sample_rate: int = 16000):
     return np.ascontiguousarray(pcm, dtype=np.float32)
 
 
+def recommended_whisper_cpu_threads(logical_cores: Optional[int] = None) -> int:
+    """Compute a lag-free CPU thread budget for local Whisper.
+
+    Leaves at least 1 logical core free on small CPUs and 2 logical cores free
+    on 6+ core CPUs (capped at 8) so the OS, UI, Chrome, and OBS stay responsive.
+    """
+    try:
+        cores = int(logical_cores if logical_cores is not None else (os.cpu_count() or 4))
+    except (TypeError, ValueError):
+        cores = 4
+    if cores <= 1:
+        return 1
+    if cores <= 5:
+        return max(1, cores - 1)
+    return min(8, max(2, cores - 2))
+
+
+CUDA12_MISSING_NOTICE = (
+    "CUDA 12 runtime (cublas64_12.dll) not found on this PC — "
+    "automatically switching to CPU (int8) mode. "
+    "Install NVIDIA CUDA 12 Toolkit to enable GPU acceleration."
+)
+
+CUDA_OOM_NOTICE = (
+    "GPU ran out of video memory (VRAM) — "
+    "automatically switching to CPU (int8) mode so your queue finishes cleanly."
+)
+
+_CUDA_ERROR_MARKERS = (
+    "cublas",
+    "cudnn",
+    "cudart",
+    "nvcuda",
+    "libcublas",
+    "libcudnn",
+    "cuda",
+    "device-side assert",
+    "no kernel image",
+    "insufficient driver",
+    "cuinit",
+    "curand",
+    "cusolver",
+    "out of memory",
+    "cudaerrormemoryallocation",
+    "cublas_status_alloc_failed",
+    "cudnn_status_alloc_failed",
+    "cublas_status_execution_failed",
+    "cuda error",
+)
+
+
+def _is_cuda_oom_error(exc: BaseException) -> bool:
+    """Return True if an exception indicates a GPU/CUDA out-of-memory error."""
+    seen = set()
+    cur: Optional[BaseException] = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        text = str(cur).lower()
+        if any(tok in text for tok in ("out of memory", "cudaerrormemoryallocation", "alloc_failed")) or (
+            re.search(r"\boom\b", text) and ("cuda" in text or "gpu" in text or "vram" in text or "memory" in text)
+        ):
+            return True
+        cur = getattr(cur, "__cause__", None) or getattr(cur, "__context__", None)
+    return False
+
+# Keep Windows os.add_dll_directory handles alive for the process lifetime;
+# dropping a handle immediately unregisters that directory from the DLL loader.
+_DLL_DIR_HANDLES: List[Any] = []
+_REGISTERED_DLL_DIRS: set = set()
+
+
+def _is_cuda_runtime_error(exc: BaseException) -> bool:
+    """Return True if an exception (or its cause/context) indicates a CUDA/cuBLAS/cuDNN error."""
+    seen = set()
+    cur: Optional[BaseException] = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        text = str(cur).lower()
+        if any(marker in text for marker in _CUDA_ERROR_MARKERS):
+            return True
+        cur = getattr(cur, "__cause__", None) or getattr(cur, "__context__", None)
+    return False
+
+
+def _candidate_cuda12_dll_dirs() -> List[str]:
+    """Return existing candidate Windows directories that may contain CUDA 12 DLLs."""
+    if sys.platform != "win32":
+        return []
+
+    dll_subdirs = (
+        os.path.join("nvidia", "cublas", "bin"),
+        os.path.join("nvidia", "cudnn", "bin"),
+        os.path.join("nvidia", "cuda_runtime", "bin"),
+        os.path.join("torch", "lib"),
+    )
+    candidates: List[str] = []
+
+    def _add_if_dir(path_str: str) -> None:
+        if path_str and os.path.isdir(path_str):
+            candidates.append(path_str)
+
+    # 1. PyInstaller frozen dirs (_MEIPASS, _internal, executable dir)
+    frozen_roots: List[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        frozen_roots.append(Path(meipass))
+    try:
+        exe_parent = Path(sys.executable).resolve().parent
+        frozen_roots.append(exe_parent / "_internal")
+        frozen_roots.append(exe_parent)
+    except Exception:
+        pass
+    for root in frozen_roots:
+        _add_if_dir(str(root))
+        for subdir in dll_subdirs:
+            _add_if_dir(str(root / subdir))
+
+    # 2. site-packages (pip nvidia wheels)
+    try:
+        import site
+
+        site_packages = list(site.getsitepackages())
+        if hasattr(site, "getusersitepackages"):
+            user_sp = site.getusersitepackages()
+            if user_sp:
+                site_packages.append(user_sp)
+        for sp in site_packages:
+            for subdir in dll_subdirs:
+                _add_if_dir(os.path.join(sp, subdir))
+    except Exception:
+        pass
+
+    # 3. %CUDA_PATH%\bin and %CUDA_PATH_V12_*\bin (newest first)
+    cuda_path = os.environ.get("CUDA_PATH", "").strip()
+    if cuda_path:
+        _add_if_dir(os.path.join(cuda_path, "bin"))
+    v12_env_keys = sorted(
+        (k for k in os.environ if k.upper().startswith("CUDA_PATH_V12_")),
+        reverse=True,
+    )
+    for key in v12_env_keys:
+        val = os.environ.get(key, "").strip()
+        if val:
+            _add_if_dir(os.path.join(val, "bin"))
+
+    # 4. Standard NVIDIA GPU Computing Toolkit CUDA v12.*\bin (newest first)
+    prog_files = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+    toolkit_root = Path(prog_files) / "NVIDIA GPU Computing Toolkit" / "CUDA"
+    if toolkit_root.is_dir():
+        try:
+            v12_dirs = sorted(
+                (p for p in toolkit_root.iterdir() if p.is_dir() and p.name.lower().startswith("v12.")),
+                key=lambda p: p.name,
+                reverse=True,
+            )
+            for vdir in v12_dirs:
+                _add_if_dir(str(vdir / "bin"))
+        except Exception:
+            pass
+
+    # Deduplicate while preserving priority order
+    deduped: List[str] = []
+    seen_norm: set = set()
+    for d in candidates:
+        norm = os.path.normcase(os.path.normpath(d))
+        if norm not in seen_norm:
+            seen_norm.add(norm)
+            deduped.append(d)
+    return deduped
+
+
 def setup_cuda_dlls():
     """
     Auto-detect and register NVIDIA CUDA/cuDNN DLL paths on Windows.
     This resolves the common 'cublas64_12.dll not found' error in ctranslate2/faster-whisper.
     """
-    if sys.platform == "win32":
-        try:
-            import site
-            site_packages = site.getsitepackages()
-            if hasattr(site, "getusersitepackages"):
-                site_packages.append(site.getusersitepackages())
-            
-            # Common paths where pip installs nvidia wheels
-            dll_subdirs = [
-                os.path.join("nvidia", "cublas", "bin"),
-                os.path.join("nvidia", "cudnn", "bin"),
-                os.path.join("nvidia", "cuda_runtime", "bin"),
-                os.path.join("torch", "lib"),
-            ]
-            
-            for sp in site_packages:
-                for subdir in dll_subdirs:
-                    target_dir = os.path.join(sp, subdir)
-                    if os.path.isdir(target_dir):
-                        try:
-                            os.add_dll_directory(target_dir)
-                            # Also prepend to PATH for subprocesses
-                            os.environ["PATH"] = target_dir + os.pathsep + os.environ.get("PATH", "")
-                        except Exception:
-                            pass
-        except Exception:
-            pass
+    if sys.platform != "win32":
+        return
+    try:
+        current_path = os.environ.get("PATH", "")
+        path_parts = {
+            os.path.normcase(os.path.normpath(p))
+            for p in current_path.split(os.pathsep)
+            if p
+        }
+        for target_dir in _candidate_cuda12_dll_dirs():
+            norm = os.path.normcase(os.path.normpath(target_dir))
+            if norm not in _REGISTERED_DLL_DIRS:
+                try:
+                    handle = os.add_dll_directory(target_dir)
+                    _DLL_DIR_HANDLES.append(handle)
+                    _REGISTERED_DLL_DIRS.add(norm)
+                except Exception:
+                    pass
+            if norm not in path_parts:
+                current_path = target_dir + os.pathsep + current_path if current_path else target_dir
+                os.environ["PATH"] = current_path
+                path_parts.add(norm)
+    except Exception:
+        pass
+
+
+def ensure_cuda12_dlls_available() -> Tuple[bool, str]:
+    """Register candidate CUDA 12 DLL directories and probe ``cublas64_12.dll`` on Windows.
+
+    On non-Windows OSes, returns ``(True, "")`` because system loaders handle CUDA libraries natively.
+    """
+    if sys.platform != "win32":
+        return True, ""
+    setup_cuda_dlls()
+    try:
+        ctypes.WinDLL("cublas64_12.dll")
+        return True, ""
+    except OSError as exc:
+        return False, f"Library cublas64_12.dll is not found or cannot be loaded ({exc})"
 
 
 # Initialize DLL directories before importing ctranslate2/faster-whisper
@@ -358,6 +543,7 @@ class VideoTranscriber:
         self.device = device
         self.compute_type = compute_type
         self.download_root = download_root
+        self.cpu_threads = recommended_whisper_cpu_threads()
         self.model: Optional[WhisperModel] = None
 
     def load_model(self, progress_callback: Optional[Callable[[float, str], None]] = None) -> None:
@@ -365,15 +551,26 @@ class VideoTranscriber:
         if self.model is not None:
             return
 
+        if self.device == "cuda" and sys.platform == "win32":
+            dll_ok, _dll_err = ensure_cuda12_dlls_available()
+            if not dll_ok:
+                print(f"[Warning] {CUDA12_MISSING_NOTICE}")
+                if progress_callback:
+                    progress_callback(0.03, f"⚠️ {CUDA12_MISSING_NOTICE}")
+                self.device = "cpu"
+                self.compute_type = "int8"
+
         if progress_callback:
             progress_callback(0.02, f"Loading Whisper model '{self.model_size}' on {self.device.upper()} ({self.compute_type})... (Downloading weights from HuggingFace if first time)")
 
+        cpu_threads = getattr(self, "cpu_threads", recommended_whisper_cpu_threads())
         try:
             model_ref, download_root = self._resolve_model_load()
             self.model = WhisperModel(
                 model_size_or_path=model_ref,
                 device=self.device,
                 compute_type=self.compute_type,
+                cpu_threads=cpu_threads,
                 download_root=download_root,
             )
             if progress_callback:
@@ -398,6 +595,7 @@ class VideoTranscriber:
                     model_size_or_path=model_ref,
                     device="cpu",
                     compute_type="int8",
+                    cpu_threads=cpu_threads,
                     download_root=download_root,
                 )
             else:
@@ -470,74 +668,120 @@ class VideoTranscriber:
                 progress_callback(0.055, f"ℹ️ Audio array pre-decode notice ({str(decode_err)[:80]}), using direct path…")
             audio_input = video_path
 
-        try:
-            segments_generator, info = self.model.transcribe(
-                audio_input,
-                vad_filter=True,
-                vad_parameters=vad_params,
-                **base_kwargs,
-            )
-            vad_used = True
-        except Exception as vad_err:
-            if progress_callback:
-                progress_callback(0.06, f"ℹ️ Silero VAD unavailable ({str(vad_err)[:60]}), continuing without VAD…")
-            segments_generator, info = self.model.transcribe(
-                audio_input,
-                vad_filter=False,
-                **base_kwargs,
-            )
-            vad_used = False
-
-        total_duration = info.duration if info.duration > 0 else 1.0
-        detected_language = info.language
-        effective_lang = lang_param or detected_language or "auto"
-
-        segments_list = []
-        full_text_parts = []
-        timestamped_parts = []
-        garbage_count = 0
-
-        for segment in segments_generator:
+        def _run_transcribe_pass() -> Tuple[List[Dict[str, Any]], float, Optional[str], bool, int]:
             if check_cancel and check_cancel():
                 raise InterruptedError("Transcription cancelled by user.")
 
-            raw_text = segment.text.strip()
-            
-            # Skip empty segments
-            if not raw_text:
-                continue
+            try:
+                segments_generator, info = self.model.transcribe(
+                    audio_input,
+                    vad_filter=True,
+                    vad_parameters=vad_params,
+                    **base_kwargs,
+                )
+                vad_used = True
+            except Exception as vad_err:
+                if _is_cuda_runtime_error(vad_err):
+                    raise
+                if progress_callback:
+                    progress_callback(0.06, f"ℹ️ Silero VAD unavailable ({str(vad_err)[:60]}), continuing without VAD…")
+                segments_generator, info = self.model.transcribe(
+                    audio_input,
+                    vad_filter=False,
+                    **base_kwargs,
+                )
+                vad_used = False
 
-            # POST-PROCESSING: Clean script hallucinations
-            clean_seg_text = clean_transcript_script(raw_text, effective_lang)
-            
-            # Skip garbage/hallucinated segments
-            if is_garbage_segment(clean_seg_text, effective_lang):
-                garbage_count += 1
-                continue
+            total_duration = info.duration if (info and getattr(info, "duration", 0) > 0) else 1.0
+            detected_language = getattr(info, "language", None)
+            effective_lang = lang_param or detected_language or "auto"
 
-            formatted_time = format_timestamp(segment.start)
-            formatted_end = format_timestamp(segment.end)
+            if progress_callback:
+                progress_callback(
+                    0.05,
+                    f"Transcribing ({self.device.upper()}/{self.compute_type})... 0% (00:00 / {format_timestamp(total_duration)})",
+                )
 
-            seg_data = {
-                "start": segment.start,
-                "end": segment.end,
-                "timestamp": formatted_time,
-                "text": clean_seg_text
-            }
-            segments_list.append(seg_data)
-            full_text_parts.append(clean_seg_text)
-            timestamped_parts.append(f"[{formatted_time}] {clean_seg_text}")
+            segments_list: List[Dict[str, Any]] = []
+            garbage_count = 0
+            last_pct_emitted = 0
+            last_emit_ts = time.monotonic()
 
-            if stream_callback:
-                try:
-                    stream_callback(len(segments_list), formatted_time, formatted_end, clean_seg_text)
-                except Exception:
-                    pass
+            for segment in segments_generator:
+                if check_cancel and check_cancel():
+                    raise InterruptedError("Transcription cancelled by user.")
 
-            if progress_callback and total_duration > 0:
-                current_pct = min(0.95, 0.05 + 0.90 * (segment.end / total_duration))
-                progress_callback(current_pct, f"Transcribing [{formatted_time}]: {clean_seg_text[:40]}...")
+                seg_end = float(getattr(segment, "end", 0.0) or 0.0)
+                if progress_callback and total_duration > 0:
+                    pct_int = int(min(99, max(0, round(100.0 * seg_end / total_duration))))
+                    now = time.monotonic()
+                    if (pct_int - last_pct_emitted >= 10) or ((now - last_emit_ts) >= 5.0):
+                        current_pct = min(0.95, 0.05 + 0.90 * (seg_end / total_duration))
+                        progress_callback(
+                            current_pct,
+                            f"Transcribing ({self.device.upper()}/{self.compute_type})... {pct_int}% ({format_timestamp(seg_end)} / {format_timestamp(total_duration)})",
+                        )
+                        last_pct_emitted = pct_int
+                        last_emit_ts = now
 
+                raw_text = segment.text.strip()
+
+                # Skip empty segments
+                if not raw_text:
+                    continue
+
+                # POST-PROCESSING: Clean script hallucinations
+                clean_seg_text = clean_transcript_script(raw_text, effective_lang)
+
+                # Skip garbage/hallucinated segments
+                if is_garbage_segment(clean_seg_text, effective_lang):
+                    garbage_count += 1
+                    continue
+
+                formatted_time = format_timestamp(segment.start)
+                formatted_end = format_timestamp(segment.end)
+
+                seg_data = {
+                    "start": segment.start,
+                    "end": segment.end,
+                    "timestamp": formatted_time,
+                    "text": clean_seg_text,
+                }
+                segments_list.append(seg_data)
+
+                if stream_callback:
+                    try:
+                        stream_callback(len(segments_list), formatted_time, formatted_end, clean_seg_text)
+                    except Exception:
+                        pass
+
+            return segments_list, total_duration, detected_language, vad_used, garbage_count
+
+        try:
+            segments_list, total_duration, detected_language, vad_used, garbage_count = _run_transcribe_pass()
+        except Exception as run_err:
+            if self.device == "cuda" and _is_cuda_runtime_error(run_err):
+                if _is_cuda_oom_error(run_err):
+                    fallback_msg = CUDA_OOM_NOTICE
+                elif "cublas64_12" in str(run_err).lower():
+                    fallback_msg = CUDA12_MISSING_NOTICE
+                else:
+                    fallback_msg = (
+                        f"CUDA runtime error ({str(run_err)[:100]}) — "
+                        "automatically switching to CPU (int8) mode."
+                    )
+                print(f"[Warning] {fallback_msg}")
+                if progress_callback:
+                    progress_callback(0.04, f"⚠️ {fallback_msg}")
+                self.unload()
+                self.device = "cpu"
+                self.compute_type = "int8"
+                self.load_model(progress_callback=progress_callback)
+                segments_list, total_duration, detected_language, vad_used, garbage_count = _run_transcribe_pass()
+            else:
+                raise
+
+        effective_lang = lang_param or detected_language or "auto"
         segments_list, extra_removed = sanitize_transcript_segments(segments_list, effective_lang)
         garbage_count += extra_removed
 

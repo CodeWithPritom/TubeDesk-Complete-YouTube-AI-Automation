@@ -126,11 +126,30 @@ def detect_system_dependencies(*, include_hardware: bool = True) -> Dict[str, An
             stats = get_system_stats() or {}
             gpu_stats = stats.get("gpu") or {}
             available = bool(gpu_stats.get("available") or hw.get("cuda_usable"))
-            name = str(gpu_stats.get("name") or (hw.get("gpu") or {}).get("name") or "CPU Mode")
-            vram_total = float(gpu_stats.get("vram_total_gb") or (hw.get("gpu") or {}).get("vram_total_gb") or 0.0)
+            name = str(gpu_stats.get("name") or hw.get("gpu_name") or "CPU Mode")
+            vram_total = float(gpu_stats.get("vram_total_gb") or hw.get("vram_total_gb") or 0.0)
             vram_used = float(gpu_stats.get("vram_used_gb") or 0.0)
             ram_total = float(stats.get("ram_total_gb") or 0.0)
             ram_used = float(stats.get("ram_used_gb") or 0.0)
+            cuda_usable = bool(hw.get("cuda_usable"))
+            cuda_dll_missing = bool(hw.get("cuda_dll_missing"))
+            if cuda_dll_missing:
+                g_status = "CPU Mode"
+                g_detail = (
+                    f"{name} ({vram_total:.1f} GB) — CUDA 12 DLLs not installed, using CPU"
+                    if vram_total
+                    else f"{name} — CUDA 12 DLLs not installed, using CPU"
+                )
+            elif available:
+                g_status = "Ready (GPU)"
+                g_detail = (
+                    f"{name} · {vram_total:.1f} GB VRAM"
+                    if vram_total
+                    else "Running in GPU mode"
+                )
+            else:
+                g_status = "CPU Mode"
+                g_detail = "Running in CPU mode"
             gpu_info.update(
                 {
                     "available": available,
@@ -139,13 +158,10 @@ def detect_system_dependencies(*, include_hardware: bool = True) -> Dict[str, An
                     "vram_used_gb": round(vram_used, 2),
                     "ram_total_gb": round(ram_total, 1),
                     "ram_used_gb": round(ram_used, 1),
-                    "cuda_usable": bool(hw.get("cuda_usable")),
-                    "status": "Ready (GPU)" if available else "CPU Mode",
-                    "detail": (
-                        f"{name} · {vram_total:.1f} GB VRAM"
-                        if available and vram_total
-                        else "Running in CPU mode"
-                    ),
+                    "cuda_usable": cuda_usable,
+                    "cuda_dll_missing": cuda_dll_missing,
+                    "status": g_status,
+                    "detail": g_detail,
                 }
             )
         except Exception:

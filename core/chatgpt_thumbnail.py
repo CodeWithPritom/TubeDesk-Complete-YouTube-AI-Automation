@@ -147,29 +147,15 @@ class ChatGPTThumbnailGenerator:
             raise RuntimeError(_playwright_unavailable_message())
 
         from playwright.sync_api import sync_playwright
-        from core.browser_session import safe_playwright_stdio
+        from core.browser_session import launch_persistent_browser_context, safe_playwright_stdio
 
         with safe_playwright_stdio():
             self._pw = sync_playwright().start()
-        
-        launch_kwargs = stealth_launch_kwargs(self.profile_dir, headless=self.headless)
-
-        def _launch_with_channel_fallback():
-            last_err = None
-            for channel in ("chrome", "msedge", None):
-                try:
-                    if channel:
-                        return self._pw.chromium.launch_persistent_context(
-                            channel=channel, **launch_kwargs
-                        )
-                    return self._pw.chromium.launch_persistent_context(**launch_kwargs)
-                except Exception as exc:
-                    last_err = exc
-                    continue
-            raise last_err if last_err is not None else RuntimeError("Could not launch browser.")
 
         try:
-            self._context = _launch_with_channel_fallback()
+            self._context = launch_persistent_browser_context(
+                self._pw, self.profile_dir, headless=self.headless
+            )
         except Exception as e:
             msg_low = str(e).lower()
             if "opening in existing browser session" in msg_low or "already in use" in msg_low or "targetclosederror" in msg_low:

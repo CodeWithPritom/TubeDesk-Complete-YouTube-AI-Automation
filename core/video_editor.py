@@ -259,7 +259,7 @@ def is_nvenc_available(ffmpeg_path: Optional[str] = None) -> bool:
             "-c:v", "h264_nvenc",
             "-f", "null", "-"
         ]
-        from core.win_process import windows_no_window_kwargs
+        from core.win_process import low_priority_subprocess_kwargs
 
         res = subprocess.run(
             cmd,
@@ -268,7 +268,7 @@ def is_nvenc_available(ffmpeg_path: Optional[str] = None) -> bool:
             encoding="utf-8",
             errors="replace",
             timeout=10,
-            **windows_no_window_kwargs(),
+            **low_priority_subprocess_kwargs(),
         )
         _CACHED_NVENC_AVAILABLE = (res.returncode == 0)
     except Exception:
@@ -327,7 +327,7 @@ def get_video_metadata(video_path: str) -> Dict[str, Any]:
     exe = get_ffmpeg_path()
     if exe:
         try:
-            from core.win_process import windows_no_window_kwargs
+            from core.win_process import low_priority_subprocess_kwargs
 
             res = subprocess.run(
                 [exe, "-i", video_path],
@@ -336,7 +336,7 @@ def get_video_metadata(video_path: str) -> Dict[str, Any]:
                 encoding="utf-8",
                 errors="replace",
                 timeout=10,
-                **windows_no_window_kwargs(),
+                **low_priority_subprocess_kwargs(),
             )
             text = res.stderr
             # Duration: 00:01:23.45
@@ -612,7 +612,10 @@ def merge_intro_with_video(
         if main_has_audio:
             filter_parts.append("[0:a]aformat=sample_rates=48000:channel_layouts=stereo[a0];")
         else:
-            filter_parts.append(f"[0:v]atrim=duration={round(split_timestamp, 3)},aformat=sample_rates=48000:channel_layouts=stereo[a0];")
+            filter_parts.append(
+                f"anullsrc=r=48000:cl=stereo,atrim=duration={round(max(0.05, split_timestamp), 3)},"
+                "aformat=sample_rates=48000:channel_layouts=stereo[a0];"
+            )
 
         # Intro
         filter_parts.append(
@@ -633,7 +636,14 @@ def merge_intro_with_video(
         if main_has_audio:
             filter_parts.append(f"[{idx_main2}:a]aformat=sample_rates=48000:channel_layouts=stereo[a2];")
         else:
-            filter_parts.append(f"[{idx_main2}:v]anullsrc=r=48000:cl=stereo[a2];")
+            part2_dur = round(
+                max(0.05, (main_duration - split_timestamp) if main_duration > split_timestamp else 1.0),
+                3,
+            )
+            filter_parts.append(
+                f"anullsrc=r=48000:cl=stereo,atrim=duration={part2_dur},"
+                "aformat=sample_rates=48000:channel_layouts=stereo[a2];"
+            )
 
         # Concat 3 parts
         filter_parts.append("[v0][a0][v1][a1][v2][a2]concat=n=3:v=1:a=1[outv][outa]")
@@ -665,7 +675,11 @@ def merge_intro_with_video(
         if main_has_audio:
             filter_parts.append(f"[{idx_main}:a]aformat=sample_rates=48000:channel_layouts=stereo[a1];")
         else:
-            filter_parts.append(f"[{idx_main}:v]anullsrc=r=48000:cl=stereo[a1];")
+            main_dur = round(max(0.05, main_duration or 1.0), 3)
+            filter_parts.append(
+                f"anullsrc=r=48000:cl=stereo,atrim=duration={main_dur},"
+                "aformat=sample_rates=48000:channel_layouts=stereo[a1];"
+            )
 
         # Concat 2 parts
         filter_parts.append("[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]")
@@ -683,13 +697,15 @@ def merge_intro_with_video(
 
     try:
         with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err_file:
+            from core.win_process import low_priority_subprocess_kwargs
+
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=err_file,
                 text=True,
                 bufsize=1,
-                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+                **low_priority_subprocess_kwargs(),
             )
 
             last_progress_t = time.time()

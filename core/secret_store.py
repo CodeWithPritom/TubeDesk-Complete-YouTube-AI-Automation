@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
@@ -60,14 +61,14 @@ def _load_or_create_machine_key() -> bytes:
         except OSError:
             pass
     key = os.urandom(_KEY_LEN)
-    tmp = key_path.with_name(f".{key_path.name}.{os.getpid()}.tmp")
+    tmp = key_path.with_name(f".{key_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        tmp.write_bytes(key)
         if os.name != "nt":
-            try:
-                os.chmod(tmp, 0o600)
-            except OSError:
-                pass
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(key)
+        else:
+            tmp.write_bytes(key)
         os.replace(tmp, key_path)
     finally:
         if tmp.exists():

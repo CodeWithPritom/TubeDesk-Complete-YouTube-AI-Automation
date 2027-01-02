@@ -260,6 +260,232 @@ class WhisperWavAndRoutingTests(unittest.TestCase):
                 finally:
                     mm.close()
 
+    def test_preflight_missing_cublas_switches_directly_to_cpu_int8(self) -> None:
+        from core import transcriber as tr
+
+        calls = []
+        progress_msgs = []
+
+        def _fake_whisper_model(**kwargs):
+            calls.append(kwargs)
+            return object()
+
+        vt = tr.VideoTranscriber.__new__(tr.VideoTranscriber)
+        vt.model_size = "medium"
+        vt.device = "cuda"
+        vt.compute_type = "float16"
+        vt.download_root = None
+        vt.model = None
+
+        with mock.patch.object(tr.sys, "platform", "win32"), mock.patch.object(
+            tr,
+            "ensure_cuda12_dlls_available",
+            return_value=(False, "Library cublas64_12.dll is not found or cannot be loaded"),
+        ), mock.patch.object(
+            tr, "WhisperModel", side_effect=_fake_whisper_model
+        ), mock.patch.object(
+            vt, "_resolve_model_load", return_value=("medium", None)
+        ):
+            vt.load_model(progress_callback=lambda _pct, msg: progress_msgs.append(msg))
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["device"], "cpu")
+        self.assertEqual(calls[0]["compute_type"], "int8")
+        self.assertEqual(vt.device, "cpu")
+        self.assertEqual(vt.compute_type, "int8")
+        self.assertTrue(any("cublas64_12.dll" in m for m in progress_msgs))
+        self.assertFalse(any("Silero VAD unavailable" in m for m in progress_msgs))
+
+    def test_midrun_cublas_error_not_misreported_as_vad_and_falls_back_to_cpu(self) -> None:
+        from core import transcriber as tr
+
+        class _FakeSeg:
+            start = 0.0
+            end = 0.5
+            text = "Recovered on CPU cleanly"
+
+        class _FakeInfo:
+            duration = 0.5
+            language = "en"
+
+        class _BrokenCudaInitModel:
+            def transcribe(self, audio, **kwargs):
+                raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+
+        class _BrokenCudaIterModel:
+            def transcribe(self, audio, **kwargs):
+                def _gen():
+                    raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+                    yield  # pragma: no cover
+
+                return _gen(), _FakeInfo()
+
+        class _WorkingCpuModel:
+            def transcribe(self, audio, **kwargs):
+                return iter([_FakeSeg()]), _FakeInfo()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = Path(tmp) / "cublas_test.wav"
+            _write_test_wav(wav_path, seconds=0.5)
+
+            for label, broken_model in (
+                ("initial_call", _BrokenCudaInitModel()),
+                ("generator_iter", _BrokenCudaIterModel()),
+            ):
+                with self.subTest(case=label):
+                    progress_msgs = []
+                    reload_calls = []
+
+                    def _fake_reload(**kwargs):
+                        reload_calls.append(kwargs)
+                        return _WorkingCpuModel()
+
+                    vt = tr.VideoTranscriber.__new__(tr.VideoTranscriber)
+                    vt.model_size = "medium"
+                    vt.device = "cuda"
+                    vt.compute_type = "float16"
+                    vt.download_root = None
+                    vt.model = broken_model
+
+                    with mock.patch.object(tr, "WhisperModel", side_effect=_fake_reload), mock.patch.object(
+                        vt, "_resolve_model_load", return_value=("medium", None)
+                    ):
+                        res = vt.transcribe(
+                            str(wav_path),
+                            language="en",
+                            progress_callback=lambda _pct, msg: progress_msgs.append(msg),
+                        )
+
+                    self.assertFalse(
+                        any("Silero VAD unavailable" in m for m in progress_msgs),
+                        f"CUDA error misreported as VAD in {progress_msgs}",
+                    )
+                    self.assertTrue(any("cublas64_12.dll" in m for m in progress_msgs))
+                    self.assertEqual(len(reload_calls), 1)
+                    self.assertEqual(reload_calls[0]["device"], "cpu")
+                    self.assertEqual(reload_calls[0]["compute_type"], "int8")
+                    self.assertEqual(vt.device, "cpu")
+                    self.assertEqual(vt.compute_type, "int8")
+                    self.assertEqual(res["device_used"], "cpu")
+                    self.assertEqual(res["text"], "Recovered on CPU cleanly")
+
+    def test_transcribe_emits_throttled_progress_and_honors_cancel(self) -> None:
+        from core import transcriber as tr
+
+        class _Seg:
+            def __init__(self, start: float, end: float, text: str):
+                self.start = start
+                self.end = end
+                self.text = text
+
+        class _Info:
+            duration = 100.0
+            language = "en"
+
+        segs = [
+            _Seg(0.0, 2.0, "Segment one text"),
+            _Seg(2.0, 5.0, "Segment two text"),
+            _Seg(5.0, 15.0, "Segment three text"),
+            _Seg(15.0, 40.0, "Segment four text"),
+        ]
+
+        class _FakeModel:
+            def transcribe(self, audio, **kwargs):
+                return iter(segs), _Info()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = Path(tmp) / "long_mock.wav"
+            _write_test_wav(wav_path, seconds=0.3)
+
+            vt = tr.VideoTranscriber.__new__(tr.VideoTranscriber)
+            vt.model_size = "small"
+            vt.device = "cpu"
+            vt.compute_type = "int8"
+            vt.download_root = None
+            vt.model = _FakeModel()
+
+            msgs = []
+            fake_clock = iter([100.0, 100.5, 101.0, 101.5, 102.0])
+            with mock.patch("core.transcriber.time.monotonic", side_effect=lambda: next(fake_clock)):
+                res = vt.transcribe(
+                    str(wav_path),
+                    language="en",
+                    progress_callback=lambda _pct, msg: msgs.append(msg),
+                )
+
+            self.assertEqual(len(res["segments"]), 4)
+            prog_lines = [m for m in msgs if "Transcribing (CPU/int8)..." in m]
+            # Initial 0%, then 15% (>=10% jump), then 40% (>=10% jump) — NOT 2% or 5%.
+            self.assertTrue(any("0% (00:00 / 01:40)" in m for m in prog_lines))
+            self.assertTrue(any("15% (00:15 / 01:40)" in m for m in prog_lines))
+            self.assertTrue(any("40% (00:40 / 01:40)" in m for m in prog_lines))
+            self.assertFalse(any("2% (00:02 / 01:40)" in m for m in prog_lines))
+
+            # Cancellation must abort immediately on the next segment check.
+            cancel_checks = {"n": 0}
+
+            def _cancel_after_first() -> bool:
+                cancel_checks["n"] += 1
+                return cancel_checks["n"] >= 3
+
+            with self.assertRaises(InterruptedError):
+                vt.transcribe(
+                    str(wav_path),
+                    language="en",
+                    check_cancel=_cancel_after_first,
+                )
+
+    def test_hardware_profiler_defaults_to_cpu_when_cublas_dll_missing(self) -> None:
+        from core import hardware_profiler as hp
+
+        rec = hp.recommend_local_profile(
+            {
+                "gpu_detected": True,
+                "gpu_name": "NVIDIA GeForce RTX 5050",
+                "vram_total_gb": 8.0,
+                "ram_total_gb": 16.0,
+                "cpu_physical_cores": 8,
+                "cuda_usable": False,
+                "cuda_dll_missing": True,
+            }
+        )
+        self.assertEqual(rec["device"], "cpu")
+        self.assertEqual(rec["compute_type"], "int8")
+        self.assertIn("CUDA 12 DLLs not installed", rec["chip"])
+        self.assertIn("CUDA 12 DLLs", rec["reason"])
+
+        fake_smi = {
+            "name": "NVIDIA GeForce RTX 5050",
+            "vram_total_gb": 8.0,
+            "vram_free_gb": 7.5,
+            "detected": True,
+        }
+        fake_cuda = {
+            "ctranslate2_cuda_devices": 1,
+            "torch_cuda": False,
+            "torch_name": "",
+            "torch_vram_total_gb": 0.0,
+        }
+        old_cache = hp._CACHE
+        try:
+            with mock.patch.object(hp.sys, "platform", "win32"), mock.patch.object(
+                hp, "_nvidia_smi", return_value=fake_smi
+            ), mock.patch.object(
+                hp, "_cuda_runtime", return_value=fake_cuda
+            ), mock.patch(
+                "core.transcriber.ensure_cuda12_dlls_available",
+                return_value=(False, "missing cublas64_12.dll"),
+            ):
+                specs = hp.profile_hardware(force=True)
+        finally:
+            hp._CACHE = old_cache
+
+        self.assertFalse(specs["cuda_usable"])
+        self.assertTrue(specs["cuda_dll_missing"])
+        self.assertEqual(specs["recommendation"]["device"], "cpu")
+        self.assertEqual(specs["recommendation"]["compute_type"], "int8")
+        self.assertIn("CUDA 12 DLLs not installed", specs["recommendation"]["chip"])
+
 
 if __name__ == "__main__":
     unittest.main()

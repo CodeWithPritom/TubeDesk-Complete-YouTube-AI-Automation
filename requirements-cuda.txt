@@ -1,0 +1,7 @@
+# Optional NVIDIA CUDA 12 runtime libraries for GPU-accelerated Whisper
+# Install ONLY on Windows / Linux x86_64 PCs with an NVIDIA GPU:
+#   pip install -r requirements-cuda.txt
+# Default TubeDesk installs stay lean and run smoothly on CPU (int8) everywhere.
+
+nvidia-cublas-cu12; sys_platform == "win32" or (sys_platform == "linux" and platform_machine == "x86_64")
+nvidia-cudnn-cu12; sys_platform == "win32" or (sys_platform == "linux" and platform_machine == "x86_64")

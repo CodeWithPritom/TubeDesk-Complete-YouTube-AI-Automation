@@ -90,16 +90,28 @@ _PORTAL_CSP = (
     "form-action 'self'"
 )
 
-# CORS middleware (localhost only, no credentials)
+def _active_portal_port() -> int:
+    raw = os.environ.get("TUBEDESK_PORTAL_PORT", "8000").strip()
+    try:
+        val = int(raw)
+        if 1024 <= val <= 65535:
+            return val
+    except ValueError:
+        pass
+    return 8000
+
+
+_PORTAL_PORT = _active_portal_port()
+_ALLOWED_ORIGINS = (
+    ["http://127.0.0.1:8000", "http://localhost:8000"]
+    if _PORTAL_PORT == 8000
+    else [f"http://127.0.0.1:{_PORTAL_PORT}", f"http://localhost:{_PORTAL_PORT}"]
+)
+
+# CORS middleware (exact portal localhost origin & port only, no credentials)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:8000",
-        "http://localhost:8000",
-        "http://127.0.0.1:3000",
-        "http://localhost:3000",
-    ],
-    allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:\d+)?$",
+    allow_origins=_ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Accept", "X-Requested-With"],
@@ -152,7 +164,31 @@ def _is_allowed_local_host(raw_host: str, client_host: str = "") -> bool:
     return False
 
 
-def _is_allowed_local_url(raw_url: str) -> bool:
+def _extract_request_host_port(raw_host: str, client_host: str = "") -> Optional[int]:
+    """Return the port implied by the validated Host header (supports TestClient)."""
+    value = str(raw_host or "").strip().lower()
+    if not value:
+        return None
+    if value.startswith("["):
+        end = value.find("]")
+        if end < 0:
+            return None
+        hostname = value[1:end]
+        rest = value[end + 1 :]
+        if rest.startswith(":") and rest[1:].isdigit():
+            return int(rest[1:])
+        return 80
+    if ":" in value:
+        parts = value.split(":")
+        if len(parts) == 2 and parts[1].isdigit():
+            return int(parts[1])
+        return None
+    if value == "testserver" and client_host == "testclient":
+        return _active_portal_port()
+    return 80
+
+
+def _is_allowed_local_url(raw_url: str, *, expected_port: Optional[int] = None) -> bool:
     value = str(raw_url or "").strip()
     if not value or value.lower() == "null":
         return False
@@ -162,10 +198,13 @@ def _is_allowed_local_url(raw_url: str) -> bool:
         return False
     if parsed.username or parsed.password:
         return False
-    return (
-        parsed.scheme == "http"
-        and (parsed.hostname or "").lower() in _LOCAL_HOSTS
-    )
+    if parsed.scheme != "http" or (parsed.hostname or "").lower() not in _LOCAL_HOSTS:
+        return False
+    if expected_port is not None:
+        origin_port = parsed.port if parsed.port is not None else 80
+        if origin_port != expected_port:
+            return False
+    return True
 
 
 def _asset_version() -> str:
@@ -190,18 +229,22 @@ async def _local_origin_csrf_guard(request: Request, call_next):
                 content={"success": False, "code": "csrf_blocked", "detail": "Cross-site request blocked."},
                 headers={"Cache-Control": "no-store, private, max-age=0"},
             )
+        expected_port = _extract_request_host_port(
+            request.headers.get("host") or "",
+            client_host=request.client.host if request.client else "",
+        )
         origin = request.headers.get("origin")
-        if origin is not None and not _is_allowed_local_url(origin):
+        if origin is not None and not _is_allowed_local_url(origin, expected_port=expected_port):
             return JSONResponse(
                 status_code=403,
-                content={"success": False, "code": "csrf_blocked", "detail": "Foreign or null Origin blocked."},
+                content={"success": False, "code": "csrf_blocked", "detail": "Foreign or cross-port Origin blocked."},
                 headers={"Cache-Control": "no-store, private, max-age=0"},
             )
         referer = request.headers.get("referer")
-        if referer is not None and not _is_allowed_local_url(referer):
+        if referer is not None and not _is_allowed_local_url(referer, expected_port=expected_port):
             return JSONResponse(
                 status_code=403,
-                content={"success": False, "code": "csrf_blocked", "detail": "Foreign Referer blocked."},
+                content={"success": False, "code": "csrf_blocked", "detail": "Foreign or cross-port Referer blocked."},
                 headers={"Cache-Control": "no-store, private, max-age=0"},
             )
     return await call_next(request)

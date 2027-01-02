@@ -133,21 +133,44 @@ def profile_hardware(*, force: bool = False) -> Dict[str, Any]:
     cuda_usable = bool(cuda["ctranslate2_cuda_devices"] > 0 or cuda["torch_cuda"] or smi["detected"])
     # Transcription needs CTranslate2 CUDA when available; nvidia-smi alone is not enough.
     ctranslate_ok = cuda["ctranslate2_cuda_devices"] > 0
+    if sys.platform == "win32" and (ctranslate_ok or smi["detected"]):
+        try:
+            from core.transcriber import ensure_cuda12_dlls_available
+
+            cuda12_ok, cuda12_err = ensure_cuda12_dlls_available()
+        except Exception as exc:
+            cuda12_ok, cuda12_err = False, str(exc)
+    else:
+        cuda12_ok, cuda12_err = True, ""
+    cuda_dll_missing = bool((ctranslate_ok or smi["detected"]) and not cuda12_ok)
+    effective_cuda_usable = bool(ctranslate_ok and cuda12_ok)
     gpu_name = smi["name"] or cuda["torch_name"] or ("NVIDIA GPU" if cuda_usable else "")
     vram_total = smi["vram_total_gb"] or cuda["torch_vram_total_gb"]
     vram_free = smi["vram_free_gb"]
 
+    logical_cores = psutil.cpu_count(logical=True) or 1
+    try:
+        from core.transcriber import recommended_whisper_cpu_threads
+
+        cpu_threads_rec = recommended_whisper_cpu_threads(logical_cores)
+    except Exception:
+        cpu_threads_rec = max(1, logical_cores - 1) if logical_cores >= 2 else 1
+
     specs: Dict[str, Any] = {
         "cpu_name": _cpu_name(),
         "cpu_physical_cores": psutil.cpu_count(logical=False) or 1,
-        "cpu_logical_cores": psutil.cpu_count(logical=True) or 1,
+        "cpu_logical_cores": logical_cores,
+        "cpu_threads_recommended": cpu_threads_rec,
+        "platform_arch": platform.machine(),
         "ram_total_gb": round(vm.total / (1024 ** 3), 2),
         "ram_available_gb": round(vm.available / (1024 ** 3), 2),
         "gpu_name": gpu_name,
         "gpu_detected": bool(gpu_name or smi["detected"] or cuda_usable),
         "vram_total_gb": float(vram_total or 0.0),
         "vram_free_gb": float(vram_free or 0.0),
-        "cuda_usable": bool(ctranslate_ok),
+        "cuda_usable": effective_cuda_usable,
+        "cuda_dll_missing": cuda_dll_missing,
+        "cuda_dll_error": "" if cuda12_ok else cuda12_err,
         "ctranslate2_cuda_devices": cuda["ctranslate2_cuda_devices"],
         "disk_free_gb": round(disk.free / (1024 ** 3), 2),
         "disk_total_gb": round(disk.total / (1024 ** 3), 2),
@@ -202,6 +225,14 @@ def recommend_local_profile(specs: Dict[str, Any]) -> Dict[str, Any]:
             compute_type="int8",
             reason="Entry CUDA GPU — small + int8 keeps VRAM in range.",
         )
+    elif (not cuda) and sys.platform == "darwin" and str(specs.get("platform_arch") or platform.machine()).lower() in ("arm64", "aarch64") and ram >= 8.0:
+        profile.update(
+            tier="cpu_ok",
+            whisper_model="small",
+            device="cpu",
+            compute_type="int8",
+            reason="Apple Silicon detected — optimized multi-threaded CPU (int8) runs Whisper small smoothly.",
+        )
     elif (not cuda) and ram >= 16.0 and cores >= 6:
         profile.update(
             tier="cpu_ok",
@@ -230,6 +261,17 @@ def recommend_local_profile(specs: Dict[str, Any]) -> Dict[str, Any]:
         profile["chip"] = (
             f"Auto-configured for {gpu} ({vram:.0f} GB) → CUDA · "
             f"{profile['compute_type']} · {profile['whisper_model']}"
+        )
+    elif bool(specs.get("cuda_dll_missing")):
+        gpu_label = specs.get("gpu_name") or "NVIDIA GPU"
+        profile["reason"] = (
+            f"{gpu_label} detected, CUDA 12 DLLs (cublas64_12.dll) not installed — "
+            f"using CPU ({profile['compute_type']}). "
+            "Install NVIDIA CUDA 12 Toolkit to enable GPU acceleration."
+        )
+        profile["chip"] = (
+            f"{gpu_label} detected, CUDA 12 DLLs not installed — "
+            f"using CPU ({profile['compute_type']}) · {profile['whisper_model']}"
         )
     else:
         profile["chip"] = (

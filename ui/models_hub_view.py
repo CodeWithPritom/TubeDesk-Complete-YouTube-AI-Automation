@@ -149,6 +149,7 @@ class ModelsHubView(QWidget):
         self._ollama_running = False
         self._vram_total_gb = 0.0
         self._ram_total_gb = 0.0
+        self._processing_locked = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -187,6 +188,19 @@ class ModelsHubView(QWidget):
         sub.setObjectName("statusLabel")
         sub.setWordWrap(True)
         layout.addWidget(sub)
+
+        self.lbl_models_lock_banner = QLabel(
+            "🔒 Processing in progress — settings and model changes are paused "
+            "until the current queue finishes or you click Cancel."
+        )
+        self.lbl_models_lock_banner.setObjectName("processingLockBanner")
+        self.lbl_models_lock_banner.setWordWrap(True)
+        self.lbl_models_lock_banner.setStyleSheet(
+            "padding: 9px 12px; border: 1px solid #d97706; border-radius: 6px; "
+            "background-color: rgba(245, 158, 11, 0.14); color: #f59e0b; font-weight: 600;"
+        )
+        self.lbl_models_lock_banner.setVisible(False)
+        layout.addWidget(self.lbl_models_lock_banner)
 
         layout.addWidget(self._build_storage_card())
         layout.addWidget(self._build_system_card())
@@ -254,7 +268,49 @@ class ModelsHubView(QWidget):
             self.lbl_models_dir_free.setText(f"{free_gb:.1f} GB free on this drive")
         except Exception:
             self.lbl_models_dir_free.setText("Disk free space unavailable")
-        self.btn_reset_models_dir.setEnabled(is_custom)
+        self.btn_reset_models_dir.setEnabled(is_custom and not self._processing_locked)
+        self.btn_change_models_dir.setEnabled(not self._processing_locked)
+
+    def set_processing_lock(self, locked: bool) -> None:
+        self._processing_locked = bool(locked)
+        self.lbl_models_lock_banner.setVisible(self._processing_locked)
+        self.btn_change_models_dir.setEnabled(not self._processing_locked)
+        if self._processing_locked:
+            self.btn_reset_models_dir.setEnabled(False)
+            for attr in (
+                "btn_pull_ollama",
+                "btn_use_ollama",
+                "btn_warm_ollama",
+                "btn_delete_ollama",
+                "btn_use_custom_ollama",
+                "combo_custom_ollama",
+                "btn_stop_selected",
+                "btn_stop_all",
+            ):
+                w = getattr(self, attr, None)
+                if w is not None:
+                    w.setEnabled(False)
+            ollama_row = self._dep_rows.get("ollama") if hasattr(self, "_dep_rows") else None
+            if ollama_row and ollama_row.get("btn") is not None:
+                ollama_row["btn"].setEnabled(False)
+        else:
+            self._refresh_storage_bar()
+            for attr in (
+                "btn_use_custom_ollama",
+                "combo_custom_ollama",
+                "btn_stop_selected",
+                "btn_stop_all",
+            ):
+                w = getattr(self, attr, None)
+                if w is not None:
+                    w.setEnabled(True)
+            ollama_row = self._dep_rows.get("ollama") if hasattr(self, "_dep_rows") else None
+            if ollama_row and ollama_row.get("btn") is not None:
+                ollama_row["btn"].setEnabled(True)
+            self._sync_ollama_row_buttons()
+            self._paint_dependencies()
+        if hasattr(self, "model_manager"):
+            self.model_manager.set_processing_lock(self._processing_locked)
 
     def _choose_models_dir(self) -> None:
         from core.model_manager import get_models_dir, set_custom_models_dir
@@ -266,7 +322,9 @@ class ModelsHubView(QWidget):
         try:
             target = set_custom_models_dir(picked)
         except Exception as exc:
-            QMessageBox.warning(self, "Folder Error", f"Could not use that folder:\n{exc}")
+            from ui.error_dialog import show_human_error
+
+            show_human_error(self, exc, context="models_folder")
             return
         self._refresh_storage_bar()
         self.model_manager.refresh_table()
@@ -607,6 +665,12 @@ class ModelsHubView(QWidget):
         return name in installed_names
 
     def _sync_ollama_row_buttons(self) -> None:
+        if self._processing_locked:
+            for attr in ("btn_pull_ollama", "btn_use_ollama", "btn_warm_ollama", "btn_delete_ollama"):
+                w = getattr(self, attr, None)
+                if w is not None:
+                    w.setEnabled(False)
+            return
         name = self._selected_ollama_name()
         is_inst = self._is_ollama_model_installed(name)
         pulling = bool(self._pull_worker and self._pull_worker.isRunning())
@@ -739,8 +803,10 @@ class ModelsHubView(QWidget):
         self.refresh_all()
 
     def _on_action_fail(self, _action: str, err: str) -> None:
-        self.lbl_ollama_status.setText(err)
-        QMessageBox.warning(self, "Local AI Notice", err)
+        from ui.error_dialog import show_human_error
+
+        he = show_human_error(self, err, context="ollama")
+        self.lbl_ollama_status.setText(he.summary)
 
     def _pull_selected_ollama(self) -> None:
         if self._pull_worker and self._pull_worker.isRunning():
@@ -776,11 +842,15 @@ class ModelsHubView(QWidget):
         self.refresh_all()
 
     def _on_pull_fail(self, err: str) -> None:
-        self.btn_pull_ollama.setEnabled(True)
+        self.btn_pull_ollama.setEnabled(not self._processing_locked)
         self.btn_cancel_pull.setEnabled(False)
-        self.lbl_ollama_status.setText(err)
         if "cancelled" not in err.lower():
-            QMessageBox.warning(self, "Download failed", err)
+            from ui.error_dialog import show_human_error
+
+            he = show_human_error(self, err, context="ollama_download")
+            self.lbl_ollama_status.setText(he.summary)
+        else:
+            self.lbl_ollama_status.setText(err)
 
     def _activate_ollama_model(self, model: str) -> None:
         clean = str(model or "").strip()

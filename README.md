@@ -9,7 +9,7 @@ Local `faster-whisper`, 100-pt SEO audits, competitor outlier spy, 9:16 Shorts &
 [![Windows · macOS · Linux](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-0078D4.svg)](#quick-install--windows-macos--linux)
 [![Python 3.11+ · PyQt6](https://img.shields.io/badge/Python%203.11%2B-PyQt6-3776AB.svg)](requirements.txt)
 
-**TubeDesk** is an open-source **YouTube automation studio** built as a **PyQt6 desktop app** for Windows — and a **free 1of10 alternative** and **open-source VidIQ alternative** with a built-in **local AI Growth Studio**. Run local **faster-whisper transcription** (GPU or CPU) paired with **Audio-First video intelligence**, generate high-CTR AI YouTube SEO packages, create 16:9 thumbnails, cut 9:16 Shorts, audit uploads with a **100-point packaging scorer**, spy on competitor **outlier videos (≥2.0x)**, and batch upload/schedule to YouTube while keeping your files and API keys under your control.
+**TubeDesk** is an open-source **YouTube automation studio** built as a **cross-platform PyQt6 desktop app** for **Windows, macOS, and Linux** — and a **free 1of10 alternative** and **open-source VidIQ alternative** with a built-in **local AI Growth Studio**. Run local **faster-whisper transcription** (GPU or CPU) paired with **Audio-First video intelligence**, generate high-CTR AI YouTube SEO packages, create 16:9 thumbnails, cut 9:16 Shorts, audit uploads with a **100-point packaging scorer**, spy on competitor **outlier videos (≥2.0x)**, and batch upload/schedule to YouTube while keeping your files and API keys under your control.
 
 ---
 
@@ -306,4 +306,4 @@ TubeDesk is built in the open for creators and developers. Contributions of all 
 
 **MIT License** — Copyright (c) 2026 Arup Bhowmik Pritom. See [`LICENSE`](LICENSE).
 
-TubeDesk's source code is licensed under the MIT License; the prebuilt Windows installer bundles third-party components including PyQt6 (GPLv3) and FFmpeg under their respective licenses.
+TubeDesk's source code is licensed under the MIT License; prebuilt installers bundle third-party components including **PyQt6 (GPLv3)** and **FFmpeg** under their respective licenses. See [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) for full details.

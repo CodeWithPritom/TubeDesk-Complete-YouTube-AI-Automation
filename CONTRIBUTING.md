@@ -1,6 +1,6 @@
 # Contributing to TubeDesk
 
-Thank you for helping build **TubeDesk** — the free, open-source VidIQ / 1of10 alternative and Audio-First YouTube Automation Studio for Windows! Every bug report, doc fix, test, and focused PR helps creators worldwide.
+Thank you for helping build **TubeDesk** — the free, open-source VidIQ / 1of10 alternative and Audio-First YouTube Automation Studio for **Windows, macOS, and Linux**! Every bug report, doc fix, test, and focused PR helps creators worldwide.
 
 Please read our [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) and [`SECURITY.md`](SECURITY.md) before participating.
 
@@ -19,13 +19,16 @@ cd TubeDesk-Complete-YouTube-AI-Automation
 git checkout -b feat/short-description   # or fix/... or docs/...
 ```
 
-### 3. Set up your local environment (Windows · Python 3.11 or 3.12)
+### 3. Set up your local environment (Windows, macOS, or Linux · Python 3.11 or 3.12)
 ```powershell
+# Windows (PowerShell)
 python -m venv venv
 .\venv\Scripts\pip install --upgrade pip
 .\venv\Scripts\pip install -r requirements.txt
 .\venv\Scripts\python.exe main.py
 ```
+
+On macOS/Linux, run `./install.sh` (or create a venv and run `pip install -r requirements.txt`). For optional NVIDIA CUDA 12 GPU acceleration on Windows/Linux x86_64, install `pip install -r requirements-cuda.txt`.
 
 Copy `.env.example` → `.env` if you want env defaults (optional — you can configure Local Ollama, Free BYOK keys, or Cloud directly inside **Settings → AI & Connections**).
 

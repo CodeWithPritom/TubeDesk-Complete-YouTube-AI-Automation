@@ -34,9 +34,6 @@ from ui.hw_scan import HardwareScanWorker
 
 
 class SetupWizard(QDialog):
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
-        self._apply_titlebar(self, self._dialog_theme != "light")
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setWindowTitle("TubeDesk — First-run setup")
@@ -210,6 +207,7 @@ class SetupWizard(QDialog):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        self._apply_titlebar(self, self._dialog_theme != "light")
         if self.stack.currentIndex() == 0:
             self._start_scan()
 
@@ -252,7 +250,7 @@ class SetupWizard(QDialog):
             f"CPU: {specs.get('cpu_name')}  ·  {specs.get('cpu_physical_cores')} cores\n"
             f"RAM: {specs.get('ram_total_gb')} GB  ·  Disk free: {specs.get('disk_free_gb')} GB\n"
             f"GPU: {specs.get('gpu_name') or 'None'}  ·  VRAM: {specs.get('vram_total_gb')} GB\n"
-            f"CUDA for Whisper: {'yes' if specs.get('cuda_usable') else 'no'}  ·  "
+            f"CUDA for Whisper: {'yes' if specs.get('cuda_usable') else ('CUDA 12 DLLs missing — using CPU' if specs.get('cuda_dll_missing') else 'no')}  ·  "
             f"ffmpeg: {'ready' if specs.get('ffmpeg_ready') else 'missing'}"
         )
         self.lbl_recommend.setText(rec.get("chip") or rec.get("reason") or "")

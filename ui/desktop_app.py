@@ -1,3 +1,4 @@
+import html
 import os
 import sys
 import json
@@ -6,6 +7,7 @@ import warnings
 import subprocess
 from datetime import datetime, date, time as dtime, timedelta, timezone
 from pathlib import Path
+from types import MappingProxyType
 from typing import List, Dict, Any, Optional
 
 def local_datetime_to_utc_iso(dt: datetime) -> str:
@@ -251,6 +253,8 @@ class ProcessingWorker(QThread):
         deep_audio_analysis: bool = True,
         speech_audio_cleanup: bool = True,
         force_fresh_run: bool = False,
+        run_config_snapshot: Optional[Dict[str, Any]] = None,
+        dna_language: Optional[str] = None,
     ):
         super().__init__()
         self.video_queue = video_queue
@@ -259,7 +263,7 @@ class ProcessingWorker(QThread):
         self.whisper_device = whisper_device
         self.whisper_compute_type = whisper_compute_type
         self.language_choice = language_choice
-        self.groq_keys = groq_keys
+        self.groq_keys = list(groq_keys)
         self.groq_model = groq_model
         self.auto_bundle = auto_bundle
         self.auto_rename = auto_rename
@@ -271,7 +275,7 @@ class ProcessingWorker(QThread):
         self.character_image_path = character_image_path
         self.auto_attach_intro = auto_attach_intro
         self.intro_video_path = intro_video_path
-        self.intro_trigger_phrases = intro_trigger_phrases
+        self.intro_trigger_phrases = list(intro_trigger_phrases) if intro_trigger_phrases is not None else None
         self.execution_mode = execution_mode or EXECUTION_MODE_LOCAL
         self.tubedesk_api_key = tubedesk_api_key or ""
         self.cloud_url = cloud_url
@@ -286,13 +290,42 @@ class ProcessingWorker(QThread):
         self.deep_audio_analysis = bool(deep_audio_analysis)
         self.speech_audio_cleanup = bool(speech_audio_cleanup)
         self.force_fresh_run = bool(force_fresh_run)
+        self.dna_language = dna_language
+        snap = dict(run_config_snapshot or {})
+        snap.setdefault("execution_mode", self.execution_mode)
+        snap.setdefault("whisper_model", self.whisper_model)
+        snap.setdefault("whisper_device", self.whisper_device)
+        snap.setdefault("whisper_compute_type", self.whisper_compute_type)
+        snap.setdefault("byo_provider", self.byo_provider)
+        snap.setdefault("groq_model", self.groq_model)
+        snap.setdefault("thumbnail_mode", self.thumbnail_mode)
+        snap.setdefault("thumbnail_api_provider", self.thumbnail_api_provider)
+        snap.setdefault("thumbnail_local_backend", self.thumbnail_local_backend)
+        self.run_config_snapshot = MappingProxyType(snap)
         self._is_cancelled = False
         self._last_cloud_error: Optional[Exception] = None
+        self._active_transcriber: Optional[Any] = None
+
+    def _unload_active_transcriber(self) -> None:
+        t = getattr(self, "_active_transcriber", None)
+        self._active_transcriber = None
+        if t is not None:
+            try:
+                t.unload()
+            except Exception:
+                pass
 
     def cancel(self):
         self._is_cancelled = True
 
     def run(self):
+        try:
+            self._run_queue_body()
+        finally:
+            self._unload_active_transcriber()
+            self.queue_done_signal.emit()
+
+    def _run_queue_body(self):
         total_videos = len(self.video_queue)
         if total_videos == 0:
             self.log_signal.emit("Queue is empty. No videos to process.", "warning")
@@ -330,7 +363,7 @@ class ProcessingWorker(QThread):
                 self.language_choice,
                 video_language_mode=self.video_language_mode,
             )
-            dna_lang = get_channel_dna_language()
+            dna_lang = self.dna_language if self.dna_language is not None else get_channel_dna_language()
             lang_arg = explicit_lang
             prompt_arg = None
 
@@ -409,6 +442,7 @@ class ProcessingWorker(QThread):
                 # 1. Speech Cleanup + Transcription (Silero VAD + Glossary Prompt + resumable checkpoint)
                 if checkpoint.is_stage_done("transcribe"):
                     transcript_result = checkpoint.get_stage_data("transcribe") or {}
+                    detected_lang = normalize_language_code(transcript_result.get("language")) or explicit_lang
                     self.log_signal.emit("⏭️ [Checkpoint] Reusing completed transcription.", "info")
                 else:
                     self.stage_signal.emit(orig_idx, "Cleaning & Transcribing (VAD)…")
@@ -464,41 +498,43 @@ class ProcessingWorker(QThread):
                             transcriber=transcriber,
                             job_title=file_name,
                         )
+                        self._active_transcriber = transcriber
+
+                        detected_lang = normalize_language_code(transcript_result.get("language")) or explicit_lang
+
+                        # Smart Bengali/Hindi Devanagari disambiguation guard (auto-detect only)
+                        if explicit_lang is None and not checkpoint.is_stage_done("transcribe") and should_retry_bengali_disambiguation(
+                            detected_lang,
+                            str(transcript_result.get("text") or ""),
+                            dna_lang,
+                        ):
+                            self.log_signal.emit(
+                                "ℹ️ Detected Devanagari text matching phonetic Bangla on a Bengali channel — retrying once with Bengali (bn)...",
+                                "info",
+                            )
+                            if cloud_mode:
+                                self._emit_credits(transcript_result.get("credits_remaining"))
+                            retry_res, transcriber = transcribe_for_mode(
+                                mode=self.execution_mode,
+                                video_path=transcribe_input,
+                                whisper_model=self.whisper_model,
+                                whisper_device=self.whisper_device,
+                                whisper_compute_type=self.whisper_compute_type,
+                                language="bn",
+                                initial_prompt=f"{DEFAULT_BANGLA_ENGLISH_PROMPT} Topic: {raw_title}.",
+                                tubedesk_api_key=self.tubedesk_api_key,
+                                cloud_url=self.cloud_url,
+                                progress_callback=_step_progress,
+                                check_cancel=lambda: self._is_cancelled,
+                                stream_callback=_live_stream if not cloud_mode else None,
+                                transcriber=transcriber,
+                            )
+                            self._active_transcriber = transcriber
+                            if retry_res and str(retry_res.get("text") or "").strip():
+                                transcript_result = retry_res
+                                detected_lang = "bn"
                     finally:
                         cleanup_temp_audio(clean_wav_path)
-
-                detected_lang = normalize_language_code(transcript_result.get("language")) or explicit_lang
-
-                # Smart Bengali/Hindi Devanagari disambiguation guard (auto-detect only)
-                if explicit_lang is None and not checkpoint.is_stage_done("transcribe") and should_retry_bengali_disambiguation(
-                    detected_lang,
-                    str(transcript_result.get("text") or ""),
-                    dna_lang,
-                ):
-                    self.log_signal.emit(
-                        "ℹ️ Detected Devanagari text matching phonetic Bangla on a Bengali channel — retrying once with Bengali (bn)...",
-                        "info",
-                    )
-                    if cloud_mode:
-                        self._emit_credits(transcript_result.get("credits_remaining"))
-                    retry_res, transcriber = transcribe_for_mode(
-                        mode=self.execution_mode,
-                        video_path=video_path,
-                        whisper_model=self.whisper_model,
-                        whisper_device=self.whisper_device,
-                        whisper_compute_type=self.whisper_compute_type,
-                        language="bn",
-                        initial_prompt=f"{DEFAULT_BANGLA_ENGLISH_PROMPT} Topic: {raw_title}.",
-                        tubedesk_api_key=self.tubedesk_api_key,
-                        cloud_url=self.cloud_url,
-                        progress_callback=_step_progress,
-                        check_cancel=lambda: self._is_cancelled,
-                        stream_callback=_live_stream if not cloud_mode else None,
-                        transcriber=transcriber,
-                    )
-                    if retry_res and str(retry_res.get("text") or "").strip():
-                        transcript_result = retry_res
-                        detected_lang = "bn"
 
                 # Lightweight hallucination sanitizer on Cloud transcripts as well
                 if isinstance(transcript_result.get("segments"), list) and transcript_result["segments"]:
@@ -930,9 +966,9 @@ class ProcessingWorker(QThread):
                 }
                 self.video_done_signal.emit(payload)
 
+        self._unload_active_transcriber()
         self.progress_signal.emit(1.0, "Queue processing finished.")
         self.log_signal.emit("🎉 Processing cycle finished.", "info")
-        self.queue_done_signal.emit()
 
 
 class YouTubeAuthWorker(QThread):
@@ -1349,6 +1385,9 @@ class DesktopMainWindow(QMainWindow):
         self.auto_attach_intro = bool(_dna_info.get("auto_attach_intro", DEFAULT_AUTO_ATTACH_INTRO))
         self._cloud_account_status = None
         self._cloud_offline = False
+        self._processing_locked = False
+        self._last_progress_ui_ts = 0.0
+        self._last_progress_ui_pct = -1
         self.pack_worker: Optional[PublishPackWorker] = None
 
         self._init_ui()
@@ -1358,7 +1397,7 @@ class DesktopMainWindow(QMainWindow):
         self._stats_worker = None
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self._poll_system_stats)
-        self.monitor_timer.start(1500)
+        self.monitor_timer.start(5000)
         self._poll_system_stats()
 
         QTimer.singleShot(600, self._check_youtube_status)
@@ -1430,6 +1469,7 @@ class DesktopMainWindow(QMainWindow):
             if stabs is not None and stabs.currentIndex() == 1 and hasattr(self, "account_plan_card"):
                 self.account_plan_card.maybe_refresh_on_settings_open()
         set_nav_active(self.nav_buttons, workspace_id, theme_name=getattr(self, "current_theme", "dark"))
+        self._sync_monitor_timer_interval()
         titles = {ws_id: label for ws_id, label, _ in WORKSPACES}
         if hasattr(self, "lbl_workspace_title"):
             self.lbl_workspace_title.setText(titles.get(workspace_id, workspace_id.title()))
@@ -1858,7 +1898,21 @@ class DesktopMainWindow(QMainWindow):
     # ----------------------------------------------------------------------
     # SYSTEM STATS & LOGGING
     # ----------------------------------------------------------------------
+    def _sync_monitor_timer_interval(self) -> None:
+        timer = getattr(self, "monitor_timer", None)
+        if timer is None:
+            return
+        high_freq = (
+            getattr(self, "active_workspace", "") == "models"
+            or bool(getattr(self, "_processing_locked", False))
+        )
+        target_ms = 2000 if high_freq else 5000
+        if timer.interval() != target_ms:
+            timer.setInterval(target_ms)
+
     def _poll_system_stats(self):
+        if self.isMinimized():
+            return
         worker = getattr(self, "_stats_worker", None)
         if worker is not None and worker.isRunning():
             return
@@ -1915,7 +1969,7 @@ class DesktopMainWindow(QMainWindow):
         elif level == "error":
             color = "#ef4444"
 
-        html_msg = f'<span style="color: #64748b;">{timestamp}</span> <span style="color: {color};">{safe_msg}</span>'
+        html_msg = f'<span style="color: #64748b;">{timestamp}</span> <span style="color: {color};">{html.escape(safe_msg)}</span>'
         self.console_log.append(html_msg)
 
     # ----------------------------------------------------------------------
@@ -2224,6 +2278,8 @@ class DesktopMainWindow(QMainWindow):
         self._refresh_ai_status_ui()
 
     def _on_video_optimize_failed(self, err: str):
+        from ui.error_dialog import show_human_error
+
         if hasattr(self, "btn_optimize_video"):
             self.btn_optimize_video.setEnabled(True)
             self.btn_optimize_video.setText("✨ Optimize Video")
@@ -2231,7 +2287,7 @@ class DesktopMainWindow(QMainWindow):
             self.btn_queue_optimize.setEnabled(True)
         if hasattr(self, "activity_log"):
             self.activity_log.mark_error()
-        QMessageBox.warning(self, "Optimize Video", err)
+        show_human_error(self, err, context="optimize_video")
 
     def _authenticate_youtube(self):
         self._open_channel_dialog(add_mode=False)
@@ -3422,13 +3478,7 @@ class DesktopMainWindow(QMainWindow):
             # Graceful No-AI-Key queue run: local Whisper captions + Intro + bundle still work free!
             skip_ai = True
 
-        self.btn_start.setEnabled(False)
-        self.btn_stop.setEnabled(True)
-        self.progress_bar.setValue(0)
-        if hasattr(self, "lbl_status_job"):
-            self.lbl_status_job.setText("Processing queue…")
-
-        # Filter selected queue items
+        # Filter selected queue items BEFORE disabling buttons or locking Settings
         selected_queue = []
         for i, v in enumerate(self.video_queue):
             if v.get("selected", True):
@@ -3462,73 +3512,108 @@ class DesktopMainWindow(QMainWindow):
             else _selected_groq_model
         )
 
-        self.worker = ProcessingWorker(
-            video_queue=selected_queue,
-            workflow_mode=self.mode_combo.currentText(),
-            whisper_model=self.model_combo.currentText(),
-            whisper_device=str(self.device_combo.currentData() or self.device_combo.currentText()),
-            whisper_compute_type=str(self.compute_combo.currentData() or self.compute_combo.currentText()),
-            language_choice=self.lang_combo.currentText(),
-            groq_keys=groq_keys,
-            groq_model=effective_model,
-            auto_bundle=self.chk_auto_bundle.isChecked(),
-            auto_rename=self.chk_auto_rename.isChecked(),
-            auto_export=self.chk_auto_export.isChecked(),
-            auto_thumbnail=self.chk_auto_thumbnail.isChecked(),
-            thumbnail_engine=selected_thumb_engine,
-            show_browser=self.chk_show_browser.isChecked(),
-            custom_instructions=self.txt_custom_instructions.text().strip(),
-            character_image_path=self.character_image_path,
-            auto_attach_intro=self.chk_auto_intro.isChecked(),
-            intro_video_path=self.txt_intro_path.text().strip(),
-            intro_trigger_phrases=[
-                t.strip() for t in self.txt_custom_triggers.text().split(",") if t.strip()
-            ] if hasattr(self, "txt_custom_triggers") else None,
-            execution_mode=execution_mode,
-            tubedesk_api_key=tubedesk_key,
-            auto_upload_captions=bool(
-                getattr(self, "chk_auto_captions", None) and self.chk_auto_captions.isChecked()
-            ),
-            cloud_url=settings.get("tubedesk_cloud_url"),
-            skip_ai=skip_ai,
-            byo_provider=byo_provider,
-            thumbnail_mode=t_mode,
-            thumbnail_api_provider=t_api_prov,
-            thumbnail_local_backend=t_local_backend,
-            video_language_mode=str(
-                self.lang_combo.currentData() or settings.get("video_language_mode") or "auto_dynamic"
-            ) if hasattr(self, "lang_combo") else str(settings.get("video_language_mode") or "auto_dynamic"),
-            pin_seo_language_to_dna=bool(
-                self.chk_pin_seo_language.isChecked()
-                if hasattr(self, "chk_pin_seo_language")
-                else settings.get("pin_seo_language_to_dna", False)
-            ),
-            deep_audio_analysis=bool(
-                self.deep_audio_analysis_cb.isChecked()
-                if hasattr(self, "deep_audio_analysis_cb")
-                else settings.get("deep_audio_analysis", True)
-            ),
-            speech_audio_cleanup=bool(
-                self.speech_audio_cleanup_cb.isChecked()
-                if hasattr(self, "speech_audio_cleanup_cb")
-                else settings.get("speech_audio_cleanup", True)
-            ),
-            force_fresh_run=bool(
-                self.chk_force_fresh_run.isChecked()
-                if hasattr(self, "chk_force_fresh_run")
-                else False
-            ),
-        )
+        from core.language_support import get_channel_dna_language
+        from core.model_manager import get_models_dir
 
-        self.worker.progress_signal.connect(self._on_progress_update)
-        self.worker.log_signal.connect(self._log)
-        self.worker.stage_signal.connect(self._on_worker_stage)
-        self.worker.video_done_signal.connect(self._on_video_done)
-        self.worker.queue_done_signal.connect(self._on_queue_finished)
-        self.worker.error_signal.connect(self._on_error)
-        self.worker.cloud_error_signal.connect(self._on_cloud_error)
-        self.worker.credits_updated_signal.connect(self._on_cloud_credits_updated)
-        self.worker.start()
+        run_config_snapshot = {
+            "execution_mode": execution_mode,
+            "whisper_model": self.model_combo.currentText(),
+            "whisper_device": str(self.device_combo.currentData() or self.device_combo.currentText()),
+            "whisper_compute_type": str(self.compute_combo.currentData() or self.compute_combo.currentText()),
+            "byo_provider": byo_provider,
+            "groq_model": effective_model,
+            "thumbnail_mode": t_mode,
+            "thumbnail_api_provider": t_api_prov,
+            "thumbnail_local_backend": t_local_backend,
+            "models_dir": str(get_models_dir()),
+        }
+        dna_language = get_channel_dna_language()
+
+        self.btn_start.setEnabled(False)
+        self.btn_stop.setEnabled(True)
+        self.progress_bar.setValue(0)
+        self._last_progress_ui_pct = -1
+        self._last_progress_ui_ts = 0.0
+        if hasattr(self, "lbl_status_job"):
+            self.lbl_status_job.setText("Processing queue…")
+        self.set_processing_lock(True)
+
+        try:
+            self.worker = ProcessingWorker(
+                video_queue=selected_queue,
+                workflow_mode=self.mode_combo.currentText(),
+                whisper_model=run_config_snapshot["whisper_model"],
+                whisper_device=run_config_snapshot["whisper_device"],
+                whisper_compute_type=run_config_snapshot["whisper_compute_type"],
+                language_choice=self.lang_combo.currentText(),
+                groq_keys=groq_keys,
+                groq_model=effective_model,
+                auto_bundle=self.chk_auto_bundle.isChecked(),
+                auto_rename=self.chk_auto_rename.isChecked(),
+                auto_export=self.chk_auto_export.isChecked(),
+                auto_thumbnail=self.chk_auto_thumbnail.isChecked(),
+                thumbnail_engine=selected_thumb_engine,
+                show_browser=self.chk_show_browser.isChecked(),
+                custom_instructions=self.txt_custom_instructions.text().strip(),
+                character_image_path=self.character_image_path,
+                auto_attach_intro=self.chk_auto_intro.isChecked(),
+                intro_video_path=self.txt_intro_path.text().strip(),
+                intro_trigger_phrases=[
+                    t.strip() for t in self.txt_custom_triggers.text().split(",") if t.strip()
+                ] if hasattr(self, "txt_custom_triggers") else None,
+                execution_mode=execution_mode,
+                tubedesk_api_key=tubedesk_key,
+                auto_upload_captions=bool(
+                    getattr(self, "chk_auto_captions", None) and self.chk_auto_captions.isChecked()
+                ),
+                cloud_url=settings.get("tubedesk_cloud_url"),
+                skip_ai=skip_ai,
+                byo_provider=byo_provider,
+                thumbnail_mode=t_mode,
+                thumbnail_api_provider=t_api_prov,
+                thumbnail_local_backend=t_local_backend,
+                video_language_mode=str(
+                    self.lang_combo.currentData() or settings.get("video_language_mode") or "auto_dynamic"
+                ) if hasattr(self, "lang_combo") else str(settings.get("video_language_mode") or "auto_dynamic"),
+                pin_seo_language_to_dna=bool(
+                    self.chk_pin_seo_language.isChecked()
+                    if hasattr(self, "chk_pin_seo_language")
+                    else settings.get("pin_seo_language_to_dna", False)
+                ),
+                deep_audio_analysis=bool(
+                    self.deep_audio_analysis_cb.isChecked()
+                    if hasattr(self, "deep_audio_analysis_cb")
+                    else settings.get("deep_audio_analysis", True)
+                ),
+                speech_audio_cleanup=bool(
+                    self.speech_audio_cleanup_cb.isChecked()
+                    if hasattr(self, "speech_audio_cleanup_cb")
+                    else settings.get("speech_audio_cleanup", True)
+                ),
+                force_fresh_run=bool(
+                    self.chk_force_fresh_run.isChecked()
+                    if hasattr(self, "chk_force_fresh_run")
+                    else False
+                ),
+                run_config_snapshot=run_config_snapshot,
+                dna_language=dna_language,
+            )
+
+            self.worker.progress_signal.connect(self._on_progress_update)
+            self.worker.log_signal.connect(self._log)
+            self.worker.stage_signal.connect(self._on_worker_stage)
+            self.worker.video_done_signal.connect(self._on_video_done)
+            self.worker.queue_done_signal.connect(self._on_queue_finished)
+            self.worker.finished.connect(self._ensure_processing_unlocked)
+            self.worker.error_signal.connect(self._on_error)
+            self.worker.cloud_error_signal.connect(self._on_cloud_error)
+            self.worker.credits_updated_signal.connect(self._on_cloud_credits_updated)
+            self.worker.start()
+        except Exception as exc:
+            from ui.error_dialog import show_human_error
+
+            self._ensure_processing_unlocked()
+            show_human_error(self, exc, context="queue_processing")
 
     @staticmethod
     def _format_file_size(num_bytes: int) -> str:
@@ -3753,10 +3838,89 @@ class DesktopMainWindow(QMainWindow):
             self.btn_stop.setEnabled(False)
             self._log("Stopping worker thread...", "warning")
 
+    def set_processing_lock(self, locked: bool) -> None:
+        """Disable all Settings & Models mutators while queue processing is active."""
+        is_locked = bool(locked)
+        self._processing_locked = is_locked
+        banner = getattr(self, "lbl_settings_lock_banner", None)
+        if banner is not None:
+            banner.setVisible(is_locked)
+
+        mutator_attrs = (
+            # Channel DNA
+            "channel_dna_widget",
+            "chk_intro_enable_dna",
+            "txt_intro_path",
+            "btn_browse_intro",
+            "btn_reset_intro",
+            "btn_select_character",
+            "btn_reset_character",
+            # AI & Connections
+            "btn_connect_ai_quick",
+            "btn_mode_cloud",
+            "btn_mode_hybrid",
+            "btn_mode_offline",
+            "execution_mode_combo",
+            "account_plan_card",
+            "local_byok_panel",
+            "offline_local_panel",
+            "mode_combo",
+            "chk_auto_bundle",
+            "chk_auto_rename",
+            "chk_auto_export",
+            "chk_auto_thumbnail",
+            "chk_auto_intro",
+            "txt_custom_instructions",
+            "thumbnail_engine_card",
+            "btn_open_yt_settings",
+            # Advanced
+            "device_combo",
+            "model_combo",
+            "compute_combo",
+            "lang_combo",
+            "chk_pin_seo_language",
+            "deep_audio_analysis_cb",
+            "speech_audio_cleanup_cb",
+            "btn_auto_whisper",
+            "btn_rerun_wizard",
+            "btn_fresh_profile",
+            "txt_custom_triggers",
+            "btn_guided_google",
+        )
+        for attr in mutator_attrs:
+            widget = getattr(self, attr, None)
+            if widget is not None and hasattr(widget, "setEnabled"):
+                widget.setEnabled(not is_locked)
+
+        if not is_locked:
+            self._apply_engine_mode_visibility(self._current_engine_mode_key())
+
+        if hasattr(self, "models_hub") and hasattr(self.models_hub, "set_processing_lock"):
+            self.models_hub.set_processing_lock(is_locked)
+        self._sync_monitor_timer_interval()
+
+    def _ensure_processing_unlocked(self) -> None:
+        self.set_processing_lock(False)
+        if hasattr(self, "btn_start"):
+            self.btn_start.setEnabled(True)
+        if hasattr(self, "btn_stop"):
+            self.btn_stop.setEnabled(False)
+
     def _on_progress_update(self, pct: float, msg: str):
-        self.progress_bar.setValue(int(pct * 100))
+        pct_int = max(0, min(100, int(pct * 100)))
+        now = time.monotonic()
+        is_edge = pct_int in (0, 100) or not str(msg or "").startswith("Transcribing")
+        if (
+            not is_edge
+            and pct_int == getattr(self, "_last_progress_ui_pct", -1)
+            and (now - getattr(self, "_last_progress_ui_ts", 0.0)) < 0.15
+        ):
+            return
+        self._last_progress_ui_pct = pct_int
+        self._last_progress_ui_ts = now
+        self.progress_bar.setValue(pct_int)
         if hasattr(self, "lbl_status_job"):
-            self.lbl_status_job.setText(msg or f"Processing {int(pct * 100)}%")
+            self.lbl_status_job.setText(msg or f"Processing {pct_int}%")
 
     def _on_worker_stage(self, idx: int, label: str):
         if hasattr(self, "table") and 0 <= idx < self.table.rowCount():
@@ -3776,9 +3940,10 @@ class DesktopMainWindow(QMainWindow):
 
             if raw_status in ("Success", "Captions ready"):
                 track_event("funnel_step", step="process_completed")
-                if not result.get("ai_skipped") and result.get("title"):
+                seo_obj = result.get("seo") if isinstance(result.get("seo"), dict) else {}
+                if not seo_obj.get("ai_skipped") and (seo_obj.get("title") or result.get("title")):
                     track_event("funnel_step", step="seo_generated")
-                if result.get("thumbnail_path"):
+                if result.get("thumbnail_image") or result.get("thumbnail_path"):
                     track_event("funnel_step", step="thumbnail_generated")
             else:
                 track_event("funnel_step", step="process_failed")
@@ -3788,6 +3953,9 @@ class DesktopMainWindow(QMainWindow):
         
         final_p = result.get("final_video_path", "")
         if final_p:
+            if 0 <= idx < len(self.video_queue):
+                self.video_queue[idx]["path"] = final_p
+                self.video_queue[idx]["name"] = Path(final_p).name
             self.table.setItem(idx, 3, QTableWidgetItem(Path(final_p).name))
             self.table.setItem(idx, 5, QTableWidgetItem(final_p))
 
@@ -3804,8 +3972,7 @@ class DesktopMainWindow(QMainWindow):
         self._display_video_deliverables(result)
 
     def _on_queue_finished(self):
-        self.btn_start.setEnabled(True)
-        self.btn_stop.setEnabled(False)
+        self._ensure_processing_unlocked()
         self.progress_bar.setValue(100)
         if hasattr(self, "lbl_status_job"):
             self.lbl_status_job.setText("Ready")
@@ -3855,6 +4022,8 @@ class DesktopMainWindow(QMainWindow):
         show_cloud_api_error(self, CloudAPIError(message, status_code=int(status_code or 0)))
 
     def _on_error(self, filename: str, err: str):
+        from ui.error_dialog import show_human_error
+
         self._log(f"Error on {filename}: {err}", "error")
         if hasattr(self, "activity_log"):
             self.activity_log.mark_error()
@@ -3863,7 +4032,7 @@ class DesktopMainWindow(QMainWindow):
         # Cloud dialogs are owned by _on_cloud_error (main thread via cloud_error_signal)
         if isinstance(err, str) and err.startswith("CLOUD:"):
             return
-        QMessageBox.warning(self, "Processing error", f"{filename}\n\n{err}")
+        show_human_error(self, err, context="queue_processing", item_label=filename)
 
     # ----------------------------------------------------------------------
     # EXECUTION MODE / TUBEDESK CLOUD
@@ -3984,7 +4153,12 @@ class DesktopMainWindow(QMainWindow):
 
         worker = HardwareScanWorker(force=True, parent=self)
         worker.finished_ok.connect(_apply)
-        worker.failed.connect(lambda err: QMessageBox.warning(self, "Hardware scan failed", err))
+        def _on_hw_fail(err: str):
+            from ui.error_dialog import show_human_error
+
+            show_human_error(self, err, context="hardware_scan")
+
+        worker.failed.connect(_on_hw_fail)
         self._hw_apply_worker = worker
         worker.start()
 
@@ -4116,12 +4290,28 @@ class DesktopMainWindow(QMainWindow):
         w_model = str(st.get("whisper_model") or "medium").strip()
         w_dev = str(st.get("whisper_device") or "cpu").strip().upper()
         w_ready = model_is_installed(w_model)
-        w_msg = (
-            f"Video Transcription: Local Whisper ({w_model} / {w_dev}) — ✓ Ready"
-            if w_ready
-            else f"Video Transcription: Local Whisper ({w_model} / {w_dev}) — Not downloaded yet"
-        )
-        w_color = "#2d9d78" if w_ready else "#e68619"
+        cuda_dll_missing = False
+        if w_dev == "CUDA" and sys.platform == "win32":
+            try:
+                from core.transcriber import ensure_cuda12_dlls_available
+
+                cuda_dll_missing = not ensure_cuda12_dlls_available()[0]
+            except Exception:
+                cuda_dll_missing = False
+        if cuda_dll_missing:
+            ready_suffix = "✓ Ready" if w_ready else "Not downloaded yet"
+            w_msg = (
+                f"Video Transcription: Local Whisper ({w_model} / "
+                f"GPU detected, CUDA 12 DLLs not installed — using CPU) — {ready_suffix}"
+            )
+            w_color = "#e68619"
+        else:
+            w_msg = (
+                f"Video Transcription: Local Whisper ({w_model} / {w_dev}) — ✓ Ready"
+                if w_ready
+                else f"Video Transcription: Local Whisper ({w_model} / {w_dev}) — Not downloaded yet"
+            )
+            w_color = "#2d9d78" if w_ready else "#e68619"
         for attr in ("lbl_hybrid_whisper_status", "lbl_offline_whisper_status"):
             lbl = getattr(self, attr, None)
             if lbl is not None:
@@ -4185,9 +4375,14 @@ class DesktopMainWindow(QMainWindow):
 
         def _finish(ok: bool, msg: str):
             if btn is not None:
-                btn.setEnabled(True)
+                btn.setEnabled(not getattr(self, "_processing_locked", False))
             if lbl is not None:
-                lbl.setText(msg)
+                if ok:
+                    lbl.setText(msg)
+                else:
+                    from core.error_humanizer import humanize_error
+
+                    lbl.setText(humanize_error(msg, context=f"api_key:{prov}").format_inline())
                 lbl.setStyleSheet(f"color: {'#2d9d78' if ok else '#e34850'}; font-weight: 600;")
 
         worker = _KeyTestWorker(self)
@@ -4226,9 +4421,14 @@ class DesktopMainWindow(QMainWindow):
 
         def _finish(ok: bool, msg: str):
             if btn is not None:
-                btn.setEnabled(True)
+                btn.setEnabled(not getattr(self, "_processing_locked", False))
             if lbl is not None:
-                lbl.setText(msg)
+                if ok:
+                    lbl.setText(msg)
+                else:
+                    from core.error_humanizer import humanize_error
+
+                    lbl.setText(humanize_error(msg, context="ollama").format_inline())
                 lbl.setStyleSheet(f"color: {'#2d9d78' if ok else '#e68619'}; font-weight: 600;")
             self._refresh_pipeline_strips()
 
@@ -4656,7 +4856,7 @@ class DesktopMainWindow(QMainWindow):
         if self.upload_worker and self.upload_worker.isRunning():
             self.upload_worker.cancel()
             self.upload_worker.wait(1500)
-        for attr in ("auth_worker", "pack_worker", "_cloud_bar_worker"):
+        for attr in ("auth_worker", "pack_worker", "_cloud_bar_worker", "_stats_worker", "_video_optimize_worker"):
             w = getattr(self, attr, None)
             if w is not None and w.isRunning():
                 if hasattr(w, "cancel"):
@@ -4664,7 +4864,10 @@ class DesktopMainWindow(QMainWindow):
                         w.cancel()
                     except Exception:
                         pass
-                w.wait(1500)
+                w.wait(2000)
+        for conn_w in list(getattr(self, "_conn_test_workers", []) or []):
+            if conn_w is not None and conn_w.isRunning():
+                conn_w.wait(2000)
         if hasattr(self, "account_plan_card"):
             self.account_plan_card.shutdown_workers()
         if hasattr(self, "thumbnail_engine_card"):

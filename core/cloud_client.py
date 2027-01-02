@@ -238,7 +238,7 @@ def _unlink(path: Optional[str]) -> None:
 
 
 def _run_ffmpeg(cmd: List[str], timeout: int = 600) -> subprocess.CompletedProcess:
-    from core.win_process import windows_no_window_kwargs
+    from core.win_process import low_priority_subprocess_kwargs
 
     return subprocess.run(
         cmd,
@@ -248,7 +248,7 @@ def _run_ffmpeg(cmd: List[str], timeout: int = 600) -> subprocess.CompletedProce
         errors="replace",
         timeout=timeout,
         check=False,
-        **windows_no_window_kwargs(),
+        **low_priority_subprocess_kwargs(),
     )
 
 

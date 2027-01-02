@@ -168,6 +168,9 @@ def mark_session_verified(provider: str, verified: bool, reason: str = "") -> Di
     return get_session_status(prov)
 
 
+_BROWSER_PROCESS_TOKENS = ("chrome", "msedge", "microsoft edge", "chromium")
+
+
 def is_profile_in_use(profile_dir: Path | str) -> bool:
     """Return True if a live Chrome/Edge/Chromium process is using ``profile_dir``."""
     try:
@@ -179,7 +182,7 @@ def is_profile_in_use(profile_dir: Path | str) -> bool:
     for proc in psutil.process_iter(["pid", "name", "cmdline"]):
         try:
             name = (proc.info.get("name") or "").lower()
-            if not any(tok in name for tok in ("chrome", "msedge", "chromium")):
+            if not any(tok in name for tok in _BROWSER_PROCESS_TOKENS):
                 continue
             cmdline = " ".join(proc.info.get("cmdline") or []).lower()
             if target in cmdline:
@@ -193,7 +196,8 @@ def ensure_profile_unlocked(profile_dir: Path | str) -> None:
     """Guard Playwright launch against an active native sign-in browser window.
 
     Raises ``BrowserProfileLockedError`` if a live browser holds this profile.
-    Otherwise removes stale Chromium lock files left by an earlier crash.
+    Otherwise removes stale Chromium lock files (including dangling symlinks on
+    macOS/Linux) left by an earlier crash.
     """
     p = Path(profile_dir)
     if is_profile_in_use(p):
@@ -202,7 +206,7 @@ def ensure_profile_unlocked(profile_dir: Path | str) -> None:
         for lf in LOCK_FILES:
             lock_path = p / lf
             try:
-                if lock_path.exists():
+                if lock_path.is_symlink() or lock_path.exists():
                     lock_path.unlink()
             except OSError:
                 pass
@@ -263,7 +267,7 @@ def close_login_browser(provider: str, timeout: float = 3.0) -> bool:
         for p in psutil.process_iter(["pid", "name", "cmdline"]):
             try:
                 name = (p.info.get("name") or "").lower()
-                if not any(tok in name for tok in ("chrome", "msedge", "chromium")):
+                if not any(tok in name for tok in _BROWSER_PROCESS_TOKENS):
                     continue
                 cmdline = " ".join(p.info.get("cmdline") or []).lower()
                 if target in cmdline:
@@ -303,11 +307,43 @@ def close_login_browser(provider: str, timeout: float = 3.0) -> bool:
         for lf in LOCK_FILES:
             lock_path = profile_dir / lf
             try:
-                if lock_path.exists():
+                if lock_path.is_symlink() or lock_path.exists():
                     lock_path.unlink()
             except OSError:
                 pass
     return unlocked
+
+
+def launch_persistent_browser_context(
+    pw: Any,
+    profile_dir: str,
+    headless: bool = False,
+) -> Any:
+    """Launch persistent Chromium context with channel + system executable_path fallback."""
+    kwargs = stealth_launch_kwargs(str(profile_dir), headless=headless)
+    last_err: Optional[Exception] = None
+
+    for channel in ("chrome", "msedge"):
+        try:
+            return pw.chromium.launch_persistent_context(channel=channel, **kwargs)
+        except Exception as exc:
+            last_err = exc
+
+    browsers = find_system_browsers()
+    for exe_path in (browsers.get("chrome"), browsers.get("edge")):
+        if not exe_path:
+            continue
+        try:
+            return pw.chromium.launch_persistent_context(executable_path=exe_path, **kwargs)
+        except Exception as exc:
+            last_err = exc
+
+    try:
+        return pw.chromium.launch_persistent_context(**kwargs)
+    except Exception as exc:
+        last_err = exc
+
+    raise last_err if last_err is not None else RuntimeError("Could not launch Chrome or Edge.")
 
 
 def stealth_launch_kwargs(profile_dir: str, headless: bool = False) -> Dict[str, Any]:
@@ -414,20 +450,7 @@ def verify_session_live(
     try:
         with safe_playwright_stdio():
             pw = sync_playwright().start()
-        kwargs = stealth_launch_kwargs(str(profile_dir), headless=headless)
-        last_err = None
-        for channel in ("chrome", "msedge", None):
-            try:
-                if channel:
-                    context = pw.chromium.launch_persistent_context(channel=channel, **kwargs)
-                else:
-                    context = pw.chromium.launch_persistent_context(**kwargs)
-                break
-            except Exception as exc:
-                last_err = exc
-                continue
-        if context is None:
-            raise last_err if last_err else RuntimeError("Could not launch Chrome or Edge.")
+        context = launch_persistent_browser_context(pw, str(profile_dir), headless=headless)
 
         apply_stealth_init_script(context)
         page = context.pages[0] if context.pages else context.new_page()

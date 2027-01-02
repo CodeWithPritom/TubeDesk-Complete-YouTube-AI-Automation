@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from core.file_manager import sanitize_filename
 from core.subtitle_exporter import shift_srt_for_clip
 from core.video_editor import get_ffmpeg_path
-from core.win_process import windows_no_window_kwargs
+from core.win_process import low_priority_subprocess_kwargs, windows_no_window_kwargs
 
 ProgressCb = Optional[Callable[[float, str], None]]
 CancelCb = Optional[Callable[[], bool]]
@@ -203,7 +203,7 @@ def ffmpeg_supports_subtitles(ffmpeg: Optional[str] = None) -> Tuple[bool, str]:
                 capture_output=True,
                 text=True,
                 timeout=20,
-                **windows_no_window_kwargs(),
+                **low_priority_subprocess_kwargs(),
             )
             _FILTERS_CACHE = (proc.stdout or "") + (proc.stderr or "")
         text = _FILTERS_CACHE.lower()
@@ -304,7 +304,7 @@ def render_short_clip(
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=log_handle,
-                **windows_no_window_kwargs(),
+                **low_priority_subprocess_kwargs(),
             )
             if active_proc is not None:
                 active_proc["proc"] = proc

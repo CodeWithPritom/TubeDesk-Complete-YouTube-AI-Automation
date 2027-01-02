@@ -40,6 +40,7 @@ class ModelManagerWidget(QWidget):
         self.win = win
         self._worker: Optional[ModelDownloadWorker] = None
         self._scan: Optional[HardwareScanWorker] = None
+        self._processing_locked = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -120,7 +121,22 @@ class ModelManagerWidget(QWidget):
         except Exception:
             return "medium"
 
+    def set_processing_lock(self, locked: bool) -> None:
+        self._processing_locked = bool(locked)
+        if self._processing_locked:
+            self.btn_download.setEnabled(False)
+            self.btn_delete.setEnabled(False)
+            for row in range(self.table.rowCount()):
+                cell_w = self.table.cellWidget(row, 4)
+                if cell_w is not None:
+                    for btn in cell_w.findChildren(QPushButton):
+                        btn.setEnabled(False)
+        else:
+            self.refresh_table()
+
     def _activate_model(self, model_id: str) -> None:
+        if self._processing_locked:
+            return
         save_user_settings(whisper_model=model_id)
         if hasattr(self.win, "model_combo") and self.win.model_combo.findText(model_id) >= 0:
             self.win.model_combo.setCurrentText(model_id)
@@ -137,6 +153,16 @@ class ModelManagerWidget(QWidget):
         ready = model_is_installed(mid)
         local = local_model_ready(mid)
         active = mid == self._active_model_id()
+        if self._processing_locked:
+            self.btn_download.setEnabled(False)
+            self.btn_delete.setEnabled(False)
+            if ready and active:
+                self.btn_download.setText("Active ✓")
+            elif ready:
+                self.btn_download.setText("Ready ✓")
+            else:
+                self.btn_download.setText("Download")
+            return
         if downloading:
             self.btn_download.setEnabled(False)
             self.btn_download.setText("Downloading…")
@@ -207,6 +233,9 @@ class ModelManagerWidget(QWidget):
                 btn_dl.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn_dl.clicked.connect(lambda _=False, m=mid: self._start_download_for(m))
                 act_lay.addWidget(btn_dl)
+            if self._processing_locked:
+                for btn in act_wrap.findChildren(QPushButton):
+                    btn.setEnabled(False)
             self.table.setCellWidget(row, 4, act_wrap)
             self.table.setRowHeight(row, 38)
 
@@ -225,6 +254,8 @@ class ModelManagerWidget(QWidget):
         self._start_download_for(self.selected_model_id())
 
     def _start_download_for(self, model_id: str) -> None:
+        if self._processing_locked:
+            return
         if self._worker and self._worker.isRunning():
             return
         if model_is_installed(model_id):
@@ -233,7 +264,9 @@ class ModelManagerWidget(QWidget):
         try:
             ensure_disk_space(model_id)
         except Exception as e:
-            QMessageBox.warning(self, "Not enough disk space", str(e))
+            from ui.error_dialog import show_human_error
+
+            show_human_error(self, e, context="model_download")
             return
         if catalog_by_id(model_id) is None:
             QMessageBox.warning(self, "Unknown model", model_id)
@@ -274,10 +307,12 @@ class ModelManagerWidget(QWidget):
             self.win._refresh_pipeline_strips()
 
     def _on_fail(self, err: str) -> None:
+        from ui.error_dialog import show_human_error
+
         self.btn_cancel.setEnabled(False)
-        self.lbl_progress.setText(err)
         self._sync_toolbar_buttons()
-        QMessageBox.warning(self, "Download failed", err)
+        he = show_human_error(self, err, context="model_download")
+        self.lbl_progress.setText(he.summary)
 
     def _on_cancelled(self) -> None:
         self.btn_cancel.setEnabled(False)
@@ -289,6 +324,8 @@ class ModelManagerWidget(QWidget):
         self._delete_model_id(self.selected_model_id())
 
     def _delete_model_id(self, model_id: str) -> None:
+        if self._processing_locked:
+            return
         if not local_model_ready(model_id):
             QMessageBox.information(
                 self,
